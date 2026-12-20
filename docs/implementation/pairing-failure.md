@@ -10,7 +10,7 @@ behavior and presentation. Expired-session results use the separate
 [approved expired QR screen](pairing-expired.md).
 
 The onboarding variant follows its own approved
-[failure reference](../ui-prototype/shots/01-25-pairing-failed.png).
+[failure reference](../ui-prototype/shots/01-26-pairing-failed.png).
 
 | Theme | Home comparison | Onboarding comparison |
 | --- | --- | --- |

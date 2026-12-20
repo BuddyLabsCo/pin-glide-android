@@ -11,7 +11,7 @@ unchanged.
 
 The comparisons use the pinned
 [Home reference](../ui-prototype/shots/03-10-expired.png) and
-[onboarding reference](../ui-prototype/shots/01-16-session-expired.png)
+[onboarding reference](../ui-prototype/shots/01-17-session-expired.png)
 on the left, and Android on the right in Simplified Chinese at 366 × 820 dp
 on API 37. Native font rendering and system bars account for the small
 remaining visual differences. No motion behavior changed.

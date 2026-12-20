@@ -1,6 +1,6 @@
 # QQ sign-in progress
 
-The approved reference for issue #73 is the [QQ loading capture](../ui-prototype/shots/01-08-qq-loading.png).
+The approved reference for issue #73 is the [OIDC login loading capture](../ui-prototype/shots/01-09-login-loading.png).
 The Android comparisons show Simplified Chinese at 366 × 820 dp on API 37.
 Android supplies the status and navigation bars. The progress ring is centered
 at y=351 dp in both the approved and Android viewports.
