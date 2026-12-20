@@ -2183,6 +2183,50 @@ body[data-page="settings"] .app-viewport {
   letter-spacing: -0.02em;
 }
 
+.account-avatar {
+  display: block;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--md-surface-2);
+}
+
+.account-avatar-large {
+  width: 92px;
+  height: 92px;
+  flex: 0 0 92px;
+  border-radius: 50%;
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--md-primary) 18%, transparent);
+}
+
+.avatar-emblem {
+  border-radius: 50%;
+  background: transparent;
+}
+
+.avatar-emblem .account-avatar-large {
+  position: relative;
+  z-index: 1;
+}
+
+.account-avatar-fallback {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--md-on-primary);
+  background: var(--md-primary);
+}
+
+.account-avatar-fallback .icon {
+  width: 24px;
+  height: 24px;
+}
+
 .danger-label {
   color: var(--md-error);
 }

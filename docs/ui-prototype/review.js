@@ -1,6 +1,10 @@
 (() => {
   const PAGE = document.body.dataset.page;
   const params = new URLSearchParams(location.search);
+  /*
+  const ACCOUNT_AVATAR_SRC = "data:image/jpeg;base64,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";
+  */
+  const ACCOUNT_AVATAR_SRC = "data:image/jpeg;base64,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";
   const state = {
     page: PAGE,
     screen: params.get("screen") || "",
@@ -125,7 +129,7 @@
     onboarding: {
       number: "01",
       title: "设置向导",
-      description: "首次启动、系统权限、QQ 登录与设备配对",
+      description: "首次启动、系统权限、账户登录与设备配对",
       screens: [
         { id: "welcome", label: "欢迎", title: "欢迎使用鹊信", render: onboardingWelcome },
         { id: "privacy", label: "隐私", title: "隐私与数据处理", render: onboardingPrivacy },
@@ -133,9 +137,10 @@
         { id: "sms-system", label: "短信系统弹窗", title: "Android 短信权限", render: () => onboardingSmsPrompt() },
         { id: "sms-denied", label: "短信被拒绝", title: "短信权限未开启", render: onboardingSmsDenied },
         { id: "battery", label: "后台准备", title: "关闭电池优化", render: onboardingBattery },
-        { id: "qq-login", label: "QQ 登录", title: "连接你的 QQ", render: onboardingQq },
-        { id: "qq-loading", label: "登录中", title: "正在验证授权", render: onboardingQqLoading },
-        { id: "qq-error", label: "登录失败", title: "登录未完成", render: onboardingQqError },
+        { id: "login", label: "登录", title: "连接账户", render: onboardingLogin },
+        { id: "login-tab", label: "安全登录页面", title: "安全登录", render: onboardingLoginTab },
+        { id: "login-loading", label: "完成登录", title: "正在完成登录", render: onboardingLoginLoading },
+        { id: "login-error", label: "登录失败", title: "登录失败", render: onboardingLoginError },
         { id: "pair-start", label: "连接设备", title: "连接第一台设备", render: onboardingPairStart },
         { id: "camera-system", label: "相机系统弹窗", title: "Android 相机权限", render: onboardingCameraPrompt },
         { id: "camera-denied", label: "相机被拒绝", title: "相机权限未开启", render: onboardingCameraDenied },
@@ -184,10 +189,10 @@
         { id: "camera-denied", group: "camera", label: "相机被拒绝", title: "相机权限未开启 · 留在首页", render: () => homeCameraPermission("denied") },
         { id: "camera-blocked", group: "camera", label: "相机永久拒绝", title: "需要前往系统设置 · 留在首页", render: () => homeCameraPermission("blocked") },
         { id: "login-expired", group: "login", label: "登录失效", title: "需要重新登录", render: homeLoginExpired },
-        { id: "login-loading", group: "login", label: "验证中", title: "正在验证 QQ 授权", render: () => homeLoginFlow("loading") },
-        { id: "login-cancelled", group: "login", label: "授权取消", title: "登录未完成", render: () => homeLoginFlow("cancelled") },
+        { id: "login-loading", group: "login", label: "验证中", title: "正在完成登录", render: () => homeLoginFlow("loading") },
+        { id: "login-cancelled", group: "login", label: "登录失败", title: "登录失败", render: () => homeLoginFlow("cancelled") },
         { id: "login-error", group: "login", label: "登录失败", title: "暂时无法登录", render: () => homeLoginFlow("error") },
-        { id: "login-account-mismatch", group: "login", label: "账号不一致", title: "请使用原 QQ 账号", render: () => homeLoginFlow("mismatch") },
+        { id: "login-account-mismatch", group: "login", label: "账号不一致", title: "无法恢复当前设备", render: () => homeLoginFlow("mismatch") },
         { id: "login-restored", group: "login", label: "登录已恢复", title: "原有配对已保留", render: () => homeReady({ notice: "登录已恢复，原有配对已保留" }) },
         { id: "device-sheet", group: "device", label: "设备详情", title: "管理设备", render: () => homeDeviceSheet() },
         { id: "device-offline", group: "device", label: "离线设备", title: "管理离线设备", render: () => homeDeviceSheet({ offline: true }) },
@@ -231,13 +236,13 @@
     settings: {
       number: "05",
       title: "设置与账号",
-      description: "语言、QQ 账号、退出、安全撤销与隐私",
+      description: "语言、账户、退出、安全撤销与隐私",
       screens: [
         { id: "settings", label: "设置", title: "设置", render: settingsMain },
         { id: "language", label: "语言", title: "选择语言", render: settingsLanguage },
-        { id: "account", label: "QQ 账号", title: "QQ 账号", render: settingsAccount },
-        { id: "account-loading", label: "账号资料加载中", title: "正在获取账号资料", render: settingsAccount },
-        { id: "account-error", label: "账号资料获取失败", title: "账号资料获取失败", render: settingsAccount },
+        { id: "account", label: "账户", title: "账户", render: settingsAccount },
+        { id: "account-loading", label: "账户资料加载中", title: "正在获取账户资料", render: settingsAccount },
+        { id: "account-error", label: "账户资料获取失败", title: "账户资料获取失败", render: settingsAccount },
         { id: "logout-confirm", label: "退出登录", title: "退出当前账号", render: settingsLogoutConfirm },
         { id: "security", label: "设备访问管理", title: "设备访问管理", render: settingsSecurity },
         { id: "security-loading", label: "设备列表加载中", title: "正在获取设备列表", render: settingsSecurity },
@@ -246,16 +251,16 @@
         { id: "security-refresh-error", label: "设备列表更新失败", title: "设备列表更新失败", render: settingsSecurity },
         { id: "security-empty", label: "无其他设备", title: "没有其他发送端设备", render: settingsSecurity },
         { id: "revoke-confirm", label: "撤销确认", title: "确认撤销所选设备", render: settingsRevokeConfirm },
-        { id: "owner-proof", label: "QQ 验证", title: "验证账号所有者", render: settingsOwnerProof },
-        { id: "owner-proof-cancelled", label: "QQ 验证取消", title: "QQ 验证已取消", render: settingsOwnerProof },
-        { id: "owner-proof-failed", label: "QQ 验证失败", title: "QQ 验证失败", render: settingsOwnerProof },
+        { id: "owner-proof", label: "所有者验证", title: "验证账号所有者", render: settingsOwnerProof },
+        { id: "owner-proof-cancelled", label: "验证取消", title: "所有者验证已取消", render: settingsOwnerProof },
+        { id: "owner-proof-failed", label: "验证失败", title: "所有者验证失败", render: settingsOwnerProof },
         { id: "revoke-submitting", label: "正在撤销", title: "正在撤销所选设备", render: settingsRevokeProgress },
         { id: "logout-unconfirmed", label: "撤销未确认", title: "所选设备撤销未确认", render: settingsLogoutUnconfirmed },
         { id: "revoke-retrying", label: "重试中", title: "正在重试撤销", render: settingsLogoutUnconfirmed },
         { id: "revoked", label: "已撤销", title: "所选设备已撤销", render: settingsRevoked },
         { id: "privacy", label: "隐私", title: "隐私与数据", render: settingsPrivacy }
       ]
-    }
+    },
   };
 
   const PAGE_ORDER = ["onboarding", "home", "pairing", "settings"];
@@ -372,13 +377,18 @@
     `;
   }
 
-  function wizardScreen({ step, iconName, brand = false, title, copy, primary, secondary, trust = "短信内容不会上传到鹊信服务器", secondaryKind = "text-button" }) {
+  function wizardScreen({ step, iconName, avatar = false, brand = false, title, copy, primary, secondary, trust = "短信内容不会上传到鹊信服务器", secondaryKind = "text-button" }) {
+    const emblem = brand
+      ? qqMark(92)
+      : avatar
+        ? accountAvatarMarkup({ large: true })
+        : icon(iconName);
     return `
       <div class="screen-fill">
         ${wizardAppBar(step)}
         <div class="wizard-content">
-          <div class="wizard-emblem ${brand ? "brand" : ""}">
-            ${brand ? qqMark(92) : icon(iconName)}
+          <div class="wizard-emblem ${brand ? "brand" : avatar ? "avatar-emblem" : ""}">
+            ${emblem}
           </div>
           <h2 class="title-lg">${title}</h2>
           <p class="body wizard-copy">${copy}</p>
@@ -390,6 +400,10 @@
         </div>
       </div>
     `;
+  }
+
+  function accountAvatarMarkup({ large = false, alt = "账户头像" } = {}) {
+    return `<img class="${large ? "account-avatar account-avatar-large" : "account-avatar"}" src="${ACCOUNT_AVATAR_SRC}" alt="${alt}">`;
   }
 
   function phoneShell(theme, config) {
@@ -621,49 +635,75 @@
       title: "让后台处理更可靠",
       copy: "建议在系统设置中找到鹊信并关闭电池优化。新短信到达时，鹊信只会启动一次短时处理，完成或失败后立即停止。",
       primary: { label: "打开电池优化设置", target: "external:battery-optimization", icon: "settings" },
-      secondary: { label: "下一步", target: "qq-login" },
+      secondary: { label: "下一步", target: "login" },
       secondaryKind: "outlined-button",
       trust: ""
     });
   }
 
-  function onboardingQq() {
+  function onboardingLogin() {
     return wizardScreen({
       step: 3,
       iconName: "account",
-      brand: true,
-      title: "连接你的 QQ",
-      copy: "使用 QQ 登录账号、管理设备和授权加密转发。",
-      primary: { label: "使用 QQ 登录", target: "qq-loading", icon: "chevron" },
+      title: "连接账户",
+      copy: "登录账户后，当前设备才能继续连接和管理目标设备。",
+      primary: { label: "登录", target: "login-tab", icon: "chevron" },
       trust: ""
     });
   }
 
-  function onboardingQqLoading() {
+  function onboardingLoginTab() {
     return `
-      <div class="screen-fill">
-        <div class="wizard-content">
-          <div class="spinner">${qqMark(92)}</div>
-          <h2 class="title-lg">正在登录 QQ</h2>
+      <div class="screen-fill" style="padding:0;">
+        <div style="display:flex;min-height:64px;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--md-outline);background:var(--md-surface-1);">
+          ${iconButton("close", "关闭", "login")}
+          <div style="min-width:0;flex:1;">
+            <div class="label">安全登录</div>
+            <div class="body-small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${icon("lock", "icon")} 登录服务</div>
+          </div>
+          ${iconButton("more", "更多", "login")}
         </div>
-        <div class="wizard-actions">
-          ${button("text-button", "取消", "qq-login", { full: true })}
+        <div class="screen-scroll" style="padding:24px 20px 20px;">
+          <div style="display:flex;flex-direction:column;align-items:center;text-align:center;">
+            <div class="wizard-emblem" style="width:88px;height:88px;margin-bottom:24px;border-radius:28px;">${icon("account")}</div>
+            <h2 class="title">登录 Pin Glide</h2>
+            <p class="body-small" style="max-width:286px;margin-top:9px;">使用你的账户继续。登录完成后会回到 Pin Glide。</p>
+          </div>
+          <div class="list-group" style="margin-top:26px;">
+            <div class="text-field" style="border:0;border-bottom:1px solid var(--md-outline);border-radius:0;background:transparent;">用户名或邮箱</div>
+            <div class="text-field" style="border:0;border-radius:0;background:transparent;">密码</div>
+          </div>
+          <div class="wizard-actions" style="margin-top:18px;">
+            ${button("filled-button", "登录", "login-loading", { full: true })}
+          </div>
         </div>
       </div>
     `;
   }
 
-  function onboardingQqError() {
+  function onboardingLoginLoading() {
     return `
       <div class="screen-fill">
         <div class="wizard-content">
+          <div class="spinner">${appIcon(92)}</div>
+          <h2 class="title-lg">正在完成登录</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">正在验证登录信息，请稍候。</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function onboardingLoginError() {
+    return `
+      <div class="screen-fill">
+        ${wizardAppBar(3)}
+        <div class="wizard-content">
           <div class="wizard-emblem" style="background:var(--md-error-container);color:var(--md-error);">${icon("error")}</div>
-          <h2 class="title-lg">登录未完成</h2>
-          <p class="body-small" style="max-width:286px;margin-top:10px;">QQ 授权已取消或服务暂时不可用。当前设备未成功注册。</p>
+          <h2 class="title-lg">登录失败</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">暂时无法完成登录，请重新登录。</p>
         </div>
         <div class="wizard-actions">
-          ${button("filled-button", "重新登录", "qq-loading", { full: true, iconName: "refresh" })}
-          ${button("text-button", "返回", "qq-login", { full: true })}
+          ${button("filled-button", "重新登录", "login-tab", { full: true, iconName: "refresh" })}
         </div>
       </div>
     `;
@@ -701,10 +741,11 @@
   }
 
   function onboardingPairingError({ iconName, eyebrow, title, copy, primary, secondary = "" }) {
+    const accountState = iconName === "account";
     return `
       <div class="screen-fill">
         <div class="wizard-content">
-          <div class="wizard-emblem" style="background:var(--md-warning-container);color:var(--md-warning);">${icon(iconName)}</div>
+          <div class="wizard-emblem ${accountState ? "avatar-emblem" : ""}" ${accountState ? "" : 'style="background:var(--md-warning-container);color:var(--md-warning);"'}>${accountState ? accountAvatarMarkup({ large: true }) : icon(iconName)}</div>
           <div class="eyebrow" style="color:var(--md-warning)">${eyebrow}</div>
           <h2 class="title-lg">${title}</h2>
           <p class="body-small" style="max-width:306px;margin-top:10px;">${copy}</p>
@@ -733,8 +774,8 @@
       iconName: "account",
       eyebrow: "登录状态已失效",
       title: "需要重新登录",
-      copy: "配对尚未建立。重新登录 QQ 后，从扫描二维码重新开始。",
-      primary: { label: "重新登录 QQ", target: "qq-login", icon: "account" }
+      copy: "配对尚未建立。重新登录后，从扫描二维码重新开始。",
+      primary: { label: "重新登录", target: "login", icon: "account" }
     });
   }
 
@@ -935,12 +976,12 @@
     return homeBase({
       heroMarkup: hero({
         title: "需要重新登录",
-        copy: "登录凭据已失效，无法自动续期。使用原 QQ 账号重新登录，可保留当前设备已有的配对。",
+      copy: "登录凭据已失效，无法自动续期。重新登录原账户，可保留当前设备已有的配对。",
         tone: "warning",
         status: "登录失效"
       }),
       content: `
-        <div style="margin-top:12px">${button("filled-button", "使用 QQ 重新登录", "login-loading", { full: true, iconName: "account" })}</div>
+        <div style="margin-top:12px">${button("filled-button", "重新登录", "login-loading", { full: true, iconName: "account" })}</div>
         ${homeDeviceList({ unknown: true, disabled: true })}
       `,
       fab: false
@@ -1056,7 +1097,7 @@
           <p>当前设备的旧注册已被安全撤销，不能恢复。重新登录会创建新的设备注册，之后需要重新配对设备。</p>
         </div>
         <div class="wizard-actions">
-          ${button("filled-button", "退出并重新登录", "page:01-onboarding.html?screen=qq-login", { full: true, iconName: "account" })}
+          ${button("filled-button", "退出并重新登录", "page:01-onboarding.html?screen=login", { full: true, iconName: "account" })}
         </div>
       </div>
     `;
@@ -1072,12 +1113,13 @@
     return homeReady({ notice });
   }
 
-  function homeFlowPage({ title, copy, iconName = "info", busy = false, brand = false, back = "ready", actions = "" }) {
+  function homeFlowPage({ title, copy, iconName = "info", avatar = false, busy = false, brand = false, back = "ready", actions = "" }) {
+    const accountState = avatar;
     return `
       <div class="screen-fill">
         ${appBar({ title: "鹊信", subtitle: "", back: true, backTarget: back, settings: false })}
         <div class="wizard-content">
-          <div class="wizard-emblem ${busy ? "spinner" : ""}">${brand ? qqMark(92) : icon(iconName)}</div>
+          <div class="wizard-emblem ${busy ? "spinner" : ""} ${accountState ? "avatar-emblem" : ""}">${brand ? qqMark(92) : accountState ? accountAvatarMarkup({ large: true }) : icon(iconName)}</div>
           <h2 class="title-lg">${title}</h2>
           <p class="body wizard-copy">${copy}</p>
         </div>
@@ -1112,21 +1154,22 @@
   function homeLoginFlow(stage) {
     const busy = stage === "loading";
     const views = {
-      loading: ["正在验证 QQ 授权", "请稍候，原有配对会保留。"],
-      cancelled: ["登录未完成", "QQ 授权已取消，转发仍暂停。原有配对和名称未改变。"],
+      loading: ["正在完成登录", "请稍候，原有配对会保留。"],
+      cancelled: ["登录失败", "暂时无法完成登录，请重新登录。原有配对和名称未改变。"],
       error: ["暂时无法登录", "网络或服务暂时不可用。原有配对仍保留，请稍后重新登录。"],
-      mismatch: ["请使用原 QQ 账号", "本次授权无法恢复当前设备的原注册。请确认使用原 QQ 账号重试；若要切换账号，请返回设置操作。"]
+      mismatch: ["无法恢复当前设备", "本次登录无法恢复当前设备的原注册。若要切换账户，请返回设置操作。"]
     };
     const [title, copy] = views[stage];
     return homeFlowPage({
       title,
       copy,
-      brand: true,
+      iconName: "account",
+      avatar: stage === "loading",
       busy,
       back: "login-expired",
       actions: busy
-        ? button("text-button", "取消", "login-cancelled", { full: true })
-        : button("filled-button", "使用 QQ 重新登录", "login-loading", { full: true, iconName: "account" })
+        ? ""
+        : button("filled-button", "重新登录", "login-loading", { full: true, iconName: "account" })
     });
   }
 
@@ -1559,8 +1602,8 @@
     return settingsBase(`
       <div class="group-label">账户</div>
       <button class="account-card" data-screen="account" style="width:100%;border:0;color:inherit;text-align:left;">
-        <span class="qq-badge">QQ</span>
-        <span style="min-width:0;flex:1"><span class="device-name">QQ 账号</span></span>
+        ${accountAvatarMarkup()}
+        <span style="min-width:0;flex:1"><span class="device-name">账户</span></span>
         ${icon("chevron", "icon chevron")}
       </button>
       <div class="group-label">显示</div>
@@ -1600,11 +1643,14 @@
   function settingsAccountContent() {
     // Fixtures model direct service reads, not a client profile cache.
     const loading = state.screen === "account-loading";
-    const name = loading ? "正在获取账号资料…" : state.screen === "account-error" ? "QQ 账号" : "示例昵称";
+    const name = loading ? "正在获取账户资料…" : state.screen === "account-error" ? "账户" : "示例昵称";
+    const visual = loading || state.screen === "account-error"
+      ? accountAvatarMarkup({ alt: "默认账户头像" })
+      : accountAvatarMarkup();
     return `
       <div class="account-card">
-        <span class="qq-badge">QQ</span>
-        <span style="min-width:0;flex:1" ${loading ? 'role="status"' : ""}><span class="device-name">${name}</span>${!loading && state.screen !== "account-error" ? '<span class="device-meta">QQ 账号</span>' : ""}</span>
+        ${visual}
+        <span style="min-width:0;flex:1" ${loading ? 'role="status"' : ""}><span class="device-name">${name}</span>${!loading && state.screen !== "account-error" ? '<span class="device-meta">账户</span>' : ""}</span>
       </div>
       <div class="list-group">
         <button class="list-item danger-label" data-screen="logout-confirm">${icon("logout")}<span><span class="list-item-title">退出登录</span></span>${icon("chevron")}</button>
@@ -1649,7 +1695,7 @@
     const initial = ["security-loading", "security-error"].includes(state.screen);
     const others = state.screen === "security-empty" ? [] : SENDERS.slice(1).filter((sender) => !sender.revoked && !state.revokedSenderIds.includes(sender.id));
     return `
-      <div class="info-card warning">${icon("warning")}<span>撤销需要验证当前 QQ 账号。所选发送端设备的注册和配对将被永久移除，其他发送端设备不受影响。</span></div>
+      <div class="info-card warning">${icon("warning")}<span>撤销需要验证当前账户。所选发送端设备的注册和配对将被永久移除，其他发送端设备不受影响。</span></div>
       ${settingsInventoryStatus()}
       ${initial ? "" : `
       <div class="group-label">本设备</div>
@@ -1672,21 +1718,21 @@
 
   function settingsOwnerProof() {
     const notice = {
-      "owner-proof-cancelled": "QQ 验证已取消，未提交撤销。",
-      "owner-proof-failed": "QQ 验证失败，未提交撤销。"
+      "owner-proof-cancelled": "所有者验证已取消，未提交撤销。",
+      "owner-proof-failed": "所有者验证失败，未提交撤销。"
     }[state.screen] || state.revokeNotice;
     return `
       <div class="screen-fill">
-        ${appBar({ title: "验证 QQ 账号", subtitle: "", back: true, backTarget: "security", settings: false })}
+        ${appBar({ title: "验证账户", subtitle: "", back: true, backTarget: "security", settings: false })}
         <div class="wizard-content">
-          <div class="wizard-emblem brand">${appIcon(92)}</div>
+          <div class="wizard-emblem avatar-emblem">${accountAvatarMarkup({ large: true })}</div>
           <div class="eyebrow">需要所有者证明</div>
           <h2 class="title-lg">验证后撤销设备</h2>
-          <p class="body wizard-copy">你已确认撤销「${settingsSenderName()}」。请验证当前登录的 QQ 账号，验证通过后将立即提交撤销。</p>
+          <p class="body wizard-copy">你已确认撤销「${settingsSenderName()}」。请验证当前登录的账户，验证通过后将立即提交撤销。</p>
           ${notice ? `<div class="info-card warning" role="alert">${icon("warning")}<span>${escapeHtml(notice)}</span></div>` : ""}
         </div>
         <div class="wizard-actions">
-          ${button("filled-button", "使用 QQ 验证并撤销", "settings:verify", { full: true, iconName: "account" })}
+          ${button("filled-button", "验证并撤销", "settings:verify", { full: true, iconName: "account" })}
           ${button("text-button", "取消", "security", { full: true })}
         </div>
       </div>
@@ -1702,7 +1748,7 @@
           <p>这会永久关闭该发送端设备的旧注册并移除它的所有配对。再次使用时，需要在该设备重新登录并重新配对。其他发送端设备不受影响。</p>
           <div class="dialog-actions">
             ${button("text-button", "取消", "security")}
-            ${button("danger-button", "确认，验证 QQ", "owner-proof")}
+            ${button("danger-button", "确认，验证账户", "owner-proof")}
           </div>
         </div>
       </div>
@@ -1827,11 +1873,11 @@
   function verifySenderRevocation() {
     const proof = params.get("proofResult") || "success";
     if (proof === "success") {
-      state.revokeTrace.push("QQ 账号验证");
+      state.revokeTrace.push("Account 所有者验证");
       submitSenderRevocation();
       return;
     }
-    state.revokeNotice = proof === "cancelled" ? "QQ 验证已取消，未提交撤销。" : "QQ 验证失败，未提交撤销。";
+    state.revokeNotice = proof === "cancelled" ? "所有者验证已取消，未提交撤销。" : "所有者验证失败，未提交撤销。";
     render();
   }
 
@@ -1919,6 +1965,204 @@
 
   function settingsPrivacy() {
     return settingsBase(privacyContent());
+  }
+
+  function loginStart() {
+    return wizardScreen({
+      step: 1,
+      iconName: "account",
+      title: "登录 Pin Glide",
+      copy: "登录账户后，当前设备才能连接服务并管理设备。",
+      primary: { label: "登录", target: "login-tab", icon: "chevron" },
+      secondary: null,
+      trust: ""
+    });
+  }
+
+  function loginTab() {
+    return `
+      <div class="screen-fill" style="padding:0;">
+        <div style="display:flex;min-height:64px;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--md-outline);background:var(--md-surface-1);">
+          ${iconButton("close", "关闭", "login-start")}
+          <div style="min-width:0;flex:1;">
+            <div class="label">安全登录</div>
+            <div class="body-small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${icon("lock", "icon")} 登录服务</div>
+          </div>
+          ${iconButton("more", "更多", "login-start")}
+        </div>
+        <div class="screen-scroll" style="padding:24px 20px 20px;">
+          <div style="display:flex;flex-direction:column;align-items:center;text-align:center;">
+            <div class="wizard-emblem" style="width:88px;height:88px;margin-bottom:24px;border-radius:28px;">${icon("account")}</div>
+            <h2 class="title">登录 Pin Glide</h2>
+            <p class="body-small" style="max-width:286px;margin-top:9px;">使用你的账户继续。登录完成后会回到 Pin Glide。</p>
+          </div>
+          <div class="list-group" style="margin-top:26px;">
+            <div class="text-field" style="border:0;border-bottom:1px solid var(--md-outline);border-radius:0;background:transparent;">用户名或邮箱</div>
+            <div class="text-field" style="border:0;border-radius:0;background:transparent;">密码</div>
+          </div>
+          <div class="wizard-actions" style="margin-top:18px;">
+            ${button("filled-button", "登录", "login-loading", { full: true })}
+          </div>
+          <p class="body-small" style="margin-top:16px;text-align:center;">登录页面由账户服务提供</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function loginLoading() {
+    return `
+      <div class="screen-fill">
+        <div class="wizard-content">
+          <div class="spinner">${appIcon(92)}</div>
+          <h2 class="title-lg">正在完成登录</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">正在验证登录信息，请稍候。</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function loginSuccess() {
+    return wizardScreen({
+      step: 1,
+      iconName: "check",
+      title: "登录成功",
+      copy: "账户已连接。现在可以连接第一台设备。",
+      primary: { label: "连接第一台设备", target: "page:03-pairing.html?screen=scanner", icon: "qr" },
+      secondary: { label: "稍后设置", target: "page:02-home.html?screen=empty" },
+      trust: ""
+    });
+  }
+
+  function loginRestored() {
+    return wizardScreen({
+      step: 1,
+      iconName: "check",
+      title: "设置已恢复",
+      copy: "已恢复当前设备的配对和接收设置，可以继续使用。",
+      primary: { label: "返回首页", target: "page:02-home.html?screen=ready", icon: "chevron" },
+      secondary: { label: "管理设备访问", target: "page:05-settings.html?screen=security" },
+      trust: ""
+    });
+  }
+
+  function loginError() {
+    return `
+      <div class="screen-fill">
+        <div class="wizard-content">
+          <div class="wizard-emblem" style="background:var(--md-error-container);color:var(--md-error);">${icon("error")}</div>
+          <h2 class="title-lg">登录失败</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">暂时无法完成登录，请重新登录。</p>
+        </div>
+        <div class="wizard-actions">
+          ${button("filled-button", "重新登录", "login-tab", { full: true, iconName: "refresh" })}
+        </div>
+      </div>
+    `;
+  }
+
+  function loginRevoked() {
+    return `
+      <div class="screen-fill">
+        <div class="wizard-content">
+          <div class="wizard-emblem" style="background:var(--md-error-container);color:var(--md-error);">${icon("lock")}</div>
+          <h2 class="title-lg">此设备已被撤销</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">原有发送端注册已永久关闭。重新使用此设备需要重新登录并重新配对。</p>
+        </div>
+        <div class="wizard-actions">
+          ${button("filled-button", "重新登录此设备", "login-start", { full: true, iconName: "account" })}
+          ${button("text-button", "返回欢迎页", "page:01-onboarding.html?screen=welcome", { full: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  function ownerConfirm() {
+    return `
+      <div class="screen-fill">
+        ${appBar({ title: "验证所有者", subtitle: "PIN GLIDE", back: true, backTarget: "page:05-settings.html?screen=security", settings: false })}
+        <div class="wizard-content">
+          <div class="wizard-emblem">${icon("lock")}</div>
+          <h2 class="title-lg">验证后继续</h2>
+          <p class="body wizard-copy">撤销发送端注册前，需要重新登录以确认你是当前账户的所有者。</p>
+        </div>
+        <div class="wizard-actions">
+          ${button("filled-button", "验证", "owner-tab", { full: true, iconName: "account" })}
+          ${button("text-button", "取消", "page:05-settings.html?screen=security", { full: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  function ownerTab() {
+    return `
+      <div class="screen-fill" style="padding:0;">
+        <div style="display:flex;min-height:64px;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--md-outline);background:var(--md-surface-1);">
+          ${iconButton("close", "关闭", "owner-confirm")}
+          <div style="min-width:0;flex:1;">
+            <div class="label">安全验证</div>
+            <div class="body-small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${icon("lock", "icon")} 登录服务</div>
+          </div>
+          ${iconButton("more", "更多", "owner-confirm")}
+        </div>
+        <div class="screen-scroll" style="padding:24px 20px 20px;">
+          <div style="display:flex;flex-direction:column;align-items:center;text-align:center;">
+            <div class="wizard-emblem avatar-emblem" style="width:88px;height:88px;margin-bottom:24px;">${accountAvatarMarkup({ large: true })}</div>
+            <h2 class="title">确认所有者身份</h2>
+            <p class="body-small" style="max-width:286px;margin-top:9px;">请重新登录以继续当前操作。</p>
+          </div>
+          <div class="list-group" style="margin-top:26px;">
+            <div class="text-field" style="border:0;border-bottom:1px solid var(--md-outline);border-radius:0;background:transparent;">用户名或邮箱</div>
+            <div class="text-field" style="border:0;border-radius:0;background:transparent;">密码</div>
+          </div>
+          <div class="wizard-actions" style="margin-top:18px;">
+            ${button("filled-button", "确认并继续", "owner-loading", { full: true })}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function ownerLoading() {
+    return `
+      <div class="screen-fill">
+        <div class="wizard-content">
+          <div class="spinner">${appIcon(92)}</div>
+          <h2 class="title-lg">正在验证所有者</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">正在验证登录信息，请稍候。</p>
+        </div>
+        <div class="wizard-actions">
+          ${button("text-button", "取消", "owner-confirm", { full: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  function ownerError() {
+    return `
+      <div class="screen-fill">
+        <div class="wizard-content">
+          <div class="wizard-emblem" style="background:var(--md-warning-container);color:var(--md-warning);">${icon("warning")}</div>
+          <h2 class="title-lg">验证未完成</h2>
+          <p class="body-small" style="max-width:286px;margin-top:10px;">没有执行撤销。你可以重新验证，或返回设备访问管理。</p>
+        </div>
+        <div class="wizard-actions">
+          ${button("filled-button", "重新验证", "owner-tab", { full: true, iconName: "refresh" })}
+          ${button("text-button", "返回设备访问管理", "page:05-settings.html?screen=security", { full: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  function ownerSuccess() {
+    return wizardScreen({
+      step: 1,
+      iconName: "check",
+      title: "验证完成",
+      copy: "已确认所有者身份，现在可以继续撤销所选发送端注册。",
+      primary: { label: "返回设备访问管理", target: "page:05-settings.html?screen=security", icon: "chevron" },
+      secondary: null,
+      trust: ""
+    });
   }
 
   if (!PAGES[state.page]) return;
