@@ -1,7 +1,8 @@
 package com.buddylabs.pinglide.ui.components
 
+import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -17,23 +18,44 @@ import org.junit.Test
 class TestMessageActionTest {
     @Test
     fun successExpiresAtTheRecommendedTimeoutAfterDelivery() =
-        assertNoticeLifetime(TestMessageOutcome("Laptop", TestMessageResult.Received))
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.Received))
 
     @Test
     fun offlineFeedbackExpiresAtTheRecommendedTimeoutAfterDelivery() =
-        assertNoticeLifetime(TestMessageOutcome("Laptop", TestMessageResult.Offline))
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.Offline))
 
     @Test
     fun acknowledgmentTimeoutFeedbackExpiresAtTheRecommendedTimeoutAfterDelivery() =
-        assertNoticeLifetime(TestMessageOutcome("Laptop", TestMessageResult.AckTimeout))
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.AckTimeout))
 
     @Test
     fun uncertainFeedbackExpiresAtTheRecommendedTimeoutAfterDelivery() =
-        assertNoticeLifetime(TestMessageOutcome("Laptop", TestMessageResult.Uncertain))
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.Uncertain))
+
+    @Test
+    fun priorUncertaintyUsesUnconfirmedNoticeInsteadOfDefiniteFailure() {
+        for (result in listOf(
+            DeliveryResult.Offline,
+            DeliveryResult.InvalidPairing,
+            DeliveryResult.LoginRequired
+        )) {
+            val outcome = TestMessageOutcome("Laptop", result, priorUncertainty = true)
+            assertEquals(R.string.home_test_uncertain_notice, outcome.detailsNoticeLabel)
+        }
+        val timeout =
+            TestMessageOutcome("Laptop", DeliveryResult.AckTimeout, priorUncertainty = true)
+        assertEquals(R.string.home_test_ack_timeout_notice, timeout.detailsNoticeLabel)
+    }
+
+    @Test
+    fun renewedAccessUsesFailedUploadNotice() {
+        val outcome = TestMessageOutcome("Laptop", DeliveryResult.AccessRefreshed)
+        assertEquals(R.string.pairing_test_access_refreshed, outcome.detailsNoticeLabel)
+    }
 
     @Test
     fun confirmedRemovalExpiresAtTheRecommendedTimeoutAfterDelivery() = assertNoticeLifetime(
-        TestMessageOutcome("Laptop", TestMessageResult.InvalidPairing, pairingRemoved = true)
+        TestMessageOutcome("Laptop", DeliveryResult.InvalidPairing, pairingRemoved = true)
     )
 
     private fun assertNoticeLifetime(outcome: TestMessageOutcome) = runTest {

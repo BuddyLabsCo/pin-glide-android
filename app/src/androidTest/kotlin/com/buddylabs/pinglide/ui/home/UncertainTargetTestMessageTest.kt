@@ -22,9 +22,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
-import com.buddylabs.pinglide.data.service.TestDeliveryService
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.settings.AppLanguage
@@ -101,7 +101,7 @@ class UncertainTargetTestMessageTest {
             )
 
             compose.runOnIdle {
-                delivery.complete(TestMessageOutcome(TARGET, TestMessageResult.Uncertain))
+                delivery.complete(TestMessageOutcome(TARGET, DeliveryResult.Uncertain))
             }
             awaitNotice(NOTICE)
             val notice = sheetText(NOTICE)
@@ -160,7 +160,7 @@ class UncertainTargetTestMessageTest {
             scope,
             language = AppLanguage.English,
             accessibilityManager = accessibility,
-            testDelivery = TestDeliveryService("https://delivery.test", client)
+            testDelivery = MessageDeliveryService("https://delivery.test", client)
         ) { error("Unexpected Pairing removal") }
         compose.onNodeWithText(TARGET).performClick()
         assertFeedback(expectedNotice, unexpectedNotice) {
@@ -197,7 +197,7 @@ class UncertainTargetTestMessageTest {
             send.performClick()
             sheetText("正在发送…").assertIsNotEnabled()
             compose.runOnIdle {
-                delivery.complete(TestMessageOutcome(TARGET, TestMessageResult.Uncertain))
+                delivery.complete(TestMessageOutcome(TARGET, DeliveryResult.Uncertain))
             }
             awaitNotice(NOTICE)
             val notice = sheetText(NOTICE).assertIsDisplayed().fetchSemanticsNode().boundsInWindow

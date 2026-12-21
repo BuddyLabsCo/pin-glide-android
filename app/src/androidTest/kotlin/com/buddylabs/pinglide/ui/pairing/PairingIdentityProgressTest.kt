@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
-import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
 import com.buddylabs.pinglide.domain.pairing.PairingConnection
@@ -71,6 +70,16 @@ class PairingIdentityProgressTest {
     private val authorizedSessions = ConcurrentLinkedQueue<String>()
     private val cancelledSessions = ConcurrentLinkedQueue<String>()
     private val testedPairings = ConcurrentLinkedQueue<String>()
+    private var loginLossFromSuccess: Boolean? = null
+    private val testMessages by lazy {
+        if (loginLossFromSuccess ==
+            null
+        ) {
+            pairingTestMessageWithSimulatedReceipt(store, renewal, testedPairings)
+        } else {
+            pairingTestMessageWithLoginLoss(store, renewal, testedPairings)
+        }
+    }
     private var expireDuringActivation = false
     private var successfulHandshakeEnabled = false
     private var connectionFails = false
@@ -221,7 +230,7 @@ class PairingIdentityProgressTest {
             )
         },
         { pairingId ->
-            pairingTestMessageWithSimulatedReceipt(store, renewal, testedPairings).send(pairingId)
+            testMessages.send(pairingId)
         }
     )
 
@@ -266,9 +275,21 @@ class PairingIdentityProgressTest {
         assertSuccessNavigation(PairingHost.Home)
     }
 
+    @Test
+    fun loginLossFromPairingSuccessKeepsUnconfirmedDeliveryVisible() {
+        loginLossFromSuccess = true
+        assertSuccessNavigation(PairingHost.Onboarding)
+    }
+
+    @Test
+    fun loginLossFromHomeDetailsKeepsUnconfirmedDeliveryVisible() {
+        loginLossFromSuccess = false
+        assertSuccessNavigation(PairingHost.Home)
+    }
+
     private fun assertSuccessNavigation(host: PairingHost) {
         successfulHandshakeEnabled = true
-        compose.withPairingSuccessNavigation(model, pairings, store, renewal, host) {
+        compose.withPairingSuccessNavigation(model, pairings, store, renewal, host, testMessages) {
             verifyActivation()
         }
     }
@@ -303,9 +324,14 @@ class PairingIdentityProgressTest {
         assertEquals(session.pairingId, model.state.value.activatedPairingId)
         compose.onNodeWithText("配对完成").assertIsDisplayed()
         compose.onNodeWithText("正在确认配对信息").assertDoesNotExist()
-        compose.sendTestMessageAndAssertPairingSuccess(pairing, model, store, testedPairings)
-        compose.onNodeWithText("进入首页").performClick()
-        compose.onNodeWithText("配对完成").assertDoesNotExist()
+        val fromSuccess = loginLossFromSuccess
+        if (fromSuccess != null) {
+            compose.assertLoginLossNotice(fromSuccess, model, renewal, testedPairings)
+        } else {
+            compose.sendTestMessageAndAssertPairingSuccess(pairing, model, store, testedPairings)
+            compose.onNodeWithText("进入首页").performClick()
+            compose.onNodeWithText("配对完成").assertDoesNotExist()
+        }
     }
 
     @Test
@@ -322,7 +348,7 @@ class PairingIdentityProgressTest {
     fun englishHomeCanConfirmAndReachFailure() {
         connectionFails = true
         renderPairing(AppLanguage.English)
-        startPairing(PairingHost.Home, AppLanguage.English)
+        compose.startPairing(model, session.sessionId, PairingHost.Home, AppLanguage.English)
         compose.waitUntil(5_000) {
             model.state.value.page == PairingEntryPage.Progress &&
                 model.state.value.problem == PairingEntryProblem.Unavailable
@@ -349,7 +375,7 @@ class PairingIdentityProgressTest {
             left = true
             model.close()
         }
-        startPairing(host, AppLanguage.SimplifiedChinese)
+        compose.startPairing(model, session.sessionId, host, AppLanguage.SimplifiedChinese)
         compose.waitUntil(5_000) {
             model.state.value.page == PairingEntryPage.Progress &&
                 model.state.value.problem == PairingEntryProblem.Unavailable
@@ -442,7 +468,7 @@ class PairingIdentityProgressTest {
 
     private fun beginGeneration(language: AppLanguage = AppLanguage.English) {
         renderPairing(language)
-        startPairing(PairingHost.Onboarding, language)
+        compose.startPairing(model, session.sessionId, PairingHost.Onboarding, language)
         val chinese = language == AppLanguage.SimplifiedChinese
         assertTrue(generationStarted.await(5, TimeUnit.SECONDS))
         compose.onNodeWithText(
@@ -470,23 +496,5 @@ class PairingIdentityProgressTest {
                 }
             }
         }
-    }
-
-    private fun startPairing(host: PairingHost, language: AppLanguage) {
-        compose.runOnIdle {
-            val home = HomeState()
-            model.cameraGranted(model.requestCamera(host, home), home)
-        }
-        compose.waitUntil(5_000) { model.state.value.page == PairingEntryPage.Scanner }
-        compose.runOnIdle { model.scan(session.sessionId, "My device") }
-        compose.waitUntil(5_000) { model.state.value.page == PairingEntryPage.Consent }
-        compose.onNodeWithText(
-            when {
-                language == AppLanguage.English && host == PairingHost.Home -> "Confirm target"
-                language == AppLanguage.English -> "Confirm and establish key"
-                host == PairingHost.Onboarding -> "确认并建立密钥"
-                else -> "确认添加设备"
-            }
-        ).performClick()
     }
 }

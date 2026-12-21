@@ -8,29 +8,37 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.app.LocalizedContent
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.domain.forwarding.DeliveryAttempt
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
+import com.buddylabs.pinglide.domain.forwarding.DeliveryService
+import com.buddylabs.pinglide.domain.forwarding.IndexedDeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
-import com.buddylabs.pinglide.domain.forwarding.TestDeliveryService
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
+import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
 import com.buddylabs.pinglide.domain.pairing.PairingHost
+import com.buddylabs.pinglide.domain.pairing.PairingService
 import com.buddylabs.pinglide.domain.pairing.PairingStore
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.domain.settings.SetupProgress
 import com.buddylabs.pinglide.domain.settings.SetupState
+import com.buddylabs.pinglide.generated.http.model.UploadRequest
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.home.HomePairingStore
@@ -38,6 +46,13 @@ import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
@@ -49,10 +64,15 @@ internal fun pairingTestMessageWithSimulatedReceipt(
     store,
     renewal,
     ::encryptTestMessage,
-    TestDeliveryService { _, _, selectItems ->
-        val items = selectItems()
-        testedPairings.addAll(items.map { it.target.pairingId })
-        items.map { TestMessageResult.Received }
+    DeliveryService { _, messageId, items, canSubmit ->
+        check(canSubmit())
+        testedPairings.addAll(items.map { it.pairingId })
+        DeliveryAttempt.Results(
+            messageId,
+            items.mapIndexed { index, item ->
+                IndexedDeliveryResult(index.toLong(), item.receiverId, DeliveryResult.Received)
+            }
+        )
     }
 )
 
@@ -62,6 +82,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
     store: HomePairingStore,
     renewal: CredentialRenewal,
     host: PairingHost,
+    testMessages: PairingTestMessage,
     verifyActivation: () -> Unit
 ) {
     val onboarding = host == PairingHost.Onboarding
@@ -75,7 +96,14 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
             renewal,
             { "Sender" }
         )
-    ) { error("Unexpected Home test delivery") }
+    ) { pairingId ->
+        testMessages.sendFromHome(
+            pairingId,
+            PairingService {
+                error("Unexpected inventory lookup")
+            }
+        )
+    }
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     instrumentation.uiAutomation.grantRuntimePermission(
         instrumentation.targetContext.packageName,
@@ -91,7 +119,10 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
                         AcceptedNavigation(
                             progress, true, { true }, LoginState.FirstDevice, home, model,
                             onRestoreSms = {}, onBackground = {}, onNewRegistration = {},
-                            settings = {}, setup = { error("Unexpected setup") }
+                            settings = {
+                            }, testMessages = testMessages, setup = {
+                                error("Unexpected setup")
+                            }
                         )
                     }
                 }
@@ -155,4 +186,84 @@ internal fun ComposeContentTestRule.assertConfirmationVisible() {
     onNodeWithText("配对完成").assertDoesNotExist()
     onNodeWithText("保持接收端上的鹊信窗口打开。完成后会自动进入配对完成页面。").assertIsDisplayed()
     assertAccessiblePairingProgress()
+}
+
+internal fun AndroidComposeTestRule<*, ComponentActivity>.startPairing(
+    model: PairingEntryViewModel,
+    sessionId: String,
+    host: PairingHost,
+    language: AppLanguage
+) {
+    runOnIdle {
+        val home = HomeState()
+        model.cameraGranted(model.requestCamera(host, home), home)
+    }
+    waitUntil(5_000) { model.state.value.page == PairingEntryPage.Scanner }
+    runOnIdle { model.scan(sessionId, "My device") }
+    waitUntil(5_000) { model.state.value.page == PairingEntryPage.Consent }
+    onNodeWithText(
+        when {
+            language == AppLanguage.English && host == PairingHost.Home -> "Confirm target"
+            language == AppLanguage.English -> "Confirm and establish key"
+            host == PairingHost.Onboarding -> "确认并建立密钥"
+            else -> "确认添加设备"
+        }
+    ).performClick()
+}
+
+internal fun pairingTestMessageWithLoginLoss(
+    store: PairingStore,
+    renewal: CredentialRenewal,
+    testedPairings: ConcurrentLinkedQueue<String>
+): PairingTestMessage {
+    val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        check(request.url.encodedPath == "/v2/messages")
+        val json = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
+        val upload = Json.decodeFromString<UploadRequest>(json)
+        testedPairings.add(upload.items.single().pairingId)
+        val (status, code) = when (testedPairings.size) {
+            1 -> 503 to "delivery_status_unavailable"
+            2 -> 401 to "credential_invalid"
+            else -> error("Unexpected upload replay")
+        }
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+            .code(status).message("Problem")
+            .body(
+                """{"status":$status,"code":"$code","requestId":"request",
+                    "title":"Problem","detail":"Problem","type":"/problems/problem"}"""
+                    .toResponseBody("application/problem+json".toMediaType())
+            ).build()
+    }.build()
+    return PairingTestMessage(
+        store,
+        renewal,
+        ::encryptTestMessage,
+        MessageDeliveryService("https://delivery.test", client)
+    )
+}
+
+internal fun AndroidComposeTestRule<*, ComponentActivity>.assertLoginLossNotice(
+    fromSuccess: Boolean,
+    model: PairingEntryViewModel,
+    renewal: CredentialRenewal,
+    testedPairings: ConcurrentLinkedQueue<String>
+) {
+    if (!fromSuccess) {
+        onNodeWithText("进入首页").performClick()
+        onNodeWithText("My device").performClick()
+    }
+    onNodeWithText("发送测试消息").performClick()
+    waitUntil(5_000) {
+        renewal.state.value == AuthorizationState.LoginRequired &&
+            model.state.value.page == PairingEntryPage.Idle
+    }
+    onNodeWithText("使用 QQ 重新登录").assertIsDisplayed()
+    onNodeWithText("发送测试消息").assertDoesNotExist()
+    waitUntil(5_000) {
+        onAllNodesWithText("投递未确认：无法获取投递结果").fetchSemanticsNodes().isNotEmpty()
+    }
+    onAllNodesWithText("投递未确认：无法获取投递结果").assertCountEquals(1)
+    onNodeWithText("投递未确认：无法获取投递结果").assertIsDisplayed()
+    assertEquals(listOf("pairing", "pairing"), testedPairings.toList())
 }

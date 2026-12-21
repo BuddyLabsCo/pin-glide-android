@@ -20,8 +20,8 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.domain.forwarding.DeliveryService
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
-import com.buddylabs.pinglide.domain.forwarding.TestDeliveryService
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
@@ -152,7 +152,7 @@ internal fun renderReadyHome(
     sendTest: suspend (String) -> TestMessageOutcome? = { null },
     missingKeyId: String? = null,
     accessibilityManager: AccessibilityManager? = null,
-    testDelivery: TestDeliveryService? = null,
+    testDelivery: DeliveryService? = null,
     onRemove: suspend (String) -> Unit
 ): HomeViewModel {
     val store = HomePairingStore(

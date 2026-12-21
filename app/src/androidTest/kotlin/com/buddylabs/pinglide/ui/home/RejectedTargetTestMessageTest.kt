@@ -21,9 +21,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
-import com.buddylabs.pinglide.data.service.TestDeliveryService
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.pairing.PairingFailure
 import com.buddylabs.pinglide.domain.pairing.PairingServiceException
 import com.buddylabs.pinglide.domain.pairing.Presence
@@ -141,7 +141,7 @@ class RejectedTargetTestMessageTest {
     @Test
     fun overlayExpiresAtTheExactRecommendedTimeout() = assertNoticeExpiresAtRecommendedTimeout(
         compose,
-        TestMessageOutcome(TARGET, TestMessageResult.InvalidPairing, pairingRemoved = true),
+        TestMessageOutcome(TARGET, DeliveryResult.InvalidPairing, pairingRemoved = true),
         REMOVED,
         RECOMMENDED_TIMEOUT
     )
@@ -247,7 +247,10 @@ class RejectedTargetTestMessageTest {
                 if (uploads.isEmpty()) it else afterUpload(it)
             },
             accessibilityManager = accessibility,
-            testDelivery = TestDeliveryService("https://delivery.test", rejectedUpload(errorCode))
+            testDelivery = MessageDeliveryService(
+                "https://delivery.test",
+                rejectedUpload(errorCode)
+            )
         ) { error("Unexpected Pairing removal") }
         if (short) compose.onNode(hasScrollAction()).performScrollToNode(hasText(TARGET))
         compose.onNodeWithText(TARGET).performClick()

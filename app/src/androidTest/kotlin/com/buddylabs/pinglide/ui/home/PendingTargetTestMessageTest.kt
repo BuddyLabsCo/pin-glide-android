@@ -38,8 +38,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import java.time.Instant
@@ -81,13 +81,13 @@ class PendingTargetTestMessageTest {
 
     @Test
     fun androidAccessibilityReportsOneSuccessWithoutAToast() =
-        assertAccessibleFeedback(TestMessageResult.Received, SUCCESS_MESSAGE)
+        assertAccessibleFeedback(DeliveryResult.Received, SUCCESS_MESSAGE)
 
     @Test
     fun androidAccessibilityReportsOfflineOnceAndUsesTheRecommendedTimeout() =
-        assertAccessibleFeedback(TestMessageResult.Offline, OFFLINE_MESSAGE)
+        assertAccessibleFeedback(DeliveryResult.Offline, OFFLINE_MESSAGE)
 
-    private fun assertAccessibleFeedback(result: TestMessageResult, message: String) {
+    private fun assertAccessibleFeedback(result: DeliveryResult, message: String) {
         val automation = InstrumentationRegistry.getInstrumentation()
             .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val verifyTalkBackSpeech = InstrumentationRegistry.getArguments()
@@ -246,16 +246,16 @@ class PendingTargetTestMessageTest {
     @Test
     fun delayedSuccessStaysWithTheDividerInAShortSheetAtDoubleFontScale() =
         withShortHomeViewport(compose) {
-            assertDelayedFeedbackInShortSheet(TestMessageResult.Received, SUCCESS_MESSAGE)
+            assertDelayedFeedbackInShortSheet(DeliveryResult.Received, SUCCESS_MESSAGE)
         }
 
     @Test
     fun delayedOfflineFeedbackStaysVisibleAndWrapsAboveThePrototypeLowerEdge() =
         withShortHomeViewport(compose) {
-            assertDelayedFeedbackInShortSheet(TestMessageResult.Offline, OFFLINE_MESSAGE)
+            assertDelayedFeedbackInShortSheet(DeliveryResult.Offline, OFFLINE_MESSAGE)
         }
 
-    private fun assertDelayedFeedbackInShortSheet(result: TestMessageResult, message: String) {
+    private fun assertDelayedFeedbackInShortSheet(result: DeliveryResult, message: String) {
         val delivery = CompletableDeferred<TestMessageOutcome>()
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val feedback = TestMessageFeedbackEvents(message)
@@ -288,7 +288,7 @@ class PendingTargetTestMessageTest {
                 delivery.complete(TestMessageOutcome("我的电脑", result))
             }
             send.assertIsEnabled()
-            if (result == TestMessageResult.Offline) {
+            if (result == DeliveryResult.Offline) {
                 val noticeBounds = sheetText(message).assertIsDisplayed().getUnclippedBoundsInRoot()
                 val viewport = sheetContent.getUnclippedBoundsInRoot()
                 assertTrue(
@@ -307,7 +307,7 @@ class PendingTargetTestMessageTest {
 
             send.performScrollTo()
             rename.performScrollTo()
-            if (result == TestMessageResult.Offline) {
+            if (result == DeliveryResult.Offline) {
                 val scrollRoom = with(compose.density) { 20.dp.toPx() }
                 sheetContent.performSemanticsAction(SemanticsActions.ScrollBy) {
                     it(0f, -scrollRoom)
@@ -397,7 +397,7 @@ class PendingTargetTestMessageTest {
             4f
         )
         compose.runOnIdle {
-            delivery.complete(TestMessageOutcome("我的电脑", TestMessageResult.Received))
+            delivery.complete(TestMessageOutcome("我的电脑", DeliveryResult.Received))
         }
         send.assertIsEnabled()
         assertEquals(

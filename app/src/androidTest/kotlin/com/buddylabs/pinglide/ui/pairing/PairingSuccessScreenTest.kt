@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.app.LocalizedContent
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.TestMessageAction
@@ -62,7 +62,7 @@ class PairingSuccessScreenTest {
         compose.onNodeWithText(
             "Sending…"
         ).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        response.complete(TestMessageOutcome("My device", TestMessageResult.Rejected))
+        response.complete(TestMessageOutcome("My device", DeliveryResult.Rejected))
         val notice = rejectionNotice().performScrollTo().assertIsDisplayed()
         val noticeBounds = notice.getUnclippedBoundsInRoot()
         assertTrue("Notice top: $noticeBounds", noticeBounds.top >= bottom - 120.dp - 1.dp)
@@ -89,7 +89,7 @@ class PairingSuccessScreenTest {
         assertTrue("Actions must reach the bottom", homeBounds.bottom >= bottom - 12.dp)
         send.performClick()
         compose.onNodeWithText("Sending…").assertIsNotEnabled()
-        response.complete(TestMessageOutcome("My device", TestMessageResult.Rejected))
+        response.complete(TestMessageOutcome("My device", DeliveryResult.Rejected))
         val notice = rejectionNotice().assertIsDisplayed()
         assertTrue(notice.getUnclippedBoundsInRoot().bottom < sendBounds.top)
         assertEquals(sendBounds, send.assertIsEnabled().getUnclippedBoundsInRoot())

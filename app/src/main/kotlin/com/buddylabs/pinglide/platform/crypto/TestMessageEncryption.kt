@@ -1,6 +1,6 @@
 package com.buddylabs.pinglide.platform.crypto
 
-import com.buddylabs.pinglide.domain.forwarding.TestCiphertext
+import com.buddylabs.pinglide.domain.forwarding.DeliveryCiphertext
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import java.security.GeneralSecurityException
 import java.time.Instant
@@ -19,7 +19,7 @@ private class VerificationMessage(
     val receivedAt: String? = null
 )
 
-fun encryptTestMessage(key: ByteArray, receivedAt: Long): TestCiphertext = encryptMessage(
+fun encryptTestMessage(key: ByteArray, receivedAt: Long): DeliveryCiphertext = encryptMessage(
     key,
     "【鹊信】这是一条测试短信，验证码 482913。请勿用于真实登录。",
     "482913",
@@ -31,7 +31,7 @@ fun encryptMessage(
     smsText: String,
     otp: String,
     receivedAt: Long?
-): TestCiphertext {
+): DeliveryCiphertext {
     val plaintext = Json.encodeToString(
         VerificationMessage(
             "verification_message",
@@ -49,7 +49,7 @@ fun encryptMessage(
     } finally {
         plaintext.fill(0)
     }
-    return TestCiphertext(
+    return DeliveryCiphertext(
         Base64.getEncoder().encodeToString(nonce),
         Base64.getEncoder().encodeToString(ciphertext)
     )

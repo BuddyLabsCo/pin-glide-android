@@ -20,7 +20,8 @@ internal class HomePairingStore(
     missingKeyId: String? = null
 ) : IdentityStore,
     PairingStore {
-    private val authority = IdentitySnapshot(
+    @Volatile
+    private var authority = IdentitySnapshot(
         generation = 1,
         identity = SenderIdentity(
             "account",
@@ -125,5 +126,5 @@ internal class HomePairingStore(
         expected: IdentitySnapshot,
         replacement: IdentitySnapshot,
         attempt: LoginAttempt
-    ): Boolean = error("Unexpected renewal")
+    ): Boolean = authority == expected && attempt.commit { authority = replacement }
 }

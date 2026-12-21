@@ -1,6 +1,6 @@
 package com.buddylabs.pinglide.platform.crypto
 
-import com.buddylabs.pinglide.domain.forwarding.TestCiphertext
+import com.buddylabs.pinglide.domain.forwarding.DeliveryCiphertext
 import java.util.Base64
 import java.util.TimeZone
 import javax.crypto.Cipher
@@ -90,7 +90,7 @@ class VerificationMessageTest {
         )
     }
 
-    private fun decrypt(encrypted: TestCiphertext): JsonObject {
+    private fun decrypt(encrypted: DeliveryCiphertext): JsonObject {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,

@@ -2,8 +2,8 @@ package com.buddylabs.pinglide.ui.components
 
 import androidx.annotation.StringRes
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,7 +45,7 @@ class TestMessageAction(
         operation = scope.launch {
             val result = sendTest(target)
             if (expected == epoch) {
-                val received = result?.result == TestMessageResult.Received
+                val received = result?.result == DeliveryResult.Received
                 mutableState.value = TestMessageState(
                     outcome = result,
                     announceReceived = received && announceSuccess
@@ -70,11 +70,21 @@ class TestMessageAction(
 @get:StringRes
 internal val TestMessageOutcome.detailsNoticeLabel: Int?
     get() = when {
+        priorUncertainty && feedbackResult == DeliveryResult.Uncertain ->
+            R.string.home_test_uncertain_notice
+
         pairingRemoved -> R.string.home_test_pairing_removed
-        result == TestMessageResult.Received -> R.string.pairing_test_received
-        result == TestMessageResult.Offline -> R.string.home_test_offline_notice
-        result == TestMessageResult.AckTimeout -> R.string.home_test_ack_timeout_notice
-        result == TestMessageResult.Uncertain -> R.string.home_test_uncertain_notice
+
+        result == DeliveryResult.Received -> R.string.pairing_test_received
+
+        result == DeliveryResult.Offline -> R.string.home_test_offline_notice
+
+        result == DeliveryResult.AckTimeout -> R.string.home_test_ack_timeout_notice
+
+        result == DeliveryResult.Uncertain -> R.string.home_test_uncertain_notice
+
+        result == DeliveryResult.AccessRefreshed -> R.string.pairing_test_access_refreshed
+
         else -> null
     }
 
