@@ -325,7 +325,7 @@ class LogoutRaceTest {
         local.await()
 
         assertEquals(0, store.loginCommits)
-        assertTrue(login.state.value != LoginState.FirstDevice)
+        assertEquals(LoginState.Welcome, login.state.value)
         assertLoggedOut()
     }
 
@@ -344,7 +344,7 @@ class LogoutRaceTest {
 
         assertEquals(1, store.loginCommits)
         assertEquals(LoginState.FirstDevice, second.state.value)
-        assertTrue(first.state.value != LoginState.FirstDevice)
+        assertEquals(LoginState.FirstDevice, first.state.value)
     }
 
     @Test

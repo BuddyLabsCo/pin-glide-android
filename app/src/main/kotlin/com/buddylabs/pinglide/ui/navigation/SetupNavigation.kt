@@ -48,7 +48,6 @@ fun SetupNavigation(
     onBatterySettings: () -> Boolean,
     loginState: LoginState,
     onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
     logoutState: LogoutState,
     onRetryLogout: () -> Unit,
     onCancelLogin: () -> Unit,
@@ -128,7 +127,6 @@ fun SetupNavigation(
         SetupDestination.QqLogin -> QqLoginScreen(
             state = loginState,
             onLogin = onLogin,
-            onNewAccount = onNewAccount,
             onCancel = onCancelLogin,
             onRetryStorage = onRetryIdentity,
             onBack = leaveLogin

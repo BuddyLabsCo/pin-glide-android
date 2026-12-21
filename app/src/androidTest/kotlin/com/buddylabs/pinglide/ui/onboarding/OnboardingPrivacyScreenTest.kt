@@ -121,7 +121,6 @@ class OnboardingPrivacyScreenTest {
                         onBatterySettings = { error("Unexpected battery settings") },
                         loginState = LoginState.Entry,
                         onLogin = { error("Unexpected login") },
-                        onNewAccount = { error("Unexpected new Account") },
                         logoutState = LogoutState.Ready,
                         onRetryLogout = { error("Unexpected logout") },
                         onCancelLogin = { error("Unexpected login cancellation") },

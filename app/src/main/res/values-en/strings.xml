@@ -208,8 +208,7 @@
     <string name="account_logout_title">Log out?</string>
     <string name="account_logout_description">Pin Glide will immediately stop forwarding on this device and try to revoke its service credentials. Device Pairings and local Pairing keys will be kept.</string>
     <string name="account_logout_storage_error">Forwarding has stopped, but the logout state could not be saved. Retry before closing the app.</string>
-    <string name="account_restore_error">Could not restore the original Sender. Retry, or verify your QQ account again to register a new Sender. Existing Pairing keys are kept until the new login succeeds.</string>
-    <string name="account_new_login">Register a Sender with fresh QQ authorization</string>
+    <string name="account_restore_error">Could not restore the original Sender. Retry with the original Account. Existing Pairing keys are retained.</string>
     <string name="senders_this_device">This device</string>
     <string name="senders_other_devices">Other Sender devices</string>
     <string name="senders_no_others">No other Sender devices</string>

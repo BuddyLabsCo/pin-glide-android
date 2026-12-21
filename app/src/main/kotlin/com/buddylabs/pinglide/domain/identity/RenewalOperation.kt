@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.domain.identity
 
 import java.time.DateTimeException
 import java.time.Instant
+import java.util.UUID
 import kotlinx.serialization.Serializable
 
 enum class CredentialAccess { Management, Upload }
@@ -19,6 +20,17 @@ internal fun IdentitySnapshot.needsRenewal(
     return generation == rejectedGeneration ||
         !Instant.parse(expiresAt).isAfter(now.plusSeconds(300))
 }
+
+internal fun IdentitySnapshot.nextRenewalOperation(now: Instant): RenewalOperation = renewal?.let {
+    if (!it.canRetransmit(now)) throw AuthorizationException(AuthorizationState.RecoveryRequired)
+    it.copy(attempt = 1)
+} ?: RenewalOperation(
+    UUID.randomUUID().toString(),
+    0,
+    generation,
+    now.toString(),
+    checkNotNull(identity).refresh.expiresAt
+)
 
 enum class AuthorizationState {
     Checking,

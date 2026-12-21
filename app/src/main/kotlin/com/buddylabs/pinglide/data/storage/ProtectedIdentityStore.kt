@@ -245,8 +245,8 @@ class ProtectedIdentityStore internal constructor(
             storageOperation {
                 val (document, original, alias) = load()
                 if (original.generation != expected.generation ||
-                    original.identity?.accountId != expected.identity?.accountId ||
-                    original.identity?.senderId != expected.identity?.senderId ||
+                    original.identity?.senderContext() != expected.identity?.senderContext() ||
+                    original.restoration != expected.restoration ||
                     original.renewal != expected.renewal ||
                     original.refreshState != expected.refreshState ||
                     original.closedSenderIds != expected.closedSenderIds
@@ -390,12 +390,22 @@ class ProtectedIdentityStore internal constructor(
         replacement: IdentitySnapshot
     ) {
         require(replacement.generation == Math.addExact(original.generation, 1))
-        require(replacement.identity == null && replacement.renewal == null)
-        if (original.identity != null) {
+        require(
+            replacement.identity == null && replacement.renewal == null &&
+                replacement.restoration == null
+        )
+        val senderId = original.identity?.senderId ?: original.restoration?.senderId
+        if (senderId != null) {
             require(replacement.refreshState.closesRegistration)
+            if (original.identity == null) {
+                require(
+                    original.refreshState == RefreshState.LoggedOut &&
+                        replacement.refreshState == RefreshState.RegistrationRevoked
+                )
+            }
             require(
                 replacement.closedSenderIds ==
-                    original.closedSenderIds + original.identity.senderId
+                    original.closedSenderIds + senderId
             )
         } else {
             require(original.refreshState.closesRegistration)

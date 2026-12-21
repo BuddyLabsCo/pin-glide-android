@@ -33,7 +33,6 @@ class OnboardingActionsTest {
                 QqLoginScreen(
                     state = LoginState.Entry,
                     onLogin = { loginRequests++ },
-                    onNewAccount = {},
                     onCancel = {},
                     onRetryStorage = {},
                     onBack = {}
@@ -57,7 +56,6 @@ class OnboardingActionsTest {
                 QqLoginScreen(
                     state = LoginState.Error,
                     onLogin = { loginRequests++ },
-                    onNewAccount = { error("QQ sign-in failure cannot open new registration") },
                     onCancel = { cancellations++ },
                     onRetryStorage = { error("QQ sign-in failure cannot retry storage") },
                     onBack = { error("QQ sign-in failure must return to QQ sign-in") }
@@ -82,6 +80,30 @@ class OnboardingActionsTest {
             assertEquals(1, cancellations)
             assertEquals(1, loginRequests)
         }
+    }
+
+    @Test
+    fun restorationFailureOffersOnlyRetryAndBack() {
+        var retries = 0
+        var backs = 0
+        compose.setContent {
+            PinGlideTheme {
+                QqLoginScreen(
+                    state = LoginState.RestorationError,
+                    onLogin = { retries++ },
+                    onCancel = { error("Unexpected cancellation") },
+                    onRetryStorage = { error("Unexpected storage retry") },
+                    onBack = { backs++ }
+                )
+            }
+        }
+        compose.onNodeWithText(text(R.string.account_restore_error)).assertExists()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(2)
+        compose.onNodeWithText(text(R.string.setup_qq_retry)).performTouchInput { click() }
+        compose.onNodeWithContentDescription(text(R.string.setup_back)).performTouchInput {
+            click()
+        }
+        compose.runOnIdle { assertEquals(listOf(1, 1), listOf(retries, backs)) }
     }
 
     @Test

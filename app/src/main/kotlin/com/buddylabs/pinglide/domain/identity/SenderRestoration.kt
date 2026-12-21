@@ -2,10 +2,8 @@ package com.buddylabs.pinglide.domain.identity
 
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 
 enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, Restored }
 
@@ -87,11 +85,7 @@ class SenderRestoration(
         try {
             check(store.accept(original.generation, identity, current))
         } finally {
-            if (current.accepted) {
-                withContext(NonCancellable) {
-                    if (renewal.resumeSession(expectedSession, current)) renewal.recover()
-                }
-            }
+            renewal.reconcileAcceptedLogin(expectedSession, current)
         }
         return RestorationState.Restored
     }
@@ -132,13 +126,14 @@ class SenderRestoration(
     fun cancel() {
         val current = attempt ?: return
         current.cancel()
+        if (current.accepted) return
         if (state.value != RestorationState.Restored) finish(current, RestorationState.Cancelled)
-        renewal.loginAttempts.finish(current)
         attempt = null
     }
 
     fun leave() {
         cancel()
+        attempt = null
         if (state.value != RestorationState.Restored) mutableState.value = RestorationState.Idle
     }
 

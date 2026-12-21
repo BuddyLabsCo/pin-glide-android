@@ -46,7 +46,6 @@ import com.buddylabs.pinglide.ui.components.ScreenLayout
 fun QqLoginScreen(
     state: LoginState,
     onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
     onCancel: () -> Unit,
     onRetryStorage: () -> Unit,
     onBack: () -> Unit
@@ -105,7 +104,7 @@ fun QqLoginScreen(
         LoginState.Error -> QqSignInFailureScreen(onLogin, onCancel)
 
         LoginState.RestorationError, LoginState.StorageError ->
-            LoginErrorScreen(state, onLogin, onNewAccount, onRetryStorage, onBack)
+            LoginErrorScreen(state, onLogin, onRetryStorage, onBack)
 
         LoginState.FirstDevice, LoginState.Welcome, LoginState.Revoked -> Unit
     }
@@ -180,7 +179,6 @@ private fun QqSignInFailureScreen(onRetry: () -> Unit, onBack: () -> Unit) {
 private fun LoginErrorScreen(
     state: LoginState,
     onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
     onRetryStorage: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -201,33 +199,15 @@ private fun LoginErrorScreen(
         onBack = onBack,
         error = true
     ) {
-        LoginErrorActions(storageError, onLogin, onNewAccount, onRetryStorage)
-    }
-}
-
-@Composable
-private fun LoginErrorActions(
-    storageError: Boolean,
-    onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
-    onRetryStorage: () -> Unit
-) {
-    Button(
-        onClick = if (storageError) onRetryStorage else onLogin,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-    ) {
-        Text(
-            stringResource(
-                if (storageError) R.string.setup_check_again else R.string.setup_qq_retry
-            )
-        )
-    }
-    if (!storageError) {
-        TextButton(
-            onClick = onNewAccount,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        Button(
+            onClick = if (storageError) onRetryStorage else onLogin,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
         ) {
-            Text(stringResource(R.string.account_new_login))
+            Text(
+                stringResource(
+                    if (storageError) R.string.setup_check_again else R.string.setup_qq_retry
+                )
+            )
         }
     }
 }

@@ -1,9 +1,13 @@
 package com.buddylabs.pinglide.data.storage
 
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.ExplicitLogin
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
+import com.buddylabs.pinglide.domain.identity.LoginFailure
+import com.buddylabs.pinglide.domain.identity.LoginServiceException
+import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RefreshState
@@ -23,8 +27,11 @@ import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -37,16 +44,16 @@ import org.junit.Test
 
 class ProtectedIdentityStoreTest {
     private lateinit var directory: File
-    private lateinit var protection: TestProtection
+    private lateinit var protection: TestSnapshotProtection
     private lateinit var store: ProtectedIdentityStore
     private val file get() = File(directory, "identity.snapshot")
-    private val identity = identity("account", "sender", "first")
+    private val identity = testSenderIdentity("account", "sender", "first")
     private val key = ByteArray(32) { 7 }
 
     @Before
     fun setUp() {
         directory = Files.createTempDirectory("pinglide-identity-").toFile()
-        protection = TestProtection()
+        protection = TestSnapshotProtection()
         store = ProtectedIdentityStore(directory, protection)
     }
 
@@ -74,11 +81,11 @@ class ProtectedIdentityStoreTest {
         assertFalse(
             store.accept(
                 loggedOut.generation,
-                identity("other", "new-sender", "other"),
+                testSenderIdentity("other", "new-sender", "other"),
                 LoginAttempt()
             )
         )
-        val restored = identity("account", "sender", "new")
+        val restored = testSenderIdentity("account", "sender", "new")
         assertTrue(reopened().accept(loggedOut.generation, restored, LoginAttempt()))
 
         val after = reopened().readPairings()
@@ -109,7 +116,7 @@ class ProtectedIdentityStoreTest {
         assertNull(switched.restoration)
         assertEquals(before.authority.generation + 1, switched.generation)
         assertFalse(store.accept(before.authority.generation, identity, LoginAttempt()))
-        val replacement = identity("other", "other-sender", "second")
+        val replacement = testSenderIdentity("other", "other-sender", "second")
         assertTrue(store.accept(switched.generation, replacement, LoginAttempt()))
         assertTrue(reopened().readPairings().items.isEmpty())
         assertFalse(store.select(before, "pairing", true))
@@ -132,7 +139,7 @@ class ProtectedIdentityStoreTest {
         assertTrue(store.updateRenewal(before, pending))
         val renewed = pending.copy(
             generation = before.generation + 1,
-            identity = identity("account", "sender", "renewed"),
+            identity = testSenderIdentity("account", "sender", "renewed"),
             renewal = null
         )
         assertTrue(store.updateRenewal(pending, renewed))
@@ -173,7 +180,7 @@ class ProtectedIdentityStoreTest {
             { error("Unexpected authorization") },
             { _, senderId, _ ->
                 assertEquals("sender", senderId)
-                identity("account", "sender", "restored")
+                testSenderIdentity("account", "sender", "restored")
             },
             renewal,
             { "Phone" }
@@ -224,16 +231,92 @@ class ProtectedIdentityStoreTest {
     @Test
     fun failedMigrationPreservesOriginalProtectedSnapshot() = runBlocking {
         seedPairing()
-        val legacy = JsonObject(protection.document + ("version" to JsonPrimitive(2)))
+        val pairings = protection.document.getValue("pairings").jsonArray.map { entry ->
+            JsonObject(entry.jsonObject - "protectedKey" + ("key" to Json.encodeToJsonElement(key)))
+        }
+        val legacy = JsonObject(
+            protection.document +
+                mapOf("version" to JsonPrimitive(2), "pairings" to JsonArray(pairings))
+        )
         file.writeText(
             Json.encodeToString(protection.seal(legacy.toString().toByteArray(), null, "identity"))
         )
         val original = file.readBytes()
-        protection.failSeal = true
+        protection.failPairingSeal = true
         assertUnreadablePreserved(original)
-        protection.failSeal = false
-        assertArrayEquals(key, reopened().readPairings().items.single().key)
+        protection.failPairingSeal = false
+        val pairing = reopened().readPairings().items.single()
+        assertArrayEquals(key, pairing.key)
+        assertFalse(pairing.enabled)
+        assertEquals(JsonPrimitive(3), protection.document["version"])
+        assertFalse(
+            protection.document.getValue(
+                "pairings"
+            ).jsonArray.single().jsonObject.containsKey("key")
+        )
     }
+
+    @Test
+    fun confirmedRevocationAfterLogoutClearsRetainedRegistrationButAmbiguousFailureDoesNot() =
+        runBlocking {
+            seedPairing()
+            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
+            renewal.logout(store).await()
+            val loggedOut = reopened().read()
+            val original = file.readBytes()
+            val mismatched = loggedOut.copy(restoration = SenderContext("other-account", "sender"))
+            assertFalse(
+                store.updateRenewal(
+                    mismatched,
+                    IdentitySnapshot(
+                        generation = loggedOut.generation + 1,
+                        refreshState = RefreshState.RegistrationRevoked,
+                        closedSenderIds = loggedOut.closedSenderIds + "sender"
+                    )
+                )
+            )
+            assertArrayEquals(original, file.readBytes())
+            var failure = LoginFailure.SenderUnavailable
+            var replacement: SenderIdentity? = null
+            val login = ExplicitLogin(
+                store,
+                { error("Unexpected authorization") },
+                { _, senderId, _ ->
+                    val next = replacement
+                    if (next == null) {
+                        assertEquals("sender", senderId)
+                        throw LoginServiceException(failure)
+                    }
+                    assertNull(senderId)
+                    next
+                },
+                renewal,
+                { "Phone" }
+            )
+            login.beginRegistration()
+            login.login()
+            assertEquals(LoginState.RestorationError, login.state.value)
+            assertEquals(loggedOut, reopened().read())
+            assertArrayEquals(original, file.readBytes())
+
+            failure = LoginFailure.RegistrationRevoked
+            login.login()
+            val revoked = reopened().read()
+            assertEquals(LoginState.Revoked, login.state.value)
+            assertEquals(RefreshState.RegistrationRevoked, revoked.refreshState)
+            assertEquals(loggedOut.generation + 1, revoked.generation)
+            assertNull(revoked.restoration)
+            assertEquals(setOf("sender"), revoked.closedSenderIds)
+            assertTrue(protection.document.getValue("pairings").jsonArray.isEmpty())
+            assertFalse(store.accept(loggedOut.generation, identity, LoginAttempt()))
+            login.beginRegistration()
+            assertEquals(LoginState.Entry, login.state.value)
+            replacement = testSenderIdentity("account", "new-sender", "new")
+            login.login()
+            assertEquals(LoginState.FirstDevice, login.state.value)
+            assertEquals("new-sender", reopened().read().identity?.senderId)
+            assertTrue(reopened().readPairings().items.isEmpty())
+        }
 
     private suspend fun assertUnreadablePreserved(original: ByteArray) {
         assertTrue(runCatching { reopened().read() }.exceptionOrNull() is IdentityStorageException)
@@ -273,44 +356,46 @@ class ProtectedIdentityStoreTest {
     }
 
     private fun reopened() = ProtectedIdentityStore(directory, protection)
+}
 
-    private fun identity(account: String, sender: String, token: String): SenderIdentity {
-        val expiry = "2099-01-01T00:00:00Z"
-        return SenderIdentity(
-            account,
-            sender,
-            ManagementCredential("$token-management", expiry),
-            UploadCredential("$token-upload", expiry),
-            RefreshCredential("$token-refresh", expiry)
+internal fun testSenderIdentity(account: String, sender: String, token: String): SenderIdentity {
+    val expiry = "2099-01-01T00:00:00Z"
+    return SenderIdentity(
+        account,
+        sender,
+        ManagementCredential("$token-management", expiry),
+        UploadCredential("$token-upload", expiry),
+        RefreshCredential("$token-refresh", expiry)
+    )
+}
+
+internal class TestSnapshotProtection : SnapshotProtection() {
+    var failSeal = false
+    var failPairingSeal = false
+    var failOpen = false
+    var document = JsonObject(emptyMap())
+        private set
+
+    override fun seal(
+        plaintext: ByteArray,
+        existingAlias: String?,
+        context: String
+    ): ProtectedSnapshot {
+        check(!failSeal || context != "identity")
+        check(!failPairingSeal || context == "identity")
+        if (context == "identity") {
+            document = Json.parseToJsonElement(plaintext.toString(Charsets.UTF_8)).jsonObject
+        }
+        return ProtectedSnapshot(
+            2,
+            existingAlias ?: "test-key",
+            ByteArray(12),
+            plaintext.copyOf()
         )
     }
 
-    private class TestProtection : SnapshotProtection() {
-        var failSeal = false
-        var failOpen = false
-        var document = JsonObject(emptyMap())
-            private set
-
-        override fun seal(
-            plaintext: ByteArray,
-            existingAlias: String?,
-            context: String
-        ): ProtectedSnapshot {
-            check(!failSeal || context != "identity")
-            if (context == "identity") {
-                document = Json.parseToJsonElement(plaintext.toString(Charsets.UTF_8)).jsonObject
-            }
-            return ProtectedSnapshot(
-                2,
-                existingAlias ?: "test-key",
-                ByteArray(12),
-                plaintext.copyOf()
-            )
-        }
-
-        override fun open(snapshot: ProtectedSnapshot, context: String): ByteArray {
-            check(!failOpen || context != "identity")
-            return snapshot.ciphertext.copyOf()
-        }
+    override fun open(snapshot: ProtectedSnapshot, context: String): ByteArray {
+        check(!failOpen || context != "identity")
+        return snapshot.ciphertext.copyOf()
     }
 }

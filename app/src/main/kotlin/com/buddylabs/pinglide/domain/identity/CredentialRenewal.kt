@@ -2,7 +2,6 @@ package com.buddylabs.pinglide.domain.identity
 
 import java.time.Clock
 import java.time.Instant
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -78,6 +77,11 @@ class CredentialRenewal(
         publish(AuthorizationState.Checking)
         return true
     }
+
+    internal suspend fun reconcileAcceptedLogin(session: Long, attempt: LoginAttempt) =
+        withContext(NonCancellable) {
+            if (attempt.accepted && resumeSession(session, attempt)) recover()
+        }
 
     @Synchronized
     internal fun beginLoginAttempt() = loginAttempts.begin() to sessionGeneration
@@ -381,18 +385,7 @@ class CredentialRenewal(
         if (!Instant.parse(identity.refresh.expiresAt).isAfter(clock.instant())) {
             return invalidate(original, RefreshState.LoginRequired)
         }
-        val operation = original.renewal?.let {
-            if (!it.canRetransmit(clock.instant())) {
-                throw AuthorizationException(AuthorizationState.RecoveryRequired)
-            }
-            it.copy(attempt = 1)
-        } ?: RenewalOperation(
-            UUID.randomUUID().toString(),
-            0,
-            original.generation,
-            clock.instant().toString(),
-            identity.refresh.expiresAt
-        )
+        val operation = original.nextRenewalOperation(clock.instant())
         val pending = original.copy(renewal = operation)
         val saved = gate.withLock {
             requireAuthority(store.read())

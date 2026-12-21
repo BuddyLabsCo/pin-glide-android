@@ -38,20 +38,7 @@ class ExplicitLogin(
         mutableState.value = LoginState.Restoring
         try {
             snapshot = store.read()
-            mutableState.value = when {
-                snapshot.refreshState == RefreshState.RegistrationRevoked -> LoginState.Revoked
-
-                snapshot.refreshState == RefreshState.RegistrationClosed -> LoginState.Welcome
-
-                snapshot.refreshState == RefreshState.LoggedOut -> LoginState.Welcome
-
-                snapshot.identity != null -> LoginState.FirstDevice
-
-                snapshot.generation == 0L || snapshot.closedSenderIds.isNotEmpty() ->
-                    LoginState.Entry
-
-                else -> LoginState.StorageError
-            }
+            mutableState.value = snapshot.loginState()
         } catch (_: IdentityStorageException) {
             mutableState.value = LoginState.StorageError
         }
@@ -61,6 +48,7 @@ class ExplicitLogin(
         try {
             snapshot = renewal.beginRegistration()
             cancel()
+            attempt = null
             mutableState.value = LoginState.Entry
         } catch (_: IdentityStorageException) {
             mutableState.value = if (logoutState.value == LogoutState.Failed) {
@@ -71,7 +59,7 @@ class ExplicitLogin(
         }
     }
 
-    suspend fun login(registerNew: Boolean = false) {
+    suspend fun login() {
         if (logoutState.value != LogoutState.Ready || state.value !in
             listOf(LoginState.Entry, LoginState.Error, LoginState.RestorationError)
         ) {
@@ -79,41 +67,34 @@ class ExplicitLogin(
         }
         val (current, expectedSession) = renewal.beginLoginAttempt()
         attempt = current
-        val retained = snapshot.restoration
+        val original = snapshot
         mutableState.value = LoginState.Loading
+        var result = LoginState.Entry
         try {
-            require(!registerNew || retained == null)
-            val name = senderName()
-            check(isCurrent(current, expectedSession))
-            check(store.read().generation == snapshot.generation)
-            val identity = service.login(name, senderId = retained?.senderId) { challenge ->
-                check(isCurrent(current, expectedSession))
-                check(store.read().generation == snapshot.generation)
-                authorization.authorize(challenge).also {
-                    check(isCurrent(current, expectedSession))
-                    check(store.read().generation == snapshot.generation)
-                }
-            }
-            acceptLogin(identity, current, retained, expectedSession)
+            acceptLogin(original, current, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()
-            if (isCurrent(current, expectedSession)) {
-                mutableState.value =
-                    if (current.accepted) LoginState.FirstDevice else LoginState.Entry
-            }
             throw cancelled
         } catch (failure: Exception) {
-            if (isCurrent(current, expectedSession)) {
-                mutableState.value = loginFailure(failure, retained)
-            }
+            result = loginFailure(failure, original.restoration)
         } finally {
-            renewal.loginAttempts.finish(current)
+            finishLogin(original, current, expectedSession, result)
         }
     }
 
     private fun isCurrent(current: LoginAttempt, expectedSession: Long): Boolean =
         attempt === current && renewal.loginAttempts.isCurrent(current) &&
             renewal.sessionGeneration == expectedSession
+
+    private suspend fun requireCurrent(
+        original: IdentitySnapshot,
+        current: LoginAttempt,
+        session: Long
+    ) {
+        check(isCurrent(current, session))
+        val latest = store.read()
+        check(isCurrent(current, session) && latest.generation == original.generation)
+    }
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
@@ -127,47 +108,114 @@ class ExplicitLogin(
     }
 
     private suspend fun acceptLogin(
-        identity: SenderIdentity,
+        original: IdentitySnapshot,
         current: LoginAttempt,
-        retained: SenderContext?,
         expectedSession: Long
     ) {
-        if (!isCurrent(current, expectedSession)) return
+        val retained = original.restoration
+        val name = senderName()
+        requireCurrent(original, current, expectedSession)
+        val identity = try {
+            service.login(name, senderId = retained?.senderId) { challenge ->
+                requireCurrent(original, current, expectedSession)
+                authorization.authorize(challenge).also {
+                    requireCurrent(original, current, expectedSession)
+                }
+            }
+        } catch (failure: LoginServiceException) {
+            if (!failure.registrationRevoked || retained == null) throw failure
+            requireCurrent(original, current, expectedSession)
+            val revoked = IdentitySnapshot(
+                generation = Math.addExact(original.generation, 1),
+                refreshState = RefreshState.RegistrationRevoked,
+                closedSenderIds = original.closedSenderIds + retained.senderId
+            )
+            check(store.updateRenewal(original, revoked, current))
+            return
+        }
+        check(isCurrent(current, expectedSession))
         identity.validate(clock.instant(), requireFresh = true)
         require(
             retained == null ||
                 (retained.accountId == identity.accountId && retained.senderId == identity.senderId)
         )
-        require(identity.senderId !in snapshot.closedSenderIds)
+        require(identity.senderId !in original.closedSenderIds)
+        check(store.accept(original.generation, identity, current))
+    }
+
+    private suspend fun finishLogin(
+        original: IdentitySnapshot,
+        current: LoginAttempt,
+        expectedSession: Long,
+        result: LoginState
+    ) = withContext(NonCancellable) {
         try {
-            check(store.accept(snapshot.generation, identity, current))
-        } finally {
-            if (current.accepted) {
-                withContext(NonCancellable) {
-                    if (renewal.resumeSession(expectedSession, current)) {
-                        renewal.recover()
-                        if (attempt === current && renewal.loginAttempts.isCurrent(current) &&
-                            renewal.isSessionCurrent(expectedSession + 1)
-                        ) {
-                            mutableState.value = LoginState.FirstDevice
-                        }
-                    }
-                }
+            renewal.reconcileAcceptedLogin(expectedSession, current)
+            if (attempt !== current) return@withContext
+            val latest = try {
+                store.read()
+            } catch (_: IdentityStorageException) {
+                null
             }
+            if (attempt !== current) return@withContext
+            if (latest != null) snapshot = latest
+            mutableState.value = when {
+                logoutState.value != LogoutState.Ready -> LoginState.Welcome
+
+                !current.accepted && isCurrent(current, expectedSession) &&
+                    (latest == null || latest.generation == original.generation) ->
+                    if (latest == null) LoginState.StorageError else result
+
+                else -> settledState(latest)
+            }
+        } finally {
+            renewal.loginAttempts.finish(current)
+            if (attempt === current) attempt = null
         }
     }
 
+    private fun settledState(latest: IdentitySnapshot?): LoginState =
+        when (authorizationState.value) {
+            AuthorizationState.RegistrationRevoked -> LoginState.Revoked
+
+            AuthorizationState.RegistrationClosed -> LoginState.Welcome
+
+            AuthorizationState.LoggedOut -> if (latest?.refreshState?.closesRegistration == true) {
+                latest.loginState()
+            } else {
+                LoginState.Welcome
+            }
+
+            else -> latest?.loginState() ?: LoginState.StorageError
+        }
+
     fun cancel() {
         val current = attempt
-        current?.let(renewal.loginAttempts::finish)
-        mutableState.value =
-            if (current?.accepted == true) LoginState.FirstDevice else LoginState.Entry
+        current?.cancel()
+        if (current?.accepted == true) return
         attempt = null
+        if (state.value !in setOf(LoginState.FirstDevice, LoginState.Revoked, LoginState.Welcome)) {
+            mutableState.value = LoginState.Entry
+        }
     }
 
     fun leaveAccount() {
-        cancel()
+        attempt?.cancel()
+        attempt = null
         snapshot = IdentitySnapshot()
         mutableState.value = LoginState.Welcome
     }
+}
+
+private fun IdentitySnapshot.loginState(): LoginState = when {
+    refreshState == RefreshState.RegistrationRevoked -> LoginState.Revoked
+
+    refreshState == RefreshState.RegistrationClosed || refreshState == RefreshState.LoggedOut ->
+        LoginState.Welcome
+
+    identity != null -> LoginState.FirstDevice
+
+    generation == 0L || closedSenderIds.isNotEmpty() -> LoginState.Entry
+
+    else -> LoginState.StorageError
 }
