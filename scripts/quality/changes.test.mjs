@@ -15,12 +15,15 @@ test("documentation alone skips Android checks", () => {
   assert.deepEqual(classifyChanges(["docs/guide.md", "docs/ui-prototype/index.html", "GLOSSARY.md"]), docsOnly);
 });
 
-test("exact UI-facing paths select Instrumentation even in mixed diffs", () => {
+test("exact instrumentation paths select Instrumentation even in mixed diffs", () => {
   for (const path of [
     ...["ui/home/HomeScreen.kt", "domain/identity/Login.kt", "domain/pairing/Pairing.kt",
-      "domain/settings/Setup.kt", "domain/forwarding/PairingTestMessage.kt"].map((path) => kotlin + path),
+      "domain/settings/Setup.kt", "domain/forwarding/PairingTestMessage.kt",
+      "domain/forwarding/SmsForwarding.kt", "platform/sms/SmsForwardingService.kt",
+      "platform/sms/IncomingSmsReceiver.kt"].map((path) => kotlin + path),
     "app/src/main/res/values/strings.xml",
     "app/src/androidTest/kotlin/ScreenTest.kt",
+    "app/src/testShared/kotlin/MessageStore.kt",
   ]) {
     assert.deepEqual(classifyChanges([path]), full, path);
     assert.deepEqual(classifyChanges(["docs/guide.md", "build.gradle.kts", path]), full, path);

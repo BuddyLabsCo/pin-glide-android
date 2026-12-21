@@ -11,7 +11,7 @@
     <string name="privacy_intro">Pin Glide keeps no SMS or OTP forwarding history and never uploads plaintext to the Pin Glide service.</string>
     <string name="privacy_processing_title">SMS content</string>
     <string name="privacy_processing_body">Kept in memory only during processing and released on completion or failure.</string>
-    <string name="privacy_keys_title">Pairing keys and model credentials</string>
+    <string name="privacy_keys_title">Pairing keys</string>
     <string name="privacy_keys_body">Protected by Android Keystore and kept out of logs, URLs and requests to the Pin Glide service.</string>
     <string name="privacy_routing_title">The service routes ciphertext only</string>
     <string name="privacy_routing_body">The service cannot read SMS content, OTPs or client encryption keys.</string>

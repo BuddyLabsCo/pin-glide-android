@@ -19,8 +19,11 @@ internal class MessageStore(identity: SenderIdentity) :
     IdentityStore,
     LogoutStore,
     PairingStore {
+    @Volatile
     private var authority = IdentitySnapshot(1, identity)
     var beforePairingRead: suspend () -> Unit = {}
+
+    @Volatile
     var items = List(2) { index ->
         OwnPairing(
             "pairing-$index",

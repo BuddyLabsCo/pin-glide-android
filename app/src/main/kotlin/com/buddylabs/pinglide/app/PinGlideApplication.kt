@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.app
 
 import android.app.Application
+import android.app.Service
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.CredentialRenewalService
@@ -14,7 +15,6 @@ import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
-import com.buddylabs.pinglide.domain.forwarding.OtpExtraction
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
 import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AccountSenders
@@ -41,7 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class PinGlideApplication : Application() {
+open class PinGlideApplication : Application() {
     val qqAuthorization by lazy { QqConnectAuthorization(this) }
     private val identityStore by lazy { ProtectedIdentityStore(this) }
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -83,7 +83,7 @@ class PinGlideApplication : Application() {
         MessageDeliveryService(BuildConfig.SERVICE_URL, identityClient)
     }
 
-    val smsForwarding by lazy {
+    open val smsForwarding by lazy {
         SmsForwarding(
             identityStore,
             credentialRenewal,
@@ -91,11 +91,12 @@ class PinGlideApplication : Application() {
             ::encryptMessage,
             permitted = {
                 BuildConfig.SERVICE_URL.isNotBlank() && SetupPermissions(this).smsGranted
-            },
-            // Service v2 grants model access only to Receivers.
-            extraction = OtpExtraction { _, _ -> null }
+            }
         )
     }
+
+    internal open fun stopSmsForeground(service: Service, flags: Int) =
+        service.stopForeground(flags)
 
     val pairingTestMessage by lazy {
         PairingTestMessage(

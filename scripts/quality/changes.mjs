@@ -2,12 +2,12 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const full = { android: true, instrumentation: true };
-const uiPath = /^app\/src\/(?:main\/(?:kotlin\/com\/buddylabs\/pinglide\/(?:ui\/|domain\/(?:identity\/|pairing\/|settings\/|forwarding\/PairingTestMessage\.kt$))|res\/)|androidTest\/)/;
+const instrumentationPath = /^app\/src\/(?:main\/(?:kotlin\/com\/buddylabs\/pinglide\/(?:ui\/|domain\/(?:identity\/|pairing\/|settings\/|forwarding\/(?:PairingTestMessage|SmsForwarding)\.kt$)|platform\/sms\/)|res\/)|androidTest\/|testShared\/)/;
 const documentation = /^(?:docs\/|[^/]+\.md$)/;
 
 export function classifyChanges(paths) {
   if (paths.length === 0) return full;
-  const instrumentation = paths.some((path) => uiPath.test(path));
+  const instrumentation = paths.some((path) => instrumentationPath.test(path));
   return {
     android: instrumentation || paths.some((path) => !documentation.test(path)),
     instrumentation,

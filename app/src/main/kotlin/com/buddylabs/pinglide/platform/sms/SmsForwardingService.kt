@@ -59,6 +59,11 @@ class SmsForwardingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
+        // Every foreground-service start must publish a notification, even if its intake is stale.
+        if (!enterForeground()) {
+            finishIfIdle()
+            return START_NOT_STICKY
+        }
         val forwarding = (application as PinGlideApplication).smsForwarding
         val session = intent?.getLongExtra(INTAKE_SESSION, -1L) ?: -1L
         if (intent == null || forwarding.intakeSession() != session ||
@@ -73,7 +78,7 @@ class SmsForwardingService : Service() {
             @Suppress("DEPRECATION")
             intent.getParcelableArrayListExtra<Bundle>(MESSAGES)
         }
-        if (stopping || messages.isNullOrEmpty() || !enterForeground()) {
+        if (stopping || messages.isNullOrEmpty()) {
             finishIfIdle()
             return START_NOT_STICKY
         }
@@ -107,9 +112,12 @@ class SmsForwardingService : Service() {
 
     private fun finishIfIdle() {
         if (operations == 0 && stopSelfResult(latestStartId)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            removeForegroundNotification()
         }
     }
+
+    private fun removeForegroundNotification() =
+        (application as PinGlideApplication).stopSmsForeground(this, STOP_FOREGROUND_REMOVE)
 
     override fun onTimeout(startId: Int) = stopOperations()
 
@@ -118,14 +126,14 @@ class SmsForwardingService : Service() {
     private fun stopOperations() {
         stopping = true
         scope.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        removeForegroundNotification()
         stopSelf()
     }
 
     override fun onDestroy() {
         stopping = true
         scope.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        removeForegroundNotification()
         super.onDestroy()
     }
 
@@ -137,7 +145,7 @@ class SmsForwardingService : Service() {
         const val MESSAGES = "sms_messages"
         const val BODY = "sms_body"
         const val RECEIVED_AT = "sms_received_at"
-        private const val CHANNEL = "sms_forwarding"
-        private const val NOTIFICATION = 1
+        internal const val CHANNEL = "sms_forwarding"
+        internal const val NOTIFICATION = 1
     }
 }

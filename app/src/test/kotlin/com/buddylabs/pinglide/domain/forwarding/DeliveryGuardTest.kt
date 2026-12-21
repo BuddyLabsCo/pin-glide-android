@@ -170,8 +170,7 @@ class DeliveryGuardTest {
             fixture.renewal,
             delivery,
             ::encryptMessage,
-            { true },
-            OtpExtraction { _, _ -> null }
+            { true }
         )
         val session = checkNotNull(forwarding.intakeSession())
         assertTrue(forwarding.canIntake(session))
@@ -239,8 +238,7 @@ class DeliveryGuardTest {
                 renewal,
                 delivery,
                 ::encryptMessage,
-                { true },
-                OtpExtraction { _, _ -> null }
+                { true }
             )
             forwarding.forward(
                 "Original message",

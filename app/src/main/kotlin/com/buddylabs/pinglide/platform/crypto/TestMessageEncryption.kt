@@ -15,28 +15,20 @@ import kotlinx.serialization.json.Json
 private class VerificationMessage(
     val type: String,
     val smsText: String,
-    val otp: String,
     val receivedAt: String? = null
 )
 
 fun encryptTestMessage(key: ByteArray, receivedAt: Long): DeliveryCiphertext = encryptMessage(
     key,
     "【鹊信】这是一条测试短信，验证码 482913。请勿用于真实登录。",
-    "482913",
     receivedAt
 )
 
-fun encryptMessage(
-    key: ByteArray,
-    smsText: String,
-    otp: String,
-    receivedAt: Long?
-): DeliveryCiphertext {
+fun encryptMessage(key: ByteArray, smsText: String, receivedAt: Long?): DeliveryCiphertext {
     val plaintext = Json.encodeToString(
         VerificationMessage(
             "verification_message",
             smsText,
-            otp,
             receivedAt?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it) }
                 ?.takeIf { it.atOffset(ZoneOffset.UTC).year <= 9999 }?.toString()
         )

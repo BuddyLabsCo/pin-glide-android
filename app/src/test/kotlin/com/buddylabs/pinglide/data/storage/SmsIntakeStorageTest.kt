@@ -1,7 +1,6 @@
 package com.buddylabs.pinglide.data.storage
 
 import com.buddylabs.pinglide.domain.forwarding.DeliveryService
-import com.buddylabs.pinglide.domain.forwarding.OtpExtraction
 import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
@@ -57,11 +56,7 @@ class SmsIntakeStorageTest {
                 assertTrue(pairing.enabled && pairing.keyUsable)
                 val recovered =
                     CredentialRenewal(reopened, { _, _ -> error("Unexpected renewal") }, scope)
-                var extractions = 0
-                val forwarding = forwarding(reopened, recovered) {
-                    extractions++
-                    null
-                }
+                val forwarding = forwarding(reopened, recovered)
                 val session = checkNotNull(forwarding.intakeSession())
                 assertTrue(forwarding.canIntake(session))
                 recovered.recover()
@@ -77,7 +72,10 @@ class SmsIntakeStorageTest {
                 )
                 assertTrue(forwarding.canIntake(session))
                 forwarding.forward("Synthetic code 482913", null, session)
-                assertEquals(1, extractions)
+                assertEquals(
+                    pairing.encryptions,
+                    reopened.readPairings().items.single().encryptions
+                )
             } finally {
                 scope.cancel()
             }
@@ -112,7 +110,7 @@ class SmsIntakeStorageTest {
                 )
                 val recovered =
                     CredentialRenewal(reopened, { _, _ -> error("Unexpected renewal") }, scope)
-                val forwarding = forwarding(reopened, recovered) { error("Unexpected extraction") }
+                val forwarding = forwarding(reopened, recovered)
                 val session = checkNotNull(forwarding.intakeSession())
                 assertFalse(forwarding.canIntake(session))
             } finally {
@@ -149,16 +147,12 @@ class SmsIntakeStorageTest {
         )
     }
 
-    private fun forwarding(
-        store: ProtectedIdentityStore,
-        renewal: CredentialRenewal,
-        extract: () -> String?
-    ) = SmsForwarding(
-        store,
-        renewal,
-        DeliveryService { _, _, _, _ -> error("Unexpected upload") },
-        { _, _, _, _ -> error("Unexpected encryption") },
-        { true },
-        OtpExtraction { _, _ -> extract() }
-    )
+    private fun forwarding(store: ProtectedIdentityStore, renewal: CredentialRenewal) =
+        SmsForwarding(
+            store,
+            renewal,
+            DeliveryService { _, _, _, _ -> error("Unexpected upload") },
+            { _, _, _ -> error("Unexpected encryption") },
+            { true }
+        )
 }

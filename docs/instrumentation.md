@@ -3,10 +3,11 @@
 CI: Actions → **Android Instrumentation** → **Run workflow** (select ref).
 
 The same workflow runs independently as part of **Android quality** on main
-and UI-facing PRs. PR selection includes `ui/`, `domain/identity/`,
+and UI/SMS-facing PRs. PR selection includes `ui/`, `domain/identity/`,
 `domain/pairing/`, `domain/settings/`, and
-`domain/forwarding/PairingTestMessage.kt` under the main Kotlin package,
-`app/src/main/res/`, and `app/src/androidTest/`. Other PRs still compile
+`domain/forwarding/PairingTestMessage.kt`, `domain/forwarding/SmsForwarding.kt`
+and `platform/sms/` under the main Kotlin package,
+`app/src/main/res/`, `app/src/androidTest/`, and `app/src/testShared/`. Other PRs still compile
 the Instrumentation APK unless the change is documentation-only.
 Formatting and file-size checks run on every PR. Uncertain comparisons
 select the full baseline.

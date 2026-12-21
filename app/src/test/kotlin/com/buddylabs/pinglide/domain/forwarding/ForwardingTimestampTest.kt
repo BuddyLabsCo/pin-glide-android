@@ -12,10 +12,6 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -47,7 +43,7 @@ class ForwardingTimestampTest {
     private val now = Instant.parse("2026-11-12T14:00:09.123Z")
 
     @Test
-    fun delayedExtractionKeepsTheSmsTimeAcrossTargetsAndIdenticalHttpRecovery() = runBlocking {
+    fun smsKeepsOriginalTextAndTimeAcrossTargetsAndIdenticalHttpRecovery() = runBlocking {
         withTimeout(5_000) {
             val store = MessageStore(messageIdentity(now))
             val renewal =
@@ -59,8 +55,6 @@ class ForwardingTimestampTest {
                     this,
                     Clock.fixed(now, ZoneOffset.UTC)
                 )
-            val extracting = CompletableDeferred<Unit>()
-            val extracted = CompletableDeferred<Unit>()
             val requests = mutableListOf<String>()
             val client = OkHttpClient.Builder().addInterceptor { chain ->
                 val body = Buffer().also {
@@ -88,25 +82,13 @@ class ForwardingTimestampTest {
                         client
                     ),
                     ::encryptMessage,
-                    { true },
-                    OtpExtraction { _, _ ->
-                        extracting.complete(Unit)
-                        extracted.await()
-                        "482913"
-                    }
+                    { true }
                 )
-                val operation =
-                    async {
-                        forwarding.forward(
-                            " Code 482913 ",
-                            1_794_492_009_123L,
-                            checkNotNull(forwarding.intakeSession())
-                        )
-                    }
-                extracting.await()
-                assertTrue(requests.isEmpty())
-                extracted.complete(Unit)
-                operation.await()
+                forwarding.forward(
+                    " Code 482913 ",
+                    1_794_492_009_123L,
+                    checkNotNull(forwarding.intakeSession())
+                )
 
                 assertEquals(2, requests.size)
                 assertEquals(requests[0], requests[1])
@@ -116,7 +98,7 @@ class ForwardingTimestampTest {
                 assertEquals(2, items.size)
                 for ((index, item) in items.withIndex()) {
                     val envelope = item.jsonObject
-                    val payload = decrypt(
+                    val payload = decryptDelivery(
                         DeliveryCiphertext(
                             envelope.getValue("nonce").jsonPrimitive.content,
                             envelope.getValue("ciphertext").jsonPrimitive.content
@@ -124,7 +106,7 @@ class ForwardingTimestampTest {
                         checkNotNull(store.items[index].key)
                     )
                     assertEquals(" Code 482913 ", payload.getValue("smsText").jsonPrimitive.content)
-                    assertEquals("482913", payload.getValue("otp").jsonPrimitive.content)
+                    assertFalse(payload.containsKey("otp"))
                     assertEquals(
                         "2026-11-12T14:00:09.123Z",
                         payload.getValue("receivedAt").jsonPrimitive.content
@@ -140,7 +122,7 @@ class ForwardingTimestampTest {
     }
 
     @Test
-    fun missingOrInvalidSmsTimeStillDeliversTheOriginalTextWithEmptyOtp() = runBlocking {
+    fun missingOrInvalidSmsTimeStillDeliversTheOriginalText() = runBlocking {
         val store = MessageStore(messageIdentity(now))
         val renewal =
             CredentialRenewal(
@@ -157,8 +139,7 @@ class ForwardingTimestampTest {
             renewal,
             recordingDelivery(store, delivered),
             ::encryptMessage,
-            { true },
-            OtpExtraction { _, _ -> error("No OTP candidate") }
+            { true }
         )
         for (timestamp in listOf(null, 0L, -1L, Long.MAX_VALUE)) {
             forwarding.forward(
@@ -174,7 +155,7 @@ class ForwardingTimestampTest {
                 "Original non-OTP message",
                 payload.getValue("smsText").jsonPrimitive.content
             )
-            assertEquals("", payload.getValue("otp").jsonPrimitive.content)
+            assertFalse(payload.containsKey("otp"))
             assertFalse(payload.containsKey("receivedAt"))
         }
     }
@@ -402,7 +383,7 @@ class ForwardingTimestampTest {
 
     private fun decrypt(item: DeliveryItem, store: MessageStore): JsonObject {
         val key = checkNotNull(store.items.single { it.pairingId == item.pairingId }.key)
-        return decrypt(item.encrypted, key)
+        return decryptDelivery(item.encrypted, key)
     }
 
     private fun deliveryResults(
@@ -415,20 +396,6 @@ class ForwardingTimestampTest {
             IndexedDeliveryResult(index.toLong(), item.receiverId, result)
         }
     )
-
-    private fun decrypt(encrypted: DeliveryCiphertext, key: ByteArray): JsonObject {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            SecretKeySpec(key, "AES"),
-            GCMParameterSpec(128, Base64.getDecoder().decode(encrypted.nonce))
-        )
-        return Json.parseToJsonElement(
-            cipher.doFinal(
-                Base64.getDecoder().decode(encrypted.ciphertext)
-            ).toString(Charsets.UTF_8)
-        ).jsonObject
-    }
 
     private class MessageClock(var current: Instant) : Clock() {
         override fun instant(): Instant = current
