@@ -20,11 +20,11 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
         val response = api.getSelfAccountWithHttpInfo()
         if (response is ClientError) requireCurrentSenderAccess(response.statusCode, response.body)
         if (response !is Success || response.statusCode != 200 ||
-            response.data?.accountId != identity.accountId
+            response.data?.sub != identity.accountId
         ) {
             throw AuthorizationCheckException()
         }
-        return response.data.nickname?.takeIf { it.isNotBlank() }
+        return response.data.displayName()
     }
 
     override suspend fun logout(credential: RefreshCredential) {

@@ -30,7 +30,7 @@ class CurrentSenderAuthorizationService(
             requireCurrentSenderAccess(response.statusCode, response.body)
         }
         if (response !is Success || response.statusCode != 200 ||
-            response.data?.accountId != identity.accountId
+            response.data?.sub != identity.accountId
         ) {
             throw AuthorizationCheckException()
         }

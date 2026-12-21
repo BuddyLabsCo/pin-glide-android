@@ -7,7 +7,7 @@ import com.buddylabs.pinglide.generated.http.api.IdentityApi
 import com.buddylabs.pinglide.generated.http.infrastructure.ClientError
 import com.buddylabs.pinglide.generated.http.infrastructure.ServerError
 import com.buddylabs.pinglide.generated.http.infrastructure.Success
-import com.buddylabs.pinglide.generated.http.model.WeChatProofRequest
+import com.buddylabs.pinglide.generated.http.model.DeviceRevocationRequest
 import okhttp3.Call
 
 class ServiceSenderRevocation(private val baseUrl: String, private val client: Call.Factory) :
@@ -21,7 +21,10 @@ class ServiceSenderRevocation(private val baseUrl: String, private val client: C
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
             accessTokenProvider = { identity.management.token }
         }
-        val response = api.postDeviceRevokeWithHttpInfo(senderId, WeChatProofRequest(qqCode = code))
+        val response = api.postDeviceRevokeWithHttpInfo(
+            senderId,
+            DeviceRevocationRequest(contextId = code, idToken = code)
+        )
         if (response is Success && response.statusCode == 204) return RevocationReply.Revoked
         val body = when (response) {
             is ClientError -> response.body

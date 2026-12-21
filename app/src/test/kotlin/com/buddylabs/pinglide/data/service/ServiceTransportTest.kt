@@ -110,14 +110,14 @@ class ServiceTransportTest {
         assertEquals("/health", http.target)
 
         server.enqueue(
-            MockResponse.Builder().addHeader("Sec-WebSocket-Protocol", "pin-glide.v1")
+            MockResponse.Builder().addHeader("Sec-WebSocket-Protocol", "pin-glide.v2")
                 .webSocketUpgrade(object : WebSocketListener() {}).build()
         )
         val origin = loopbackUrl(server, "/").toString().removeSuffix("/")
         PairingChannel(origin, client, "fixture", "session").use {
             val websocket = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             assertEquals(scheme, websocket.url.scheme)
-            assertEquals("/v1/pairing-sessions/session/events", websocket.target)
+            assertEquals("/v2/pairing-sessions/session/events", websocket.target)
             assertEquals("websocket", websocket.headers["Upgrade"])
             if (scheme ==
                 "https"
