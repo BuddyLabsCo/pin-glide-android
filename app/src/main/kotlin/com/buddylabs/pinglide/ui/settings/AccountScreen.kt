@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.AccountState
+import com.buddylabs.pinglide.domain.identity.AccountSwitchState
 import com.buddylabs.pinglide.ui.components.AccountAvatar
 import com.buddylabs.pinglide.ui.components.ConfirmationDialog
 import com.buddylabs.pinglide.ui.components.ConfirmationDialogEmblem
@@ -52,10 +53,11 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun AccountScreen(account: AccountSession, onBack: () -> Unit, onLogout: () -> Unit) {
     val state by account.state.collectAsState()
+    val switchState by account.switchState.collectAsState()
     LaunchedEffect(account) { account.open() }
     val noticeGeneration = rememberFailureNotice(state.failureGeneration)
-    AccountPage(noticeGeneration, onBack) {
-        AccountScreenContent(state, onLogout)
+    AccountPage(noticeGeneration, onBack, switchFailed = switchState == AccountSwitchState.Failed) {
+        AccountScreenContent(state, switchState, onLogout, account::switchAccount)
     }
 }
 
@@ -89,38 +91,86 @@ private fun rememberFailureNotice(failureGeneration: Long?): Long? {
 }
 
 @Composable
-private fun AccountScreenContent(state: AccountState, onLogout: () -> Unit) {
+private fun AccountScreenContent(
+    state: AccountState,
+    switchState: AccountSwitchState,
+    onLogout: () -> Unit,
+    onSwitch: () -> Unit
+) {
     var confirming by remember { mutableStateOf(false) }
+    var confirmingSwitch by remember { mutableStateOf(false) }
     val logoutFocus = remember { FocusRequester() }
+    val switchFocus = remember { FocusRequester() }
+    val pending = switchState == AccountSwitchState.Pending
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AccountProfileCard(state)
-        AccountLogoutAction(Modifier.focusRequester(logoutFocus)) { confirming = true }
+        AccountLogoutAction(Modifier.focusRequester(logoutFocus), enabled = !pending) {
+            confirming = true
+        }
+        SettingsCard(
+            Modifier.testTag("settings-account-switch"),
+            contentColor = colorResource(R.color.error_emblem)
+        ) {
+            SettingsListRow(
+                title = stringResource(
+                    if (pending) R.string.account_switch_pending else R.string.account_switch
+                ),
+                modifier = Modifier.focusRequester(switchFocus).clickable(
+                    enabled = !pending,
+                    role = Role.Button
+                ) { confirmingSwitch = true }.semantics { liveRegion = LiveRegionMode.Polite },
+                leading = {
+                    Icon(painterResource(R.drawable.ic_account), null, Modifier.size(20.dp))
+                },
+                trailing = {
+                    Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(20.dp))
+                }
+            )
+        }
     }
-    if (confirming) {
-        LogoutConfirmationDialog(
+    if (confirming || confirmingSwitch) {
+        AccountExitConfirmationDialog(
+            switching = confirmingSwitch,
             onCancel = {
+                val focus = if (confirmingSwitch) switchFocus else logoutFocus
                 confirming = false
-                logoutFocus.requestFocus()
+                confirmingSwitch = false
+                focus.requestFocus()
             },
-            onLogout = {
+            onConfirm = {
+                val action = if (confirmingSwitch) onSwitch else onLogout
                 confirming = false
-                onLogout()
+                confirmingSwitch = false
+                action()
             }
         )
     }
 }
 
 @Composable
-private fun LogoutConfirmationDialog(onCancel: () -> Unit, onLogout: () -> Unit) {
-    val title = stringResource(R.string.account_logout_title)
+private fun AccountExitConfirmationDialog(
+    switching: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val title = stringResource(
+        if (switching) R.string.account_switch_title else R.string.account_logout_title
+    )
+    val label = stringResource(if (switching) R.string.account_switch else R.string.account_logout)
     val colors = MaterialTheme.colorScheme
     ConfirmationDialog(
         pane = title,
-        description = stringResource(R.string.account_logout_description),
+        description = stringResource(
+            if (switching) {
+                R.string.account_switch_description
+            } else {
+                R.string.account_logout_description
+            }
+        ),
         onDismiss = onCancel,
         emblem = {
             ConfirmationDialogEmblem(
-                painterResource(R.drawable.ic_logout),
+                painterResource(if (switching) R.drawable.ic_account else R.drawable.ic_logout),
                 colors.primaryContainer,
                 colors.primary,
                 24.dp
@@ -128,12 +178,16 @@ private fun LogoutConfirmationDialog(onCancel: () -> Unit, onLogout: () -> Unit)
         },
         heading = { ConfirmationDialogHeading(title) }
     ) {
-        LogoutConfirmationActions(onCancel, onLogout)
+        AccountExitConfirmationActions(label, onCancel, onConfirm)
     }
 }
 
 @Composable
-private fun LogoutConfirmationActions(onCancel: () -> Unit, onLogout: () -> Unit) {
+private fun AccountExitConfirmationActions(
+    label: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
     val cancelFocus = remember { FocusRequester() }
     val padding = PaddingValues(horizontal = 22.dp)
     TextButton(
@@ -144,11 +198,11 @@ private fun LogoutConfirmationActions(onCancel: () -> Unit, onLogout: () -> Unit
         Text(stringResource(R.string.setup_cancel), fontWeight = FontWeight.Bold)
     }
     Button(
-        onClick = onLogout,
+        onClick = onConfirm,
         modifier = Modifier.heightIn(min = 48.dp),
         contentPadding = padding
     ) {
-        Text(stringResource(R.string.account_logout), fontWeight = FontWeight.Bold)
+        Text(label, fontWeight = FontWeight.Bold)
     }
     LaunchedEffect(Unit) { cancelFocus.requestFocus() }
 }
@@ -199,14 +253,14 @@ private fun AccountProfileCard(state: AccountState) {
 }
 
 @Composable
-private fun AccountLogoutAction(modifier: Modifier, onClick: () -> Unit) {
+private fun AccountLogoutAction(modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     SettingsCard(
         modifier = Modifier.testTag("settings-account-logout"),
         contentColor = colorResource(R.color.error_emblem)
     ) {
         SettingsListRow(
             title = stringResource(R.string.account_logout),
-            modifier = modifier.clickable(role = Role.Button, onClick = onClick),
+            modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
             leading = { Icon(painterResource(R.drawable.ic_logout), null, Modifier.size(20.dp)) },
             trailing = { Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(20.dp)) }
         )

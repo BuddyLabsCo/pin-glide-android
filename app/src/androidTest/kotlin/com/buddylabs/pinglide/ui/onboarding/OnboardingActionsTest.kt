@@ -5,6 +5,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -14,15 +16,18 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.LoginState
+import com.buddylabs.pinglide.domain.identity.LogoutState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
+import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +35,64 @@ import org.junit.Test
 class OnboardingActionsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun loggedOutWelcomeGatesSetupOnLocalPersistence() = assertLogoutWelcome(
+        AppLanguage.SimplifiedChinese,
+        "开始设置",
+        "重新检查",
+        "本机转发已停止，但无法保存退出状态。请重试后再关闭应用。",
+        ""
+    )
+
+    @Test
+    fun englishLoggedOutWelcomeKeepsRetryAndSetupReachableAtDoubleFontScale() =
+        compose.withSystemFontScale(2f) {
+            assertLogoutWelcome(
+                AppLanguage.English,
+                "Start setup",
+                "Check again",
+                "Forwarding has stopped, but the logout state could not be saved. " +
+                    "Retry before closing the app.",
+                "-large"
+            )
+        }
+
+    private fun assertLogoutWelcome(
+        language: AppLanguage,
+        startLabel: String,
+        retryLabel: String,
+        failureText: String,
+        evidenceSuffix: String
+    ) {
+        val logout = mutableStateOf(LogoutState.Pending)
+        var starts = 0
+        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
+        compose.setContent {
+            LocalizedContent(language) {
+                PinGlideTheme {
+                    WelcomeScreen(
+                        onStartSetup = { starts++ },
+                        onPrivacy = {},
+                        logoutState = logout.value,
+                        onRetryLogout = { logout.value = LogoutState.Ready }
+                    )
+                }
+            }
+        }
+        val start = compose.onNodeWithText(startLabel)
+        start.assertIsNotEnabled()
+        compose.runOnIdle { logout.value = LogoutState.Failed }
+        val message = compose.onNodeWithText(failureText)
+        message.assertIsDisplayed()
+        captureSettledUiEvidence("logout-storage-failed$evidenceSuffix.png", message)
+        start.assertIsNotEnabled()
+        compose.onNodeWithText(retryLabel).performClick()
+        start.assertIsEnabled()
+        captureSettledUiEvidence("logged-out-welcome$evidenceSuffix.png", start)
+        start.performClick()
+        compose.runOnIdle { assertEquals(1, starts) }
+    }
 
     @Test
     fun tappingAccountSignInRequestsLogin() {

@@ -133,6 +133,8 @@ class RenewalServiceException(val failure: RenewalFailure) : Exception("Credenti
 class AuthorizationException(val outcome: AuthorizationState) :
     Exception("Authorization unavailable")
 
-class AccessExpiredException : Exception("Required access expired")
+open class AccessExpiredException : Exception("Required access expired")
+
+class AccountAccessRejectedException : AccessExpiredException()
 
 class CurrentSenderRevokedException : Exception("Current Sender registration is closed")

@@ -94,3 +94,14 @@ internal fun Json.loginDocument(
         )
     )
 }
+
+internal fun Json.registrationDocument(snapshot: IdentitySnapshot) = JsonObject(
+    mapOf(
+        "version" to JsonPrimitive(IDENTITY_SNAPSHOT_VERSION),
+        "generation" to JsonPrimitive(snapshot.generation),
+        "identity" to JsonNull,
+        "renewal" to JsonNull,
+        "refreshState" to encodeToJsonElement(snapshot.refreshState),
+        "closedSenderIds" to encodeToJsonElement(snapshot.closedSenderIds)
+    )
+)

@@ -18,10 +18,15 @@ interface LogoutStore {
 
 enum class LogoutState { Ready, Pending, Failed }
 
+enum class AccountSwitchState { Idle, Pending, Failed, Complete }
+
 interface AccountService {
     suspend fun profile(identity: SenderIdentity): AccountPresentation
 
     suspend fun logout(credential: RefreshCredential)
+
+    suspend fun switchAccount(credential: ManagementCredential): Unit =
+        throw AuthorizationCheckException()
 }
 
 data class AccountPresentation(val nickname: String?, val picture: ByteArray? = null)
@@ -47,6 +52,10 @@ class AccountSession(
     private val backgroundFailure = Channel<Long>(Channel.CONFLATED)
     val backgroundFailures = backgroundFailure.receiveAsFlow()
     private var profile: Job? = null
+    private var logoutOperation: Job? = null
+    private var logoutSession: Long? = null
+    private val mutableSwitchState = MutableStateFlow(AccountSwitchState.Idle)
+    val switchState = mutableSwitchState.asStateFlow()
     private var generation = 0L
     private var cachedSession: Long? = null
     private var cachedProfile: Pair<String, AccountPresentation>? = null
@@ -99,7 +108,7 @@ class AccountSession(
         profile = scope.launch {
             var reportFailure = true
             val result = try {
-                renewal.withAccess(CredentialAccess.Management) { identity ->
+                renewal.withAccountAccess(store) { identity ->
                     synchronized(this@AccountSession) {
                         if (generation == expected && renewal.isSessionCurrent(session)) {
                             cachedProfile = cachedProfile?.takeIf { it.first == identity.accountId }
@@ -158,6 +167,18 @@ class AccountSession(
     }
 
     @Synchronized
+    fun reportAuthorizationUnavailable(session: Long) {
+        if (!renewal.isSessionCurrent(session) || mutableState.value.loading ||
+            mutableState.value.failed
+        ) {
+            return
+        }
+        val failure = ++generation
+        mutableState.value = mutableState.value.copy(failed = true, failureGeneration = failure)
+        if (!pageOpen) backgroundFailure.trySend(failure)
+    }
+
+    @Synchronized
     fun close() {
         if (pageOpen) {
             if (pageRead) {
@@ -178,14 +199,50 @@ class AccountSession(
         profile = null
         cachedSession = null
         cachedProfile = null
+        mutableSwitchState.compareAndSet(AccountSwitchState.Failed, AccountSwitchState.Idle)
         pageOpen = false
         mutableState.value = AccountState(loading = false)
     }
 
+    @Synchronized
+    fun switchAccount() {
+        if (switchState.value == AccountSwitchState.Pending || logoutInProgress()) return
+        val session = renewal.sessionGeneration
+        mutableSwitchState.value = AccountSwitchState.Pending
+        scope.launch {
+            try {
+                if (renewal.switchAccount(store, session, service)) {
+                    mutableSwitchState.value = AccountSwitchState.Complete
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (renewal.isSessionCurrent(session)) {
+                    mutableSwitchState.value = AccountSwitchState.Failed
+                }
+            } finally {
+                mutableSwitchState.compareAndSet(
+                    AccountSwitchState.Pending,
+                    AccountSwitchState.Idle
+                )
+            }
+        }
+    }
+
+    fun acknowledgeSwitch() {
+        mutableSwitchState.compareAndSet(AccountSwitchState.Complete, AccountSwitchState.Idle)
+    }
+
+    private fun logoutInProgress() = logoutSession == renewal.sessionGeneration &&
+        logoutOperation?.isActive == true
+
+    @Synchronized
     fun logout() {
+        if (switchState.value == AccountSwitchState.Pending || logoutInProgress()) return
         clearPresentation()
         val local = renewal.logout(store)
-        scope.launch {
+        logoutSession = renewal.sessionGeneration
+        logoutOperation = scope.launch {
             try {
                 local.await()?.let { service.logout(it) }
             } catch (cancelled: CancellationException) {

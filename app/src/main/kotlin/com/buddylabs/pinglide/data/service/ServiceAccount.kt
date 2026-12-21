@@ -1,9 +1,11 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccountAccessRejectedException
 import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.generated.http.api.IdentityApi
@@ -45,7 +47,14 @@ class ServiceAccount(
         } catch (_: SerializationException) {
             throw AuthorizationCheckException()
         }
-        if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
+        if (response is ClientError) {
+            if (response.statusCode == 401 &&
+                serviceProblem(401, response.body)?.code == "credential_invalid"
+            ) {
+                throw AccountAccessRejectedException()
+            }
+            requireManagementAccess(response.statusCode, response.body)
+        }
         // The authenticated subject is an OIDC UUID, distinct from the internal Account ID.
         if (response !is Success || response.statusCode != 200 ||
             response.data?.sub.isNullOrBlank()
@@ -55,12 +64,21 @@ class ServiceAccount(
         return checkNotNull(response.data)
     }
 
-    override suspend fun logout(credential: RefreshCredential) {
+    override suspend fun logout(credential: RefreshCredential) = logout(
+        LogoutRequest(mode = LogoutRequest.Mode.logout, refreshToken = credential.token)
+    )
+
+    override suspend fun switchAccount(credential: ManagementCredential) = logout(
+        LogoutRequest(mode = LogoutRequest.Mode.switch_account),
+        credential
+    )
+
+    private suspend fun logout(request: LogoutRequest, management: ManagementCredential? = null) {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val response = try {
-            IdentityApi(baseUrl, identityCalls(client)).postAuthLogoutWithHttpInfo(
-                LogoutRequest(mode = LogoutRequest.Mode.logout, refreshToken = credential.token)
-            )
+            IdentityApi(baseUrl, identityCalls(client)).apply {
+                accessTokenProvider = { management?.token }
+            }.postAuthLogoutWithHttpInfo(request)
         } catch (_: IOException) {
             throw AuthorizationCheckException()
         } catch (_: SerializationException) {

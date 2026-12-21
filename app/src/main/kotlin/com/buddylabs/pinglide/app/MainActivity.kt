@@ -15,7 +15,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.buddylabs.pinglide.data.storage.LanguagePreferences
 import com.buddylabs.pinglide.data.storage.SetupPreferences
+import com.buddylabs.pinglide.domain.identity.AccountSwitchState
 import com.buddylabs.pinglide.domain.identity.LoginState
+import com.buddylabs.pinglide.domain.identity.LogoutState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
@@ -104,6 +106,18 @@ class MainActivity : ComponentActivity() {
                     val loginState by login.state.collectAsState()
                     val app = application as PinGlideApplication
                     val logoutState by app.credentialRenewal.logoutState.collectAsState()
+                    val accountSwitch by app.accountSession.switchState.collectAsState()
+                    LaunchedEffect(loginState, accountSwitch, logoutState) {
+                        if (accountSwitch == AccountSwitchState.Complete &&
+                            loginState == LoginState.Welcome && logoutState == LogoutState.Ready
+                        ) {
+                            home.leaveLogin()
+                            pairing.close()
+                            progress.start()
+                            login.beginRegistration()
+                            app.accountSession.acknowledgeSwitch()
+                        }
+                    }
                     LaunchedEffect(loginState) {
                         if (loginState == LoginState.FirstDevice) {
                             (application as PinGlideApplication).checkCurrentSenderAuthorization()

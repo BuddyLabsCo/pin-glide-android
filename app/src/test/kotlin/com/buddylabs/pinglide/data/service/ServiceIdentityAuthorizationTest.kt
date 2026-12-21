@@ -1,6 +1,8 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccountAccessRejectedException
 import com.buddylabs.pinglide.domain.identity.AccountService
+import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
@@ -162,6 +164,60 @@ class ServiceIdentityAuthorizationTest {
                 Json.parseToJsonElement("""{"mode":"logout","refreshToken":"new-f"}"""),
                 Json.parseToJsonElement(checkNotNull(logout.body).utf8())
             )
+        }
+    }
+
+    @Test
+    fun accountLookupDistinguishesInvalidCredentialFromInconclusiveStatus() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val service = ServiceAccount(server.url("/").toString(), OkHttpClient())
+            for ((status, code, failure) in listOf(
+                Triple(401, "credential_invalid", AccountAccessRejectedException::class.java),
+                Triple(503, "service_unavailable", AuthorizationCheckException::class.java)
+            )) {
+                server.enqueue(
+                    MockResponse.Builder().code(status)
+                        .addHeader("Content-Type", "application/problem+json")
+                        .body(
+                            """{"code":"$code","status":$status,"detail":"Unavailable",
+                                "requestId":"request","title":"Unavailable","type":"/problems/$code"}"""
+                        ).build()
+                )
+                assertEquals(
+                    failure,
+                    runCatching {
+                        service.check(identity)
+                    }.exceptionOrNull()?.javaClass
+                )
+                assertEquals("Bearer management", server.takeRequest().headers["Authorization"])
+            }
+        }
+    }
+
+    @Test
+    fun accountSwitchUsesOnlyManagementCredentialAndRequires204() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val service = ServiceAccount(server.url("/").toString(), OkHttpClient())
+            server.enqueue(MockResponse.Builder().code(503).build())
+            assertEquals(
+                AuthorizationCheckException::class.java,
+                runCatching {
+                    service.switchAccount(identity.management)
+                }.exceptionOrNull()?.javaClass
+            )
+            server.enqueue(MockResponse.Builder().code(204).build())
+            service.switchAccount(identity.management)
+            repeat(2) {
+                val request = server.takeRequest()
+                assertEquals("/v2/auth/logout", request.target)
+                assertEquals("Bearer management", request.headers["Authorization"])
+                assertEquals(
+                    Json.parseToJsonElement("""{"mode":"switch_account"}"""),
+                    Json.parseToJsonElement(checkNotNull(request.body).utf8())
+                )
+            }
         }
     }
 

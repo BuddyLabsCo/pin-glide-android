@@ -32,13 +32,15 @@ import com.buddylabs.pinglide.ui.components.ScreenLayout
 internal fun AccountPage(
     noticeGeneration: Long?,
     onBack: () -> Unit,
+    switchFailed: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val noticeText = if (switchFailed) R.string.account_switch_failed else R.string.account_error
     val bottomInset = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
     val scrollState = rememberScrollState()
     var revealedGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
-    LaunchedEffect(noticeGeneration) {
-        if (noticeGeneration != null && noticeGeneration != revealedGeneration) {
+    LaunchedEffect(noticeGeneration, switchFailed) {
+        if (switchFailed || (noticeGeneration != null && noticeGeneration != revealedGeneration)) {
             scrollState.scroll(MutatePriority.PreventUserInput) {
                 scrollBy(-scrollState.value.toFloat())
             }
@@ -59,15 +61,7 @@ internal fun AccountPage(
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 28.dp)) {
                         content()
                     }
-                    if (noticeGeneration != null) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            FeedbackPill(
-                                stringResource(R.string.account_error),
-                                accessible = true,
-                                modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 280.dp)
-                            )
-                        }
-                    }
+                    AccountFeedback(noticeGeneration != null || switchFailed, noticeText)
                 }
             ) { measurables, constraints ->
                 val loose = constraints.copy(minHeight = 0)
@@ -93,6 +87,19 @@ internal fun AccountPage(
                     feedback?.placeRelative(0, feedbackTop)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AccountFeedback(visible: Boolean, message: Int) {
+    if (visible) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            FeedbackPill(
+                stringResource(message),
+                accessible = true,
+                modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 280.dp)
+            )
         }
     }
 }

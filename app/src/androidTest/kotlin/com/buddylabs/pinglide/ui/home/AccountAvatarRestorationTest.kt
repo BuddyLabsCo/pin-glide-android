@@ -39,6 +39,7 @@ import com.buddylabs.pinglide.domain.identity.LoginFailure
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.LogoutStore
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.RestorationState
@@ -202,6 +203,9 @@ class AccountAvatarRestorationTest {
             object : AccountService {
                 override suspend fun profile(identity: SenderIdentity) =
                     AccountPresentation("Example", picture)
+
+                override suspend fun switchAccount(credential: ManagementCredential): Unit =
+                    error("Unexpected account switch")
 
                 override suspend fun logout(credential: RefreshCredential): Unit =
                     error("Unexpected logout")

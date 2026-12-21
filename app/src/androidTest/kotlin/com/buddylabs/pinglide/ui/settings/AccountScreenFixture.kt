@@ -23,6 +23,7 @@ import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.LogoutStore
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.settings.AppLanguage
@@ -74,6 +75,9 @@ internal class AccountScreenFixture(
                     readCount++
                     return responses.receive().getOrThrow()
                 }
+
+                override suspend fun switchAccount(credential: ManagementCredential): Unit =
+                    error("Unexpected account switch")
 
                 override suspend fun logout(credential: RefreshCredential): Unit =
                     error("Unexpected service logout")

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -115,6 +116,93 @@ class AccountSessionTest {
     }
 
     @Test
+    fun duplicateLogoutUsesOneCapturedCredentialAndStopsAuthorityBeforeNetworkCompletes() =
+        withFixture {
+            cacheProfile()
+            val local = LogoutRacePause()
+            store.logoutPause = local
+            val remote = CompletableDeferred<Unit>()
+            remoteLogoutWait = remote
+            account.logout()
+            local.entered.await()
+            assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
+            account.logout()
+            assertTrue(logouts.tryReceive().isFailure)
+            local.resume.complete(Unit)
+            assertEquals(identity.refresh, logouts.receive())
+            assertNull(store.snapshot.identity)
+            assertEquals(SenderContext("account", "sender"), store.snapshot.restoration)
+            account.logout()
+            assertNull(withTimeoutOrNull(100) { logouts.receive() })
+            assertFalse(remote.isCompleted)
+            remote.complete(Unit)
+        }
+
+    @Test
+    fun switchingWaitsForConfirmedCleanupThenDropsOldContext() = withFixture {
+        cacheProfile()
+        account.switchAccount()
+        val pending = switches.receive()
+        assertEquals(identity.management, pending.first)
+        assertEquals(identity, store.snapshot.identity)
+        assertEquals(listOf("pairing-key"), store.pairingKeys)
+        pending.second.complete(Unit)
+        account.switchState.first { it == AccountSwitchState.Complete }
+        assertEquals(LogoutState.Ready, renewal.logoutState.value)
+        assertNull(store.snapshot.identity)
+        assertNull(store.snapshot.restoration)
+        assertTrue(store.pairingKeys.isEmpty())
+        assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
+    }
+
+    @Test
+    fun unconfirmedSwitchPreservesAccountAndPairings() = withFixture {
+        cacheProfile()
+        account.switchAccount()
+        switches.receive().second.completeExceptionally(AuthorizationCheckException())
+        account.switchState.first { it == AccountSwitchState.Failed }
+        assertEquals(identity, store.snapshot.identity)
+        assertEquals(listOf("pairing-key"), store.pairingKeys)
+        assertEquals("Example", account.state.value.nickname)
+        assertEquals(AuthorizationState.Ready, renewal.state.value)
+    }
+
+    @Test
+    fun rejectedAccountAndRevokedRenewalClearAuthorityButRetainPairings() = withFixture {
+        cacheProfile()
+        val session = renewal.sessionGeneration
+        renewalFailure = RenewalFailure.LoginRequired
+        CurrentSenderAuthorization(
+            renewal,
+            { throw AccountAccessRejectedException() },
+            store
+        ).check()
+        assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
+        assertFalse(renewal.isSessionCurrent(session))
+        assertNull(store.snapshot.identity)
+        assertEquals(SenderContext("account", "sender"), store.snapshot.restoration)
+        assertEquals(listOf("pairing-key"), store.pairingKeys)
+        account.state.first { !it.established }
+        assertNull(account.state.value.presentation)
+    }
+
+    @Test
+    fun inconclusiveAccountCheckKeepsAuthorityAndReportsTemporaryFailure() = withFixture {
+        cacheProfile()
+        CurrentSenderAuthorization(
+            renewal,
+            { throw AuthorizationCheckException() },
+            store,
+            account::reportAuthorizationUnavailable
+        ).check()
+        assertEquals(AuthorizationState.Ready, renewal.state.value)
+        assertEquals(identity, store.snapshot.identity)
+        assertEquals(listOf("pairing-key"), store.pairingKeys)
+        assertEquals("Example", account.state.value.nickname)
+        assertEquals(account.state.value.failureGeneration, account.backgroundFailures.first())
+    }
+
+    @Test
     fun restorationDistinguishesTemporaryServiceAndProviderFailuresFromRejectedAuthentication() =
         withFixture {
             store.snapshot = store.snapshot.copy(refreshState = RefreshState.LoginRequired)
@@ -141,7 +229,7 @@ class AccountSessionTest {
 
     private fun withFixture(test: suspend Fixture.() -> Unit) = runBlocking {
         withTimeout(5_000) {
-            val scope = CoroutineScope(coroutineContext + Job())
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
                 Fixture(scope).test()
             } finally {
@@ -163,10 +251,15 @@ class AccountSessionTest {
         )
         val store = LogoutRaceStore(IdentitySnapshot(generation = 1, identity = identity))
         val calls = Channel<PendingRead>(Channel.UNLIMITED)
+        val switches =
+            Channel<Pair<ManagementCredential, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
+        val logouts = Channel<RefreshCredential>(Channel.UNLIMITED)
+        var remoteLogoutWait: CompletableDeferred<Unit>? = null
         val account: AccountSession
+        var renewalFailure: RenewalFailure? = null
         val renewal = CredentialRenewal(
             store,
-            { _, _ -> error("Unexpected renewal") },
+            { _, _ -> throw RenewalServiceException(checkNotNull(renewalFailure)) },
             scope,
             clock,
             onSessionResumed = { account.refreshSession() }
@@ -186,7 +279,16 @@ class AccountSessionTest {
                         }
                     }
 
-                    override suspend fun logout(credential: RefreshCredential) = Unit
+                    override suspend fun logout(credential: RefreshCredential) {
+                        logouts.send(credential)
+                        remoteLogoutWait?.await()
+                    }
+
+                    override suspend fun switchAccount(credential: ManagementCredential) {
+                        val result = CompletableDeferred<Unit>()
+                        switches.send(credential to result)
+                        result.await()
+                    }
                 },
                 scope
             )

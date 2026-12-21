@@ -206,6 +206,11 @@ class ProtectedIdentityStore internal constructor(
             storageOperation {
                 val (document, original, alias) = load(applyLogout = false)
                 if (original.refreshState.closesRegistration) return@storageOperation null
+                if (logoutMarker.appliesSwitchTo(original)) {
+                    val switched = original.loggedOut().copy(restoration = null)
+                    check(persist(json.registrationDocument(switched), null, LoginAttempt()))
+                    return@storageOperation null
+                }
                 val next = original.loggedOut()
                 logoutMarker.markLogout(next)
                 check(persist(json.logoutDocument(document, next), alias, LoginAttempt()))
@@ -220,8 +225,11 @@ class ProtectedIdentityStore internal constructor(
     ): Boolean = withContext(Dispatchers.IO) {
         writer.withLock {
             storageOperation {
-                val (_, original, _) = load()
-                if (original.generation != expectedGeneration || original.identity == null ||
+                val (_, original, _) = load(applyLogout = false)
+                val retry = logoutMarker.appliesSwitchTo(original) &&
+                    original.loggedOut().generation == expectedGeneration
+                if ((!retry && original.generation != expectedGeneration) ||
+                    original.identity == null ||
                     original.refreshState.closesRegistration
                 ) {
                     return@storageOperation false
@@ -231,7 +239,10 @@ class ProtectedIdentityStore internal constructor(
                     refreshState = RefreshState.LoggedOut,
                     closedSenderIds = original.closedSenderIds
                 )
-                persist(registrationDocument(next), null, attempt)
+                attempt.commit {
+                    logoutMarker.markLogout(next, accountSwitch = true)
+                    check(persist(json.registrationDocument(next), null, LoginAttempt()))
+                }
             }
         }
     }
@@ -256,7 +267,7 @@ class ProtectedIdentityStore internal constructor(
                 if (replacement.refreshState.closesRegistration || original.identity == null) {
                     validateRegistrationTransition(original, replacement)
                     return@storageOperation persist(
-                        registrationDocument(replacement),
+                        json.registrationDocument(replacement),
                         alias,
                         attempt,
                         registrationRevoked =
@@ -327,7 +338,7 @@ class ProtectedIdentityStore internal constructor(
                 identity.validate(Instant.now(), requireFresh = true)
                 val next = json.loginDocument(document, original, identity)
                 if (original.refreshState ==
-                    RefreshState.LoggedOut
+                    RefreshState.LoggedOut && !logoutMarker.appliesSwitchTo(original)
                 ) {
                     logoutMarker.markLogout(original)
                 }
@@ -362,6 +373,10 @@ class ProtectedIdentityStore internal constructor(
         }
         if (logoutApplies(snapshot, applyLogout)) {
             val loggedOut = snapshot.loggedOut()
+            if (logoutMarker.appliesSwitchTo(snapshot)) {
+                val switched = loggedOut.copy(restoration = null)
+                return Triple(json.registrationDocument(switched), switched, null)
+            }
             return Triple(json.logoutDocument(document, loggedOut), loggedOut, envelope.keyAlias)
         }
         val identity = snapshot.identity
@@ -372,7 +387,7 @@ class ProtectedIdentityStore internal constructor(
                 renewal = null,
                 closedSenderIds = snapshot.closedSenderIds + identity.senderId
             )
-            val migrated = registrationDocument(closed)
+            val migrated = json.registrationDocument(closed)
             check(persist(migrated, envelope.keyAlias, LoginAttempt()))
             return Triple(migrated, closed, envelope.keyAlias)
         }
@@ -422,17 +437,6 @@ class ProtectedIdentityStore internal constructor(
 
     private fun logoutApplies(snapshot: IdentitySnapshot, enabled: Boolean): Boolean =
         enabled && !snapshot.refreshState.closesRegistration && logoutMarker.appliesTo(snapshot)
-
-    private fun registrationDocument(snapshot: IdentitySnapshot) = JsonObject(
-        mapOf(
-            "version" to JsonPrimitive(IDENTITY_SNAPSHOT_VERSION),
-            "generation" to JsonPrimitive(snapshot.generation),
-            "identity" to JsonNull,
-            "renewal" to JsonNull,
-            "refreshState" to json.encodeToJsonElement(snapshot.refreshState),
-            "closedSenderIds" to json.encodeToJsonElement(snapshot.closedSenderIds)
-        )
-    )
 
     private fun persist(
         document: JsonObject,
