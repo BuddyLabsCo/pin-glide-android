@@ -72,6 +72,7 @@ class SenderRevocationTest {
         await(RevocationStep.Revoked)
         assertEquals(listOf("context-1"), authorizationContexts)
         assertEquals(listOf("context-1" to "token-context-1"), proofs)
+        assertEquals(listOf("old-m"), challengedCredentials)
     }
 
     @Test
@@ -116,6 +117,7 @@ class SenderRevocationTest {
         assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
         assertEquals(listOf("context-1"), authorizationContexts)
         assertEquals(listOf("context-1" to "token-context-1"), proofs)
+        assertEquals(listOf("old-m"), challengedCredentials)
     }
 
     @Test
