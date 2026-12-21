@@ -3,6 +3,8 @@ package com.buddylabs.pinglide.domain.pairing
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.TestSnapshotProtection
 import com.buddylabs.pinglide.data.storage.testSenderIdentity
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
@@ -11,6 +13,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.OwnerProof
 import com.buddylabs.pinglide.domain.identity.RecoveryBinding
+import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +24,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,31 +40,36 @@ class ReceiverRecoveryTest {
         verify(Scenario.Success, claims = 1, reports = 1)
 
     @Test
-    fun expiredChallengeNeverOpensBrowser() = verify(Scenario.Expired, claims = 0, reports = 0)
+    fun expiredChallengeNeverOpensBrowser() =
+        verify(Scenario.Expired, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun proofForOrdinaryLoginCannotRecoverReceiver() =
-        verify(Scenario.Login, claims = 0, reports = 0)
+        verify(Scenario.Login, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun ownerProofForRevocationCannotRecoverReceiver() =
-        verify(Scenario.Revocation, claims = 0, reports = 0)
+        verify(Scenario.Revocation, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun proofForAnotherAccountCannotRecoverReceiver() =
-        verify(Scenario.Account, claims = 0, reports = 0)
+        verify(Scenario.Account, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun proofForAnotherReceiverCannotRecoverReceiver() =
-        verify(Scenario.Receiver, claims = 0, reports = 0)
+        verify(Scenario.Receiver, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun proofForAnotherSessionCannotRecoverReceiver() =
-        verify(Scenario.Session, claims = 0, reports = 0)
+        verify(Scenario.Session, claims = 0, reports = 0, browserCalls = 0)
 
     @Test
     fun proofForSupersededGenerationCannotRecoverReceiver() =
-        verify(Scenario.Superseded, claims = 0, reports = 0)
+        verify(Scenario.Superseded, claims = 0, reports = 0, renewals = 1)
+
+    @Test
+    fun generationChangedDuringPostCompletionSyncDiscardsTheOldSuccess() =
+        verify(Scenario.SupersededOnSync, claims = 1, reports = 1, renewals = 1)
 
     @Test
     fun cancelledBrowserPreservesPairings() = verify(Scenario.Cancelled, claims = 0, reports = 0)
@@ -71,7 +81,25 @@ class ReceiverRecoveryTest {
     fun mismatchedClaimNeverCompletesRecovery() =
         verify(Scenario.ClaimMismatch, claims = 1, reports = 0)
 
-    private fun verify(scenario: Scenario, claims: Int, reports: Int) = runBlocking {
+    @Test
+    fun sessionExpiresDuringBrowserAuthorizationWithoutCompleting() =
+        verify(Scenario.SessionExpired, claims = 1, reports = 0)
+
+    @Test
+    fun authorizationExpiryRenewsWithoutReplayingProof() =
+        verify(Scenario.AuthorizeExpired, claims = 1, reports = 0, renewals = 1)
+
+    @Test
+    fun completionExpiryRenewsWithoutReplayingReportAndRemainsUnconfirmed() =
+        verify(Scenario.CompleteExpired, claims = 1, reports = 1, renewals = 1)
+
+    private fun verify(
+        scenario: Scenario,
+        claims: Int,
+        reports: Int,
+        browserCalls: Int = 1,
+        renewals: Int = 0
+    ) = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         try {
             val store = ProtectedIdentityStore(directory.newFolder(), TestSnapshotProtection())
@@ -79,7 +107,8 @@ class ReceiverRecoveryTest {
                 store.accept(0, testSenderIdentity("account", "sender", "original"), LoginAttempt())
             )
             val retainedKey = ByteArray(32) { 7 }
-            val devices = (1..5).map {
+            val deviceCount = if (scenario == Scenario.SupersededOnSync) 4 else 5
+            val devices = (1..deviceCount).map {
                 RemotePairing("pairing-$it", "receiver-$it", "Device $it", Presence.Online, "")
             }
             for (device in devices) {
@@ -97,11 +126,28 @@ class ReceiverRecoveryTest {
                 )
             }
             assertTrue(store.reconcile(store.readPairings(), devices))
-            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope)
+            var renewalCalls = 0
+            val renewal = CredentialRenewal(store, { _, operation ->
+                renewalCalls++
+                RenewalReply(
+                    operation.operationId,
+                    operation.attempt.toLong(),
+                    testSenderIdentity("account", "sender", "renewed")
+                )
+            }, scope)
             renewal.recover()
-            val pairings = OwnPairings(store, { devices }, renewal, scope)
             val sessions = Sessions(scenario)
+            val pairings = OwnPairings(store, {
+                if (scenario == Scenario.SupersededOnSync && sessions.reports == 1 &&
+                    renewalCalls == 0
+                ) {
+                    renewal.authorize(CredentialAccess.Management, store.read().generation)
+                }
+                devices
+            }, renewal, scope)
+            var browserRequests = 0
             val recovery = ReceiverRecovery(store, sessions, sessions, renewal, { challenge ->
+                browserRequests++
                 assertEquals(IdentityPurpose.OwnerAuthentication, challenge.purpose)
                 assertEquals("receiver-1", challenge.recovery?.receiverId)
                 when (scenario) {
@@ -114,16 +160,9 @@ class ReceiverRecoveryTest {
                     )
 
                     Scenario.Superseded -> {
-                        val current = store.read()
-                        assertTrue(
-                            store.updateRenewal(
-                                current,
-                                current.copy(
-                                    generation = current.generation + 1,
-                                    identity = testSenderIdentity("account", "sender", "new")
-                                )
-                            )
-                        )
+                        val generation = store.read().generation
+                        val newer = renewal.authorize(CredentialAccess.Management, generation)
+                        assertTrue(newer.generation > generation)
                     }
 
                     else -> Unit
@@ -148,23 +187,60 @@ class ReceiverRecoveryTest {
             entry.scan("recovery-session", "")
             assertEquals(PairingEntryPage.Recovery, entry.state.value.page)
             assertEquals(0, sessions.challenges)
+            // Dismiss before consent and scan the same untouched QR.
+            entry.leave()
+            entry.start(PairingHost.Home, recoveringReceiver = true)
+            entry.scan("recovery-session", "")
+            assertEquals(PairingEntryPage.Recovery, entry.state.value.page)
+            assertEquals(0, sessions.challenges)
             entry.confirm()
+            assertEquals(1, sessions.challenges)
+            assertEquals(browserCalls, browserRequests)
+            assertEquals(renewals, renewalCalls)
             assertEquals(claims, sessions.claims)
             assertEquals(reports, sessions.reports)
             val retained = store.readPairings().items
-            assertEquals(5, retained.size)
+            assertEquals(deviceCount, retained.size)
             retained.forEach { assertArrayEquals(retainedKey, it.key) }
-            if (scenario == Scenario.Success) {
+            assertFalse(entry.state.value.pending)
+            assertResult(entry, scenario)
+            entry.freshScan()
+            entry.scan("fresh-recovery-session", "")
+            assertEquals(PairingEntryPage.Recovery, entry.state.value.page)
+            assertEquals("receiver-1", entry.state.value.recoveryReceiverId)
+            assertEquals(1, sessions.challenges)
+            assertEquals(claims, sessions.claims)
+            assertEquals(reports, sessions.reports)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private suspend fun assertResult(entry: PairingEntry, scenario: Scenario) {
+        when (scenario) {
+            Scenario.Success -> {
                 assertEquals(PairingEntryPage.Scanner, entry.state.value.page)
                 entry.scan("recovery-session", "")
                 assertEquals(PairingEntryProblem.Closed, entry.state.value.problem)
-                assertEquals(1, sessions.claims)
-                assertEquals(1, sessions.reports)
-            } else {
-                assertEquals(PairingEntryProblem.Unavailable, entry.state.value.problem)
             }
-        } finally {
-            scope.cancel()
+
+            Scenario.Superseded, Scenario.SupersededOnSync -> {
+                assertEquals(PairingEntryPage.Scanner, entry.state.value.page)
+                assertTrue(entry.state.value.recoveringReceiver)
+                assertNull(entry.state.value.problem)
+            }
+
+            Scenario.SessionExpired -> assertEquals(
+                PairingEntryProblem.Closed,
+                entry.state.value.problem
+            )
+
+            Scenario.CompleteExpired -> assertEquals(
+                PairingEntryProblem.Unconfirmed,
+                entry.state.value.problem
+            )
+
+            else -> assertEquals(PairingEntryProblem.Unavailable, entry.state.value.problem)
         }
     }
 
@@ -177,9 +253,13 @@ class ReceiverRecoveryTest {
         Receiver,
         Session,
         Superseded,
+        SupersededOnSync,
         Cancelled,
         Rejected,
-        ClaimMismatch
+        ClaimMismatch,
+        SessionExpired,
+        AuthorizeExpired,
+        CompleteExpired
     }
 
     private class Sessions(private val scenario: Scenario) :
@@ -228,6 +308,12 @@ class ReceiverRecoveryTest {
             proof: OwnerProof
         ): PairingSession {
             claims++
+            if (scenario == Scenario.AuthorizeExpired) throw AccessExpiredException()
+            if (scenario ==
+                Scenario.SessionExpired
+            ) {
+                throw PairingEntryException(PairingEntryProblem.Closed)
+            }
             assertEquals("recovery-session", sessionId)
             assertEquals("owner-context", proof.contextId)
             assertEquals("signed-owner-token", proof.idToken)
@@ -251,6 +337,7 @@ class ReceiverRecoveryTest {
         ): PairingSession {
             reports++
             assertTrue(keyAvailable)
+            if (scenario == Scenario.CompleteExpired) throw AccessExpiredException()
             reportReceived.complete(Unit)
             return session("awaiting_confirmation", true, false)
         }

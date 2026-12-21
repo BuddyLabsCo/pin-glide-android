@@ -1,5 +1,7 @@
 package com.buddylabs.pinglide.domain.pairing
 
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
@@ -46,7 +48,19 @@ class ReceiverRecovery(
     private val authorization: ChallengeAuthorization,
     private val clock: Clock = Clock.systemUTC()
 ) {
-    suspend fun recover(binding: RecoveryBinding) {
+    internal suspend fun attempt(binding: RecoveryBinding): RecoveryAttempt = try {
+        recover(binding)
+    } catch (_: TimeoutCancellationException) {
+        RecoveryAttempt(PairingEntryProblem.Unavailable, binding.generation)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: PairingEntryException) {
+        RecoveryAttempt(failure.problem, binding.generation)
+    } catch (_: Exception) {
+        RecoveryAttempt(PairingEntryProblem.Unavailable, binding.generation)
+    }
+
+    private suspend fun recover(binding: RecoveryBinding): RecoveryAttempt {
         val session = renewal.sessionGeneration
         val (authority, challenge) = withTimeout(30_000) {
             renewal.withAccessSnapshot(CredentialAccess.Management) { snapshot ->
@@ -62,6 +76,21 @@ class ReceiverRecovery(
         requireRecovery(
             token.isNotBlank() && token.length <= 65_536 && expiry.isAfter(clock.instant())
         )
+        return try {
+            submit(binding, authority, session, expiry, OwnerProof(challenge.contextId, token))
+            RecoveryAttempt(null, binding.generation)
+        } catch (expired: AccessExpiredException) {
+            renewAfterExpiry(binding, authority, session, expired)
+        }
+    }
+
+    private suspend fun submit(
+        binding: RecoveryBinding,
+        authority: IdentitySnapshot,
+        session: Long,
+        expiry: Instant,
+        proof: OwnerProof
+    ) {
         // A proof is submitted once under its original authority, even if M expires.
         renewal.execute(authority, session) {
             checkAuthority(binding, authority, session)
@@ -71,7 +100,7 @@ class ReceiverRecovery(
                 service.authorizeRecovery(
                     management,
                     binding.sessionId,
-                    OwnerProof(challenge.contextId, token)
+                    proof
                 )
             }
             validateSession(claimed, binding)
@@ -79,8 +108,30 @@ class ReceiverRecovery(
                 claimed.state == "awaiting_confirmation" && !claimed.senderConfirmed &&
                     claimed.expiresAt.isAfter(clock.instant()) && !expiry.isAfter(claimed.expiresAt)
             )
-            completeClaim(binding, authority, session, management, claimed.expiresAt)
+            completeClaim(binding, authority, session, claimed.expiresAt)
         }
+    }
+
+    private suspend fun renewAfterExpiry(
+        binding: RecoveryBinding,
+        authority: IdentitySnapshot,
+        session: Long,
+        expired: AccessExpiredException
+    ): RecoveryAttempt {
+        // Only replenish access. The consumed challenge and report are never submitted again.
+        checkAuthority(binding, authority, session)
+        val problem = if (expired is RecoveryCompletionExpired) {
+            PairingEntryProblem.Unconfirmed
+        } else {
+            PairingEntryProblem.Unavailable
+        }
+        val renewed = try {
+            renewal.authorize(CredentialAccess.Management, authority.generation)
+        } catch (_: AuthorizationException) {
+            return RecoveryAttempt(problem, binding.generation)
+        }
+        checkAuthority(binding.copy(generation = renewed.generation), renewed, session)
+        return RecoveryAttempt(problem, renewed.generation)
     }
 
     private fun validateChallenge(challenge: IdentityChallenge, binding: RecoveryBinding): Instant {
@@ -98,14 +149,15 @@ class ReceiverRecovery(
         binding: RecoveryBinding,
         authority: IdentitySnapshot,
         session: Long,
-        management: String,
         expiresAt: Instant
     ) {
         try {
-            complete(binding, authority, session, management, expiresAt)
+            complete(binding, authority, session, expiresAt)
         } catch (cancelled: CancellationException) {
             if (cancelled !is TimeoutCancellationException) throw cancelled
             throw PairingEntryException(PairingEntryProblem.Unconfirmed)
+        } catch (_: AccessExpiredException) {
+            throw RecoveryCompletionExpired()
         } catch (revoked: CurrentSenderRevokedException) {
             throw revoked
         } catch (failure: PairingServiceException) {
@@ -127,9 +179,9 @@ class ReceiverRecovery(
         binding: RecoveryBinding,
         authority: IdentitySnapshot,
         session: Long,
-        management: String,
         expiresAt: Instant
     ) {
+        val management = checkNotNull(authority.identity).management.token
         val remaining = expiresAt.toEpochMilli() - clock.millis()
         requireRecovery(remaining > 0)
         withTimeout(remaining) {
@@ -209,19 +261,9 @@ private fun requireRecovery(valid: Boolean) {
     if (!valid) throw PairingEntryException(PairingEntryProblem.Unavailable)
 }
 
-internal suspend fun ReceiverRecovery.attempt(binding: RecoveryBinding): PairingEntryProblem? =
-    try {
-        recover(binding)
-        null
-    } catch (_: TimeoutCancellationException) {
-        PairingEntryProblem.Unavailable
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: PairingEntryException) {
-        failure.problem
-    } catch (_: Exception) {
-        PairingEntryProblem.Unavailable
-    }
+internal data class RecoveryAttempt(val problem: PairingEntryProblem?, val generation: Long)
+
+private class RecoveryCompletionExpired : AccessExpiredException()
 
 internal fun PairingSnapshot.recoveryBinding(qr: PairingQr): RecoveryBinding {
     val identity = checkNotNull(authority.identity)

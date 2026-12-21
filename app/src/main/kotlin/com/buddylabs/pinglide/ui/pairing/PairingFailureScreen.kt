@@ -98,6 +98,17 @@ private fun PairingFailureActions(
 
 @Composable
 private fun PairingFailureContent(title: String, onboarding: Boolean, uncertainRecovery: Boolean) {
+    val (eyebrow, description) = when {
+        uncertainRecovery ->
+            R.string.pairing_unconfirmed_title to
+                R.string.pairing_recovery_unconfirmed_copy
+
+        onboarding ->
+            R.string.pairing_failure_uncommitted to
+                R.string.pairing_failure_onboarding_copy
+
+        else -> R.string.pairing_failure_inactive to R.string.pairing_failure_home_copy
+    }
     val warning = colorResource(R.color.setup_on_warning)
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(title) { titleFocus.requestFocus() }
@@ -114,15 +125,7 @@ private fun PairingFailureContent(title: String, onboarding: Boolean, uncertainR
     ) {
         Box(Modifier.size(18.dp, 2.dp).background(warning, RoundedCornerShape(1.dp)))
         Text(
-            stringResource(
-                if (uncertainRecovery) {
-                    R.string.pairing_unconfirmed_title
-                } else if (onboarding) {
-                    R.string.pairing_failure_uncommitted
-                } else {
-                    R.string.pairing_failure_inactive
-                }
-            ),
+            stringResource(eyebrow),
             color = warning,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
@@ -143,15 +146,7 @@ private fun PairingFailureContent(title: String, onboarding: Boolean, uncertainR
         )
     )
     Text(
-        stringResource(
-            if (uncertainRecovery) {
-                R.string.pairing_recovery_unconfirmed_copy
-            } else if (onboarding) {
-                R.string.pairing_failure_onboarding_copy
-            } else {
-                R.string.pairing_failure_home_copy
-            }
-        ),
+        stringResource(description),
         modifier = Modifier.padding(top = 4.dp).widthIn(max = 306.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         color = MaterialTheme.colorScheme.onSurfaceVariant,

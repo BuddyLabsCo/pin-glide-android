@@ -294,3 +294,20 @@ internal fun PairingEntryState.restoredScanner(generation: Long) = PairingEntryS
 
 internal fun pairingCapacityReached(count: Int, recoveringReceiver: Boolean = false) =
     count >= 5 && !recoveringReceiver
+
+internal fun PairingEntryState.returnedToScanner() = copy(
+    page = PairingEntryPage.Scanner,
+    pending = false,
+    problem = null,
+    confirmed = false
+)
+
+internal fun PairingEntryState.restorationFailed() = copy(
+    pending = false,
+    problem = if (page == PairingEntryPage.Progress) {
+        PairingEntryProblem.Unconfirmed
+    } else {
+        PairingEntryProblem.Unavailable
+    },
+    restorationNeedsRetry = true
+)

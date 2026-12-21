@@ -120,7 +120,12 @@ class PairingSessionService(private val baseUrl: String, private val client: OkH
         if (response is ClientError) {
             if (recoveryProof) {
                 requireCurrentSenderAccess(response.statusCode, response.body)
-                throw PairingEntryException(PairingEntryProblem.Unavailable)
+                val problem = if (response.statusCode == 410) {
+                    sessionProblem(serviceProblem(response.statusCode, response.body)?.code)
+                } else {
+                    PairingEntryProblem.Unavailable
+                }
+                throw PairingEntryException(problem)
             }
             rejectSessionResponse(response.statusCode, response.body)
         }

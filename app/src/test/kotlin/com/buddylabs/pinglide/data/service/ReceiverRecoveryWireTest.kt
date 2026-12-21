@@ -1,10 +1,12 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.data.storage.testSenderIdentity
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.OwnerProof
 import com.buddylabs.pinglide.domain.identity.RecoveryBinding
 import com.buddylabs.pinglide.domain.pairing.PairingEntryException
+import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
@@ -80,14 +82,7 @@ class ReceiverRecoveryWireTest {
     fun invalidOwnerProofIsRejectedWithoutTreatingItAsSenderCredentialExpiry() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            server.enqueue(
-                MockResponse.Builder().code(
-                    401
-                ).addHeader("Content-Type", "application/problem+json")
-                    .body(
-                        """{"status":401,"code":"credential_invalid","title":"Unauthorized","detail":"Rejected"}"""
-                    ).build()
-            )
+            server.enqueue(problem(401, "credential_invalid"))
             val service = PairingSessionService(server.url("/").toString(), OkHttpClient())
             val error = runCatching {
                 service.authorizeRecovery(
@@ -100,6 +95,44 @@ class ReceiverRecoveryWireTest {
             assertEquals(1, server.requestCount)
         }
     }
+
+    @Test
+    fun expiredPairingSessionDuringAuthorizeRequiresAFreshScan() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(problem(410, "pairing_session_expired"))
+            val service = PairingSessionService(server.url("/").toString(), OkHttpClient())
+            val error = runCatching {
+                service.authorizeRecovery("management", "session", OwnerProof("context", "token"))
+            }.exceptionOrNull()
+            assertEquals(PairingEntryProblem.Closed, (error as PairingEntryException).problem)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun credentialExpiryIsReportedForBothRecoverySubmissions() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            repeat(2) { server.enqueue(problem(401, "credential_expired")) }
+            val service = PairingSessionService(server.url("/").toString(), OkHttpClient())
+            val authorizeError = runCatching {
+                service.authorizeRecovery("management", "session", OwnerProof("context", "token"))
+            }.exceptionOrNull()
+            val completeError = runCatching {
+                service.completeRecovery("management", "session", true)
+            }.exceptionOrNull()
+            assertTrue(authorizeError is AccessExpiredException)
+            assertTrue(completeError is AccessExpiredException)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    private fun problem(status: Int, code: String) = MockResponse.Builder()
+        .code(status).addHeader("Content-Type", "application/problem+json")
+        .body(
+            """{"status":$status,"code":"$code","title":"Rejected","detail":"Rejected","requestId":"request","type":"/problems/$code"}"""
+        ).build()
 
     private fun jsonResponse(body: String) = MockResponse.Builder().code(200)
         .addHeader("Content-Type", "application/json").body(body.trimIndent()).build()

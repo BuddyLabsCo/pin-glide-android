@@ -241,7 +241,7 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
 }
 
 private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
-    ((onboarding || entry.recoveringReceiver) && (needsLogin() || entry.awaitingRestoration)) ||
+    (onboarding && (needsLogin() || entry.awaitingRestoration)) ||
         (authorization == AuthorizationState.Ready && entry.awaitingRestoration)
 
 private fun PairingEntryState.isVisible(state: HomeState): Boolean =
