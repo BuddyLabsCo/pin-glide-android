@@ -84,7 +84,7 @@ class LogoutRaceTest {
                 RevocationReply.CurrentSenderRevoked
             },
             scope,
-            ownerChallenges = OwnerChallengeProvider { _, _ ->
+            ownerChallenges = OwnerChallengeProvider { _, target ->
                 events += "challenge"
                 IdentityChallenge(
                     "context",
@@ -93,9 +93,11 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    purpose = IdentityPurpose.OwnerAuthentication
+                    purpose = IdentityPurpose.OwnerAuthentication,
+                    senderId = target
                 )
-            }
+            },
+            now = { now }
         )
         inventory.open()
         val available = inventory.state.first { it.canSelect }
@@ -129,7 +131,7 @@ class LogoutRaceTest {
                 RevocationReply.CurrentSenderRevoked
             },
             scope,
-            ownerChallenges = { _, _ ->
+            ownerChallenges = { _, target ->
                 IdentityChallenge(
                     "context",
                     "client",
@@ -137,9 +139,11 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    purpose = IdentityPurpose.OwnerAuthentication
+                    purpose = IdentityPurpose.OwnerAuthentication,
+                    senderId = target
                 )
-            }
+            },
+            now = { now }
         )
         inventory.open()
         val available = inventory.state.first { it.canSelect }

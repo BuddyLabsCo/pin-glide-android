@@ -59,8 +59,8 @@ class SenderRevocationSubmittingTest {
             service = { _, _, _ -> response.await() }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-        compose.onNodeWithText("确认，验证 QQ").performClick()
-        compose.onNodeWithText("使用 QQ 验证并撤销").performClick()
+        compose.onNodeWithText("确认，验证账户").performClick()
+        compose.onNodeWithText("验证并撤销").performClick()
         val heading = compose.onNodeWithText(
             "正在提交撤销",
             useUnmergedTree = true
@@ -152,8 +152,8 @@ class SenderRevocationSubmittingTest {
                 service = { _, _, _ -> response.await() }
             )
             compose.onNodeWithContentDescription("Revoke Pixel 9").performScrollTo().performClick()
-            compose.onNodeWithText("Confirm and verify QQ").performScrollTo().performClick()
-            compose.onNodeWithText("Verify with QQ and revoke").performScrollTo().performClick()
+            compose.onNodeWithText("Confirm and verify Account").performScrollTo().performClick()
+            compose.onNodeWithText("Verify and revoke").performScrollTo().performClick()
             val title = "Submitting revocation"
             val description = "Revoking “Pixel 9”…"
             assertSubmittingAnnouncement(title, description)

@@ -73,8 +73,8 @@ class SenderRevocationUnconfirmedTest {
                 }
             )
             compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-            compose.onNodeWithText("确认，验证 QQ").performClick()
-            compose.onNodeWithText("使用 QQ 验证并撤销").performClick()
+            compose.onNodeWithText("确认，验证账户").performClick()
+            compose.onNodeWithText("验证并撤销").performClick()
             val heading = compose.onNodeWithText("撤销未确认").assertIsDisplayed()
             heading.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             compose.onNodeWithText(
@@ -128,8 +128,8 @@ class SenderRevocationUnconfirmedTest {
                 }
             )
             compose.onNodeWithContentDescription("Revoke Pixel 9").performScrollTo().performClick()
-            compose.onNodeWithText("Confirm and verify QQ").performScrollTo().performClick()
-            compose.onNodeWithText("Verify with QQ and revoke").performScrollTo().performClick()
+            compose.onNodeWithText("Confirm and verify Account").performScrollTo().performClick()
+            compose.onNodeWithText("Verify and revoke").performScrollTo().performClick()
             val description =
                 "The server did not return the expected result, so revocation of “Pixel 9” " +
                     "could not be confirmed. Please try again later."

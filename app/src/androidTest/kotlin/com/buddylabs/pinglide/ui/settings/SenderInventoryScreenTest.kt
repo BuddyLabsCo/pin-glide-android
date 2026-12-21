@@ -368,7 +368,7 @@ class SenderInventoryScreenTest {
     fun emptyOtherSendersMatchApprovedLayoutAndKeepCurrentDeviceRevocationAvailable() {
         openInventory(AppLanguage.SimplifiedChinese, listOf(AccountSender("sender", "小米 15")))
         compose.onNodeWithText(
-            "撤销需要验证当前 QQ 账号。所选发送端设备的注册和配对将被永久移除，其他发送端设备不受影响。"
+            "撤销需要验证当前账户。所选发送端设备的注册和配对将被永久移除，其他发送端设备不受影响。"
         ).assertIsDisplayed()
         val current = compose.onNodeWithTag("settings-group:本设备").getUnclippedBoundsInRoot()
         val others = compose.onNodeWithTag("settings-group:其他发送端设备")
