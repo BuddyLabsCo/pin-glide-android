@@ -10,6 +10,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -20,7 +21,11 @@ import com.buddylabs.pinglide.domain.identity.AccountState
 internal val LocalAccountState = compositionLocalOf { AccountState(loading = false) }
 
 @Composable
-internal fun AccountAvatar(modifier: Modifier, state: AccountState = LocalAccountState.current) {
+internal fun AccountAvatar(
+    modifier: Modifier,
+    state: AccountState = LocalAccountState.current,
+    shape: Shape = CircleShape
+) {
     if (!state.established) {
         Icon(
             painterResource(R.drawable.ic_account_circle),
@@ -50,14 +55,14 @@ internal fun AccountAvatar(modifier: Modifier, state: AccountState = LocalAccoun
         Image(
             painterResource(R.drawable.account_default_avatar),
             contentDescription = null,
-            modifier = modifier.testTag("account-avatar").clip(CircleShape),
+            modifier = modifier.testTag("account-avatar").clip(shape),
             contentScale = ContentScale.Crop
         )
     } else {
         Image(
             image,
             contentDescription = null,
-            modifier = modifier.testTag("account-avatar").clip(CircleShape),
+            modifier = modifier.testTag("account-avatar").clip(shape),
             contentScale = ContentScale.Crop
         )
     }

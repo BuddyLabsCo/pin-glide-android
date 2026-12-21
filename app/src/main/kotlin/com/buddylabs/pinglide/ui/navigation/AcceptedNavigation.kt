@@ -256,7 +256,8 @@ private fun HomeDestination(
     val restoration by home.loginRestoration.collectAsState()
     when (restoration) {
         RestorationState.Loading, RestorationState.Cancelled,
-        RestorationState.Error, RestorationState.AccountMismatch -> HomeLoginScreen(
+        RestorationState.Unavailable, RestorationState.Error,
+        RestorationState.AccountMismatch -> HomeLoginScreen(
             restoration,
             onRetry = home::restoreLogin,
             onCancel = home::cancelLogin,

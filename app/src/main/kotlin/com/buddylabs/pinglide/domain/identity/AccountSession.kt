@@ -51,6 +51,7 @@ class AccountSession(
     private var cachedSession: Long? = null
     private var cachedProfile: Pair<String, AccountPresentation>? = null
     private var pageOpen = false
+    private var pageRead = false
 
     init {
         scope.launch {
@@ -72,7 +73,7 @@ class AccountSession(
         if (renewal.state.value == AuthorizationState.Ready &&
             cachedSession != renewal.sessionGeneration
         ) {
-            refresh()
+            refresh(fromPage = false)
         }
     }
 
@@ -80,10 +81,11 @@ class AccountSession(
     fun open() {
         if (pageOpen && cachedSession == renewal.sessionGeneration) return
         pageOpen = true
-        refresh()
+        refresh(fromPage = true)
     }
 
-    private fun refresh() {
+    private fun refresh(fromPage: Boolean) {
+        pageRead = fromPage
         val session = renewal.sessionGeneration
         profile?.cancel()
         val expected = ++generation
@@ -95,6 +97,7 @@ class AccountSession(
             failureGeneration = null
         )
         profile = scope.launch {
+            var reportFailure = true
             val result = try {
                 renewal.withAccess(CredentialAccess.Management) { identity ->
                     synchronized(this@AccountSession) {
@@ -110,32 +113,61 @@ class AccountSession(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (failure: AuthorizationException) {
+                reportFailure = failure.outcome !in setOf(
+                    AuthorizationState.LoginRequired,
+                    AuthorizationState.RecoveryRequired,
+                    AuthorizationState.LoggedOut
+                )
+                null
+            } catch (_: AccessExpiredException) {
+                reportFailure = false
+                null
             } catch (_: Exception) {
                 null
             }
-            synchronized(this@AccountSession) {
-                if (generation == expected && renewal.isSessionCurrent(session) &&
-                    renewal.state.value !in setOf(
-                        AuthorizationState.RegistrationRevoked,
-                        AuthorizationState.RegistrationClosed
-                    )
-                ) {
-                    if (result != null) cachedProfile = result
-                    mutableState.value = mutableState.value.copy(
-                        loading = false,
-                        presentation = result?.second ?: mutableState.value.presentation,
-                        failed = result == null,
-                        failureGeneration = expected.takeIf { result == null }
-                    )
-                    if (result == null && !pageOpen) backgroundFailure.trySend(expected)
-                }
-            }
+            completeProfile(expected, session, fromPage, result, reportFailure)
         }
     }
 
     @Synchronized
+    private fun completeProfile(
+        expected: Long,
+        session: Long,
+        fromPage: Boolean,
+        result: Pair<String, AccountPresentation>?,
+        reportFailure: Boolean
+    ) {
+        if (generation != expected || !renewal.isSessionCurrent(session) ||
+            renewal.state.value in setOf(
+                AuthorizationState.RegistrationRevoked,
+                AuthorizationState.RegistrationClosed
+            )
+        ) {
+            return
+        }
+        if (result != null) cachedProfile = result
+        val failed = result == null && reportFailure
+        mutableState.value = mutableState.value.copy(
+            loading = false,
+            presentation = result?.second ?: mutableState.value.presentation,
+            failed = failed,
+            failureGeneration = expected.takeIf { failed }
+        )
+        if (failed && !fromPage && !pageOpen) backgroundFailure.trySend(expected)
+    }
+
+    @Synchronized
     fun close() {
-        if (pageOpen) mutableState.value = mutableState.value.copy(failureGeneration = null)
+        if (pageOpen) {
+            if (pageRead) {
+                generation++
+                profile?.cancel()
+                profile = null
+                mutableState.value = mutableState.value.copy(loading = false, failed = false)
+            }
+            mutableState.value = mutableState.value.copy(failureGeneration = null)
+        }
         pageOpen = false
     }
 

@@ -29,7 +29,7 @@ internal fun AccountPresentationHost(
         }
     }
     LaunchedEffect(login) {
-        if (login in setOf(LoginState.Error, LoginState.Unavailable, LoginState.RestorationError)) {
+        if (login in setOf(LoginState.Error, LoginState.RestorationError)) {
             session.clearPresentation()
         }
     }

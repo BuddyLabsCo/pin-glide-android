@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -70,6 +71,8 @@ internal fun HomeLoginScreen(
 
         RestorationState.AccountMismatch ->
             R.string.home_login_mismatch to R.string.home_login_mismatch_copy
+
+        RestorationState.Error -> R.string.home_login_failed to R.string.home_login_failed_copy
 
         else -> R.string.home_login_error to R.string.home_login_error_copy
     }
@@ -162,8 +165,14 @@ private fun HomeLoginEmblem(state: RestorationState) {
         } else {
             account.copy(established = false, presentation = null)
         }
-        RingedEmblem(RoundedCornerShape(44.dp)) {
-            AccountAvatar(Modifier.size(92.dp), visibleAccount)
+        RingedEmblem(
+            RoundedCornerShape(44.dp),
+            containerColor = Color.Transparent.takeIf { visibleAccount.established }
+        ) {
+            AccountAvatar(
+                Modifier.size(if (visibleAccount.established) 92.dp else 54.dp),
+                visibleAccount
+            )
         }
         return
     }
@@ -172,14 +181,22 @@ private fun HomeLoginEmblem(state: RestorationState) {
         Modifier.size(222.dp).border(1.dp, colors.primary.copy(alpha = 0.22f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.size(168.dp).background(
-                Brush.linearGradient(listOf(colors.primaryContainer, colors.secondaryContainer)),
-                CircleShape
+        if (!account.established) {
+            Box(
+                Modifier.size(168.dp).background(
+                    Brush.linearGradient(
+                        listOf(colors.primaryContainer, colors.secondaryContainer)
+                    ),
+                    CircleShape
+                )
             )
-        )
+        }
         LoadingEmblem(Modifier.offset(14.dp, 14.dp).size(196.dp)) {
-            AccountAvatar(Modifier.size(92.dp), account)
+            AccountAvatar(
+                Modifier.size(if (account.established) 92.dp else 54.dp),
+                account,
+                RoundedCornerShape(28.dp)
+            )
         }
     }
 }

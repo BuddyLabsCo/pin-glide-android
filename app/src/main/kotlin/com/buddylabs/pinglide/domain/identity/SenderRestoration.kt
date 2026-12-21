@@ -5,7 +5,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, Restored }
+enum class RestorationState {
+    Idle,
+    Loading,
+    Cancelled,
+    Unavailable,
+    Error,
+    AccountMismatch,
+    Restored
+}
 
 class SenderRestoration(
     private val store: IdentityStore,
@@ -35,33 +43,39 @@ class SenderRestoration(
             current.cancel()
             finish(current, RestorationState.Cancelled)
             throw cancelled
-        } catch (failure: AuthorizationException) {
-            finish(
-                current,
-                if (failure.outcome == AuthorizationState.RegistrationRevoked ||
-                    failure.outcome == AuthorizationState.RegistrationClosed
-                ) {
-                    RestorationState.Idle
-                } else {
-                    RestorationState.Error
-                }
-            )
-        } catch (failure: IdentityAuthorizationException) {
-            finish(
-                current,
-                if (failure.reason ==
-                    IdentityAuthorizationFailure.Cancelled
-                ) {
-                    RestorationState.Cancelled
-                } else {
-                    RestorationState.Error
-                }
-            )
-        } catch (_: Exception) {
-            finish(current, RestorationState.Error)
+        } catch (failure: Exception) {
+            finish(current, restorationFailure(failure))
         } finally {
             renewal.loginAttempts.finish(current)
         }
+    }
+
+    private fun restorationFailure(failure: Exception): RestorationState = when (failure) {
+        is AuthorizationException -> when (failure.outcome) {
+            AuthorizationState.RegistrationRevoked, AuthorizationState.RegistrationClosed,
+            AuthorizationState.LoggedOut -> RestorationState.Idle
+
+            AuthorizationState.TemporarilyUnavailable, AuthorizationState.StorageUnavailable ->
+                RestorationState.Unavailable
+
+            else -> RestorationState.Error
+        }
+
+        is IdentityAuthorizationException -> when (failure.reason) {
+            IdentityAuthorizationFailure.Cancelled -> RestorationState.Cancelled
+            IdentityAuthorizationFailure.Unavailable -> RestorationState.Unavailable
+            IdentityAuthorizationFailure.InvalidAuthentication -> RestorationState.Error
+        }
+
+        is LoginServiceException -> if (failure.failure == LoginFailure.Unavailable) {
+            RestorationState.Unavailable
+        } else {
+            RestorationState.Error
+        }
+
+        is IdentityStorageException -> RestorationState.Unavailable
+
+        else -> RestorationState.Error
     }
 
     private suspend fun restore(current: LoginAttempt, expectedSession: Long): RestorationState {
@@ -121,10 +135,11 @@ class SenderRestoration(
             renewal.authorize(CredentialAccess.Management)
             return null
         } catch (failure: AuthorizationException) {
-            check(
-                failure.outcome == AuthorizationState.LoginRequired ||
-                    failure.outcome == AuthorizationState.RecoveryRequired
-            )
+            if (failure.outcome != AuthorizationState.LoginRequired &&
+                failure.outcome != AuthorizationState.RecoveryRequired
+            ) {
+                throw failure
+            }
         }
         return store.read().also {
             check(it.identity != null && !it.refreshState.closesRegistration)

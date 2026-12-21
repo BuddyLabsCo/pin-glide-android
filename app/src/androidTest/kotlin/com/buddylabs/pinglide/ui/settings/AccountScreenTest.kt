@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withCompactViewport
 import java.io.ByteArrayOutputStream
@@ -95,8 +96,10 @@ class AccountScreenTest {
     @Test
     fun returningToAccountRefreshesAndFailureRetainsPresentation() {
         fixture.openAccount(AppLanguage.English)
-        fixture.respond("Example nickname")
+        fixture.respond("Example nickname", solidPicture())
+        assertServicePicture()
         compose.onNodeWithContentDescription("Back").performClick()
+        assertServicePicture()
         val entry = compose.onNodeWithTag("settings-account-entry")
         entry.assertHasClickAction()
         compose.onNodeWithText("Example nickname").assertIsDisplayed()
@@ -106,6 +109,7 @@ class AccountScreenTest {
         compose.onNodeWithText("Loading account information…").assertIsDisplayed()
         fixture.fail("Network error. Try again later.")
         compose.onNodeWithText("Example nickname").assertIsDisplayed()
+        assertServicePicture()
         compose.runOnIdle { assertEquals(2, fixture.readCount) }
         captureSettledUiEvidence(
             "settings-account-retained-error.png",
@@ -116,17 +120,18 @@ class AccountScreenTest {
     @Test
     fun servicePictureAppearsOnAccountAndCachedSettingsEntry() {
         fixture.openAccount(AppLanguage.English)
-        val picture = ByteArrayOutputStream().use { output ->
-            Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
-                eraseColor(Color.MAGENTA)
-                compress(Bitmap.CompressFormat.PNG, 100, output)
-            }
-            output.toByteArray()
-        }
-        fixture.respond("Example nickname", picture)
+        fixture.respond("Example nickname", solidPicture())
         assertServicePicture()
         compose.onNodeWithContentDescription("Back").performClick()
         assertServicePicture()
+    }
+
+    private fun solidPicture() = ByteArrayOutputStream().use { output ->
+        Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.MAGENTA)
+            compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
+        output.toByteArray()
     }
 
     private fun assertServicePicture() {
@@ -139,13 +144,21 @@ class AccountScreenTest {
     }
 
     @Test
-    fun absentNicknameAndUnusablePictureUseAccountFallback() {
+    fun absentNicknameAndPictureUseAccountFallback() =
+        verifyDefaultPortrait(null, "settings-account-missing-picture.png")
+
+    @Test
+    fun absentNicknameAndUnusablePictureUseAccountFallback() =
+        verifyDefaultPortrait(byteArrayOf(1, 2, 3), "settings-account-malformed-picture.png")
+
+    private fun verifyDefaultPortrait(picture: ByteArray?, evidence: String) {
         fixture.openAccount(AppLanguage.English)
-        fixture.respond(null, byteArrayOf(1, 2, 3))
+        fixture.respond(null, picture)
         compose.waitUntil(5_000) { compose.onNodeWithText("Account").isDisplayed() }
-        compose.onNodeWithTag("account-avatar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+            .assertIsDisplayed().assertApprovedAccountPortrait(compose.activity)
         compose.onNodeWithText("Account").assertIsDisplayed()
-        captureSettledUiEvidence("settings-account-fallback.png", compose.onNodeWithText("Account"))
+        captureSettledUiEvidence(evidence, compose.onNodeWithText("Account"))
     }
 
     @Test

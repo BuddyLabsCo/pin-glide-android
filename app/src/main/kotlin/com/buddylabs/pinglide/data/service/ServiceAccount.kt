@@ -15,8 +15,11 @@ import java.io.IOException
 import kotlinx.serialization.SerializationException
 import okhttp3.Call
 
-class ServiceAccount(private val baseUrl: String, private val client: Call.Factory) :
-    AccountService,
+class ServiceAccount(
+    private val baseUrl: String,
+    private val client: Call.Factory,
+    private val pictureClient: Call.Factory = accountPictureClient
+) : AccountService,
     CurrentSenderAuthorizationCheck {
     override suspend fun check(identity: SenderIdentity) {
         readProfile(identity)
@@ -24,7 +27,10 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
 
     override suspend fun profile(identity: SenderIdentity): AccountPresentation {
         val profile = readProfile(identity)
-        return AccountPresentation(profile.displayName(), readAccountPicture(profile.picture))
+        return AccountPresentation(
+            profile.displayName(),
+            readAccountPicture(profile.picture, pictureClient)
+        )
     }
 
     private suspend fun readProfile(identity: SenderIdentity): AccountProfile {

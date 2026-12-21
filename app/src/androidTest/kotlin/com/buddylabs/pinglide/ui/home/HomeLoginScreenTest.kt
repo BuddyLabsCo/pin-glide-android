@@ -21,6 +21,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -48,6 +49,7 @@ import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +96,7 @@ class HomeLoginScreenTest {
             LocalizedContent(language) {
                 PinGlideTheme {
                     HomeLoginScreen(
-                        state = RestorationState.Error,
+                        state = RestorationState.Unavailable,
                         onRetry = { retries++ },
                         onCancel = { error("Failed restoration has no pending QQ authorization") },
                         onBack = { error("Retry must stay in the restoration flow") }
@@ -160,6 +162,9 @@ class HomeLoginScreenTest {
                     hasText("请使用原 QQ 账号")
             )
             heading.assertIsDisplayed()
+            compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+                .assertWidthIsEqualTo(54.dp).assertHeightIsEqualTo(54.dp)
+            captureSettledUiEvidence("home-restoration-mismatch.png", heading)
             compose.onNodeWithText(
                 "本次授权无法恢复当前设备的原注册。请确认使用原 QQ 账号重试；若要切换账号，请返回设置操作。"
             ).assertIsDisplayed()

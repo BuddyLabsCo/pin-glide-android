@@ -4,23 +4,24 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
 private const val MAX_PICTURE_BYTES = 2L * 1024 * 1024
-private val pictureClient = serviceHttpClient(debug = false).newBuilder()
+internal val accountPictureClient = serviceHttpClient(debug = false).newBuilder()
     .followRedirects(true)
     .callTimeout(5, TimeUnit.SECONDS)
     .build()
 
-internal suspend fun readAccountPicture(picture: String?): ByteArray? {
+internal suspend fun readAccountPicture(picture: String?, client: Call.Factory): ByteArray? {
     val url = picture?.toHttpUrlOrNull()?.takeIf {
         it.isHttps && it.username.isEmpty() && it.password.isEmpty()
     } ?: return null
     return withContext(Dispatchers.IO) {
         try {
             // Profile images are public presentation data. Never attach the Service credentials.
-            pictureClient.newCall(
+            client.newCall(
                 Request.Builder().url(url).get().build()
             ).execute().use { response ->
                 val body = response.body

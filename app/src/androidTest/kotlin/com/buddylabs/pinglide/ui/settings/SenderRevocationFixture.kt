@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.ui.settings
 
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,7 @@ import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.domain.identity.AccountSender
 import com.buddylabs.pinglide.domain.identity.AccountSenders
+import com.buddylabs.pinglide.domain.identity.AccountState
 import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
@@ -27,6 +29,7 @@ import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.identity.SenderRevocationService
 import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.ui.components.LocalAccountState
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import kotlinx.coroutines.CoroutineScope
 
@@ -105,17 +108,21 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInvent
     setContent {
         LocalizedContent(language) {
             PinGlideTheme {
-                SettingsNavigation(
-                    language = language,
-                    onLanguage = {},
-                    onBatterySettings = { false },
-                    installedVersion = "0.1.0",
-                    account = app.accountSession,
-                    senders = inventory,
-                    revocation = revocation,
-                    onLogout = { error("Unexpected logout") },
-                    onDismiss = {}
-                )
+                CompositionLocalProvider(
+                    LocalAccountState provides AccountState(established = true)
+                ) {
+                    SettingsNavigation(
+                        language = language,
+                        onLanguage = {},
+                        onBatterySettings = { false },
+                        installedVersion = "0.1.0",
+                        account = app.accountSession,
+                        senders = inventory,
+                        revocation = revocation,
+                        onLogout = { error("Unexpected logout") },
+                        onDismiss = {}
+                    )
+                }
             }
         }
     }
