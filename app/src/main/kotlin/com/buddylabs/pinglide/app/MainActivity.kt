@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
                             logoutState = logoutState,
                             onRetryLogout = app.accountSession::logout,
                             onCancelLogin = login::cancel,
+                            onLoginCancellationShown = login::acknowledgeCancellation,
                             onRetryIdentity = login::restore,
                             onNewRegistration = login::beginRegistration,
                             onBackground = { moveTaskToBack(true) }

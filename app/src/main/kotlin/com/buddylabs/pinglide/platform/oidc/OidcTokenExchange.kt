@@ -30,10 +30,19 @@ internal class OidcTokenExchange(private val client: Call.Factory) {
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(IdentityAuthorizationException())
+                    continuation.resumeWithException(
+                        IdentityAuthorizationException(unavailable = true)
+                    )
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    if (response.code == 429 || response.code in 500..599) {
+                        response.close()
+                        continuation.resumeWithException(
+                            IdentityAuthorizationException(unavailable = true)
+                        )
+                        return
+                    }
                     val token = runCatching {
                         response.use {
                             check(it.isSuccessful)

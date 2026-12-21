@@ -62,6 +62,8 @@ class LoginViewModel(private val login: ExplicitLogin) : ViewModel() {
         operation = registration
     }
 
+    fun acknowledgeCancellation() = login.acknowledgeCancellation()
+
     fun cancel() {
         login.cancel()
         operation?.cancel()

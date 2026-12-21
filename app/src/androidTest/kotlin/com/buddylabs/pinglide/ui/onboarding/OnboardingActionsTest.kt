@@ -32,33 +32,40 @@ class OnboardingActionsTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun tappingQqSignInRequestsLogin() {
+    fun tappingAccountSignInRequestsLogin() {
         var loginRequests = 0
         compose.setContent {
             PinGlideTheme {
-                QqLoginScreen(
+                AccountLoginScreen(
                     state = LoginState.Entry,
                     onLogin = { loginRequests++ },
-                    onCancel = {},
                     onRetryStorage = {},
                     onBack = {}
                 )
             }
         }
 
+        compose.onNodeWithText(text(R.string.setup_account_title)).assertExists()
+        compose.onNodeWithText(text(R.string.setup_account_description)).assertExists()
+        compose.onNodeWithContentDescription(textStep(3)).assertExists()
+        captureSettledUiEvidence("setup-login-entry.png", compose.onRoot())
         compose.runOnIdle { assertEquals(0, loginRequests) }
-        compose.onNodeWithText(text(R.string.setup_qq_sign_in))
+        compose.onNodeWithText(text(R.string.setup_account_sign_in))
             .performScrollTo()
             .performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, loginRequests) }
     }
 
     @Test
-    fun qqSignInFailureOffersOnlyRetry() = assertLoginFailure(LoginState.Error, AppLanguage.English)
+    fun signInFailureOffersOnlyRetry() = assertLoginFailure(LoginState.Error, AppLanguage.English)
 
     @Test
     fun restorationFailureOffersOnlyRetry() =
         assertLoginFailure(LoginState.RestorationError, AppLanguage.SimplifiedChinese)
+
+    @Test
+    fun temporaryFailureOffersOnlyRetry() =
+        assertLoginFailure(LoginState.Unavailable, AppLanguage.SimplifiedChinese)
 
     private fun assertLoginFailure(state: LoginState, language: AppLanguage) {
         var loginRequests = 0
@@ -66,11 +73,10 @@ class OnboardingActionsTest {
         compose.setContent {
             LocalizedContent(language) {
                 PinGlideTheme {
-                    QqLoginScreen(
+                    AccountLoginScreen(
                         state = state,
                         onLogin = { loginRequests++ },
-                        onCancel = { error("Authentication failure cannot cancel") },
-                        onRetryStorage = { error("QQ sign-in failure cannot retry storage") },
+                        onRetryStorage = { error("Sign-in failure cannot retry storage") },
                         onBack = { error("Authentication failure has no Back action") }
                     )
                 }
@@ -105,10 +111,9 @@ class OnboardingActionsTest {
         var backs = 0
         compose.setContent {
             PinGlideTheme {
-                QqLoginScreen(
+                AccountLoginScreen(
                     state = LoginState.StorageError,
                     onLogin = { error("Unexpected sign-in") },
-                    onCancel = { error("Unexpected cancellation") },
                     onRetryStorage = { retries++ },
                     onBack = { backs++ }
                 )
@@ -207,6 +212,12 @@ class OnboardingActionsTest {
             .performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("scan", "later"), actions) }
     }
+
+    private fun textStep(step: Int) =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(
+            R.string.setup_step,
+            step
+        )
 
     private fun text(resource: Int) =
         InstrumentationRegistry.getInstrumentation().targetContext.getString(resource)

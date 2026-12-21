@@ -49,6 +49,8 @@ class LogoutRaceTest {
         val login = ExplicitLogin(store, authorization, service, renewal, { "Phone" }, clock)
         login.beginRegistration()
         login.login()
+        assertEquals(LoginState.Cancelled, login.state.value)
+        login.acknowledgeCancellation()
         assertEquals(LoginState.Entry, login.state.value)
         assertEquals(
             listOf(

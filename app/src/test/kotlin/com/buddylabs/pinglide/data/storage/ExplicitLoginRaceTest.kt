@@ -35,6 +35,34 @@ class ExplicitLoginRaceTest {
     private val renewed = testSenderIdentity("account", "sender", "renewed")
 
     @Test
+    fun temporaryFailureCanRetryWithoutPublishingCredentialsBeforeServiceConfirmation() =
+        runBlocking {
+            withTimeout(5_000) {
+                val renewal = loggedOutRenewal(this)
+                val original = reopened().read()
+                val pending = CompletableDeferred<Unit>()
+                val confirm = CompletableDeferred<Unit>()
+                var calls = 0
+                val login = preparedLogin(store, renewal) { _, _, _, _ ->
+                    if (++calls == 1) throw LoginServiceException(LoginFailure.Unavailable)
+                    pending.complete(Unit)
+                    confirm.await()
+                    renewed
+                }
+                login.login()
+                assertEquals(LoginState.Unavailable, login.state.value)
+                assertEquals(original, reopened().read())
+                val request = async { login.login() }
+                pending.await()
+                assertEquals(LoginState.Loading, login.state.value)
+                assertEquals(original, reopened().read())
+                confirm.complete(Unit)
+                request.await()
+                assertReadySession(renewal, login)
+            }
+        }
+
+    @Test
     fun cancelAfterDurableAcceptReconcilesBeforeSuccess() =
         cancelAfterAccept(cancelJob = false, logoutWins = false)
 

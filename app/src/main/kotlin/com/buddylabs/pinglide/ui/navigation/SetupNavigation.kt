@@ -15,12 +15,12 @@ import com.buddylabs.pinglide.domain.settings.SetupProgress
 import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.ui.components.FullScreenDialog
 import com.buddylabs.pinglide.ui.components.PrivacyScreen
+import com.buddylabs.pinglide.ui.onboarding.AccountLoginScreen
 import com.buddylabs.pinglide.ui.onboarding.BatterySetupScreen
-import com.buddylabs.pinglide.ui.onboarding.QqLoginScreen
 import com.buddylabs.pinglide.ui.onboarding.SmsPermissionScreen
 import com.buddylabs.pinglide.ui.onboarding.WelcomeScreen
 
-private enum class SetupDestination { Welcome, Sms, SmsDenied, Battery, QqLogin }
+private enum class SetupDestination { Welcome, Sms, SmsDenied, Battery, AccountLogin }
 
 private fun SetupState.destination(
     smsGranted: Boolean,
@@ -34,7 +34,7 @@ private fun SetupState.destination(
     !smsGranted && (smsRequested || smsCompleted || identityAccepted) -> SetupDestination.SmsDenied
     !smsGranted -> SetupDestination.Sms
     !batteryAcknowledged && !identityAccepted -> SetupDestination.Battery
-    else -> SetupDestination.QqLogin
+    else -> SetupDestination.AccountLogin
 }
 
 @Composable
@@ -53,7 +53,8 @@ fun SetupNavigation(
     onCancelLogin: () -> Unit,
     onRetryIdentity: () -> Unit,
     onNewRegistration: () -> Unit,
-    onBackground: () -> Unit
+    onBackground: () -> Unit,
+    onLoginCancellationShown: () -> Unit = {}
 ) {
     var setup by remember { mutableStateOf(progress.state) }
     var privacyOpen by rememberSaveable { mutableStateOf(false) }
@@ -70,20 +71,32 @@ fun SetupNavigation(
         loginState == LoginState.Welcome
     )
     val leaveLogin = {
-        if (loginState == LoginState.Loading) {
-            onCancelLogin()
-        } else {
+        if (loginState !in setOf(
+                LoginState.Loading,
+                LoginState.Error,
+                LoginState.Unavailable,
+                LoginState.RestorationError
+            )
+        ) {
             onBackground()
         }
     }
     LaunchedEffect(destination) {
-        if (destination != SetupDestination.QqLogin &&
+        if (destination != SetupDestination.AccountLogin &&
             loginState == LoginState.Loading
         ) {
             onCancelLogin()
         }
     }
-    BackHandler(onBack = if (destination == SetupDestination.QqLogin) leaveLogin else onBackground)
+    BackHandler(
+        onBack = if (destination ==
+            SetupDestination.AccountLogin
+        ) {
+            leaveLogin
+        } else {
+            onBackground
+        }
+    )
     when (destination) {
         SetupDestination.Welcome -> WelcomeScreen(
             onStartSetup = {
@@ -122,12 +135,12 @@ fun SetupNavigation(
             }
         )
 
-        SetupDestination.QqLogin -> QqLoginScreen(
+        SetupDestination.AccountLogin -> AccountLoginScreen(
             state = loginState,
             onLogin = onLogin,
-            onCancel = onCancelLogin,
             onRetryStorage = onRetryIdentity,
-            onBack = leaveLogin
+            onBack = leaveLogin,
+            onCancellationShown = onLoginCancellationShown
         )
     }
     if (privacyOpen) {

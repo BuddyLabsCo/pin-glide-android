@@ -66,7 +66,7 @@ internal class OidcAuthorization(
         try {
             val remaining = Duration.between(now(), transaction.expiresAt).toMillis()
             withTimeoutOrNull(remaining) { authorize(current) }
-                ?: throw IdentityAuthorizationException()
+                ?: throw IdentityAuthorizationException(unavailable = true)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: IdentityAuthorizationException) {
@@ -179,7 +179,9 @@ private suspend fun discoverConfiguration(
         { configuration, failure ->
             if (continuation.isActive) {
                 if (configuration == null || failure != null) {
-                    continuation.resumeWithException(IdentityAuthorizationException())
+                    continuation.resumeWithException(
+                        IdentityAuthorizationException(unavailable = true)
+                    )
                 } else {
                     continuation.resume(configuration)
                 }

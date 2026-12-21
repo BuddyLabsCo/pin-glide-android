@@ -1,14 +1,13 @@
 package com.buddylabs.pinglide.ui.onboarding
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -18,8 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -36,49 +38,63 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.LoginState
-import com.buddylabs.pinglide.ui.components.QqEmblem
-import com.buddylabs.pinglide.ui.components.QqLoadingEmblem
+import com.buddylabs.pinglide.ui.components.BrandIcon
+import com.buddylabs.pinglide.ui.components.LoadingEmblem
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
-fun QqLoginScreen(
+fun AccountLoginScreen(
     state: LoginState,
     onLogin: () -> Unit,
-    onCancel: () -> Unit,
     onRetryStorage: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onCancellationShown: () -> Unit = {}
 ) {
     when (state) {
-        LoginState.Entry -> QqSignInScreen(onLogin)
+        LoginState.Entry, LoginState.Cancelled -> {
+            val context = LocalContext.current
+            LaunchedEffect(state) {
+                if (state == LoginState.Cancelled) {
+                    Toast.makeText(
+                        context,
+                        R.string.setup_account_cancelled,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onCancellationShown()
+                }
+            }
+            AccountSignInScreen(onLogin)
+        }
 
         LoginState.Loading -> {
-            val title = stringResource(R.string.setup_qq_loading)
+            val title = stringResource(R.string.setup_account_loading)
             LoginStatusLayout(
                 title = title,
                 spacing = 44.dp,
-                contentPadding = PaddingValues(top = 20.dp, bottom = 8.dp),
-                action = {
-                    LoginBusyAction(
-                        label = stringResource(R.string.setup_cancel),
-                        onClick = onCancel,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.14.sp
+                action = {}
+            ) {
+                LoadingEmblem(Modifier.size(168.dp).rotate(180f)) {
+                    BrandIcon(Modifier.size(92.dp), RoundedCornerShape(28.dp))
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    LoginStatusHeading(
+                        title,
+                        MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = FontWeight(750),
+                            letterSpacing = (-1.17).sp
                         )
                     )
-                }
-            ) {
-                QqLoadingEmblem()
-                LoginStatusHeading(
-                    title,
-                    MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 26.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight(750),
-                        letterSpacing = (-1.17).sp
+                    Text(
+                        stringResource(R.string.setup_account_loading_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
-                )
+                }
             }
         }
 
@@ -100,7 +116,8 @@ fun QqLoginScreen(
             }
         }
 
-        LoginState.Error, LoginState.RestorationError -> QqSignInFailureScreen(onLogin)
+        LoginState.Error, LoginState.Unavailable, LoginState.RestorationError ->
+            AccountSignInFailureScreen(onLogin)
 
         LoginState.StorageError -> LoginStorageErrorScreen(onRetryStorage, onBack)
 
@@ -109,23 +126,32 @@ fun QqLoginScreen(
 }
 
 @Composable
-private fun QqSignInScreen(onLogin: () -> Unit) {
+private fun AccountSignInScreen(onLogin: () -> Unit) {
     CompactSetupStepScreen(
         step = 3,
-        title = R.string.setup_qq_title,
-        description = R.string.setup_qq_description,
-        emblem = { RingedEmblem(CircleShape) { QqEmblem() } }
+        title = R.string.setup_account_title,
+        description = R.string.setup_account_description,
+        emblem = {
+            RingedEmblem(RoundedCornerShape(44.dp)) {
+                Icon(
+                    painterResource(R.drawable.ic_account_circle),
+                    contentDescription = null,
+                    modifier = Modifier.size(54.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
     ) {
-        CompactSetupButton(R.string.setup_qq_sign_in, R.drawable.ic_chevron, onLogin)
+        CompactSetupButton(R.string.setup_account_sign_in, R.drawable.ic_chevron, onLogin)
     }
 }
 
 @Composable
-private fun QqSignInFailureScreen(onRetry: () -> Unit) {
+private fun AccountSignInFailureScreen(onRetry: () -> Unit) {
     CompactSetupStepScreen(
         step = 3,
-        title = R.string.setup_qq_error_title,
-        description = R.string.setup_qq_error_description,
+        title = R.string.setup_account_error_title,
+        description = R.string.setup_account_error_description,
         emblem = {
             RingedEmblem(RoundedCornerShape(44.dp), error = true) {
                 Icon(
@@ -138,7 +164,7 @@ private fun QqSignInFailureScreen(onRetry: () -> Unit) {
         },
         compactDescription = true
     ) {
-        CompactSetupButton(R.string.setup_qq_retry, R.drawable.ic_refresh, onRetry)
+        CompactSetupButton(R.string.setup_account_retry, R.drawable.ic_refresh, onRetry)
     }
 }
 
@@ -165,14 +191,12 @@ private fun LoginStorageErrorScreen(onRetryStorage: () -> Unit, onBack: () -> Un
 private fun LoginStatusLayout(
     title: String,
     spacing: Dp,
-    contentPadding: PaddingValues = PaddingValues(),
     action: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
     ScreenLayout {
         Column(
             modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-                .padding(contentPadding)
                 .semantics {
                     paneTitle = title
                     liveRegion = LiveRegionMode.Polite

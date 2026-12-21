@@ -9,9 +9,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -19,16 +23,19 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.viewModelScope
@@ -37,6 +44,7 @@ import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.MainActivity
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginState
+import com.buddylabs.pinglide.domain.identity.LogoutState
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
@@ -50,11 +58,13 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.domain.settings.SetupProgress
 import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.captureUiEvidence
 import com.buddylabs.pinglide.ui.components.uiEvidenceEnabled
 import com.buddylabs.pinglide.ui.home.HomePairingStore
 import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
+import com.buddylabs.pinglide.ui.navigation.SetupNavigation
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +73,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -121,6 +132,59 @@ class PairingConsentNavigationTest {
         pairing.viewModelScope.cancel()
         home.viewModelScope.cancel()
         scope.cancel()
+    }
+
+    @Test
+    fun loginNavigationReturnsFromCancellationAndAdvancesDirectlyToFirstDevice() {
+        assertLoginNavigation(AppLanguage.SimplifiedChinese, 1f)
+    }
+
+    @Test
+    fun loginNavigationSupportsEnglishAtLargeFontScale() {
+        assertLoginNavigation(AppLanguage.English, 2f)
+    }
+
+    private fun assertLoginNavigation(language: AppLanguage, fontScale: Float) {
+        val login = mutableStateOf(LoginState.Entry)
+        val chinese = language == AppLanguage.SimplifiedChinese
+        val signIn = compose.onNodeWithText(if (chinese) "登录" else "Sign in")
+        val retry = compose.onNodeWithText(if (chinese) "重新登录" else "Sign in again")
+        val entry = compose.onNodeWithText(if (chinese) "连接账户" else "Connect account")
+        val loading = if (chinese) "正在完成登录" else "Completing sign-in"
+        val failure = compose.onNodeWithText(if (chinese) "登录失败" else "Sign-in failed")
+        val suffix = if (chinese) "zh" else "en-large"
+        render(FirstDeviceSetup, language, fontScale, login)
+        entry.performScrollTo().assertIsDisplayed()
+        signIn.performScrollTo().assertIsDisplayed()
+        assertTrue(signIn.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+        captureSettledUiEvidence("login-entry-$suffix.png", compose.onRoot())
+        signIn.performClick()
+        compose.onNodeWithText(loading).performScrollTo().assertIsDisplayed()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
+        compose.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        )
+            .assertExists()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText(loading).assertIsDisplayed()
+        captureSettledUiEvidence("login-loading-$suffix.png", compose.onRoot())
+        compose.runOnIdle { login.value = LoginState.Cancelled }
+        entry.performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(LoginState.Entry, login.value) }
+        failure.assertDoesNotExist()
+        signIn.performScrollTo().performClick()
+        compose.runOnIdle { login.value = LoginState.Unavailable }
+        failure.performScrollTo().assertIsDisplayed()
+        retry.performScrollTo().assertIsDisplayed()
+        assertTrue(retry.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        retry.assertIsDisplayed()
+        captureSettledUiEvidence("login-failure-$suffix.png", compose.onRoot())
+        retry.performClick()
+        compose.runOnIdle { login.value = LoginState.FirstDevice }
+        compose.onNodeWithText(if (chinese) "扫描二维码" else "Scan QR code")
+            .performScrollTo().assertIsDisplayed()
+        entry.assertDoesNotExist()
     }
 
     @Test
@@ -276,7 +340,12 @@ class PairingConsentNavigationTest {
         captureUiEvidence(filename)
     }
 
-    private fun render(progress: SetupProgress, language: AppLanguage, fontScale: Float) {
+    private fun render(
+        progress: SetupProgress,
+        language: AppLanguage,
+        fontScale: Float,
+        login: MutableState<LoginState> = mutableStateOf(LoginState.FirstDevice)
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
             instrumentation.targetContext.packageName,
@@ -295,14 +364,35 @@ class PairingConsentNavigationTest {
                             progress = progress,
                             smsGranted = true,
                             onCheckSms = { true },
-                            loginState = LoginState.FirstDevice,
+                            loginState = login.value,
                             home = home,
                             pairing = pairing,
                             onRestoreSms = {},
                             onBackground = {},
                             onNewRegistration = {},
                             settings = {},
-                            setup = {}
+                            setup = {
+                                SetupNavigation(
+                                    progress = progress,
+                                    smsGranted = true,
+                                    smsRequestPending = false,
+                                    onRequestSms = { error("Unexpected SMS request") },
+                                    onCheckSms = { true },
+                                    onApplicationSettings = { false },
+                                    onBatterySettings = { false },
+                                    loginState = login.value,
+                                    onLogin = { login.value = LoginState.Loading },
+                                    logoutState = LogoutState.Ready,
+                                    onRetryLogout = { error("Unexpected logout") },
+                                    onCancelLogin = { error("Login cannot be cancelled by setup") },
+                                    onRetryIdentity = { error("Unexpected identity retry") },
+                                    onNewRegistration = { error("Unexpected registration") },
+                                    onBackground = {
+                                        error("Login cannot be left during completion or failure")
+                                    },
+                                    onLoginCancellationShown = { login.value = LoginState.Entry }
+                                )
+                            }
                         )
                     }
                 }
