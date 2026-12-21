@@ -47,6 +47,22 @@ data class IdentitySnapshot(
 @Serializable
 data class SenderContext(val accountId: String, val senderId: String)
 
+data class IdentityChallenge(
+    val contextId: String,
+    val clientId: String,
+    val discoveryUrl: String,
+    val issuer: String,
+    val expiresAt: String,
+    val nonce: String,
+    val fresh: Boolean = false
+)
+
+fun interface ChallengeAuthorization {
+    suspend fun authorize(challenge: IdentityChallenge): String
+}
+
+data class OwnerProof(val contextId: String, val idToken: String)
+
 interface IdentityStore {
     suspend fun read(): IdentitySnapshot
 
@@ -68,7 +84,11 @@ fun interface QqAuthorization {
 }
 
 fun interface LoginService {
-    suspend fun login(code: String, deviceName: String, senderId: String?): SenderIdentity
+    suspend fun login(
+        deviceName: String,
+        senderId: String?,
+        authorize: suspend (IdentityChallenge) -> String
+    ): SenderIdentity
 }
 
 class IdentityStorageException : Exception("Protected identity is unavailable")

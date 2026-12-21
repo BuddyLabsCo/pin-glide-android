@@ -232,6 +232,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.coroutines.core)
     implementation(libs.bouncycastle)
+    implementation(libs.appauth)
     implementation(libs.camera.view)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)

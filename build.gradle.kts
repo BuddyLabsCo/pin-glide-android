@@ -225,6 +225,17 @@ val generateServiceHttp = tasks.register<JavaExec>("generateServiceHttp") {
                 "HTTP generation produced missing/empty source: $source"
             }
         }
+        val webhook = output.get().asFile.resolve(
+            "src/main/kotlin/com/buddylabs/pinglide/generated/http/model/CasdoorWebhookRecord.kt"
+        )
+        if (webhook.isFile) {
+            webhook.writeText(
+                webhook.readText().replace(
+                    ") : kotlin.collections.HashMap<String, kotlin.Any>()() {",
+                    ") : kotlin.collections.HashMap<String, kotlin.Any>() {"
+                )
+            )
+        }
     }
 }
 

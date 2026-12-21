@@ -1,12 +1,12 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.generated.http.infrastructure.Serializer
 import com.buddylabs.pinglide.generated.http.model.UploadResponse
 import com.buddylabs.pinglide.generated.http.model.UploadResult
 import com.buddylabs.pinglide.generated.wss.BusinessError
 import com.buddylabs.pinglide.generated.wss.PairingRelayIn
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -15,7 +15,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class GeneratedWireTest {
-    private val serviceJson = Json { ignoreUnknownKeys = true }
+    private val serviceJson = Serializer.kotlinxSerializationJson
 
     @Test
     fun mixedUploadResultPreservesIndexesAndUnknownStatusIsNotSuccess() {
@@ -51,8 +51,8 @@ class GeneratedWireTest {
     @Test
     fun requiredRelayFieldsCannotBeMissingOrNull() {
         for (payload in listOf(
-            """{"version":1,"type":"pairing_relay","sessionId":"example"}""",
-            """{"version":1,"type":"pairing_relay","sessionId":"example","payload":null}"""
+            """{"version":2,"type":"pairing_relay","sessionId":"example"}""",
+            """{"version":2,"type":"pairing_relay","sessionId":"example","payload":null}"""
         )) {
             assertThrows(SerializationException::class.java) {
                 serviceJson.decodeFromString<PairingRelayIn>(payload)
@@ -67,7 +67,7 @@ class GeneratedWireTest {
                 payload = "example",
                 sessionId = "session",
                 type = "pairing_relay",
-                version = 1
+                version = 2
             )
         val wire = serviceJson.encodeToString(relay)
         assertEquals(relay, serviceJson.decodeFromString<PairingRelayIn>(wire))
