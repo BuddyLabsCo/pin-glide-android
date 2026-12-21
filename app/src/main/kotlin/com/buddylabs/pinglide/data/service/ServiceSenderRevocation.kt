@@ -39,7 +39,8 @@ class ServiceSenderRevocation(private val baseUrl: String, private val client: C
         if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
         if (response !is Success || response.statusCode != 200) throw AuthorizationCheckException()
         return try {
-            response.data?.toIdentityChallenge(fresh = true) ?: throw AuthorizationCheckException()
+            response.data?.toIdentityChallenge(fresh = true, senderId = senderId)
+                ?: throw AuthorizationCheckException()
         } catch (_: LoginServiceException) {
             throw AuthorizationCheckException()
         }

@@ -12,6 +12,7 @@ serialization = "1.11.0"
 coroutines = "1.11.0"
 bouncycastle = "1.86"
 camerax = "1.5.3"
+appauth = "0.11.1"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
@@ -36,6 +37,7 @@ camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cam
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camera-mlkit = { module = "androidx.camera:camera-mlkit-vision", version.ref = "camerax" }
 barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version = "17.3.0" }
+appauth = { module = "net.openid:appauth", version.ref = "appauth" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

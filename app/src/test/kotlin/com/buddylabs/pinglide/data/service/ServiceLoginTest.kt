@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.LoginFailure
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import kotlinx.coroutines.runBlocking
@@ -9,6 +10,9 @@ import mockwebserver3.MockWebServer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServiceLoginTest {
@@ -58,6 +62,8 @@ class ServiceLoginTest {
                 assertEquals("nonce", it.nonce)
                 assertEquals("pin-glide", it.clientId)
                 assertEquals("2030-01-01T00:05:00Z", it.expiresAt)
+                assertNull(it.senderId)
+                assertFalse(it.fresh)
                 "signed-id-token"
             }
 
@@ -76,6 +82,36 @@ class ServiceLoginTest {
                 ),
                 Json.parseToJsonElement(checkNotNull(complete.body).utf8())
             )
+        }
+    }
+
+    @Test
+    fun cancelledRestorationKeepsItsSenderBindingAndNeverCompletesLogin() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse.Builder().code(200)
+                    .addHeader("Content-Type", "application/json")
+                    .body(
+                        """{"clientId":"client","contextId":"restore-context",
+                            "discoveryUrl":"https://id.example/discovery",
+                            "expiresAt":"2030-01-01T00:05:00Z","issuer":"https://id.example",
+                            "nonce":"restore-nonce"}"""
+                    ).build()
+            )
+            val failure = runCatching {
+                ServiceLogin(
+                    server.url("/").toString(),
+                    OkHttpClient()
+                ).login("Pixel", "retained") {
+                    assertEquals("retained", it.senderId)
+                    assertEquals("restore-context", it.contextId)
+                    assertFalse(it.fresh)
+                    throw IdentityAuthorizationException(cancelled = true)
+                }
+            }.exceptionOrNull()
+            assertTrue((failure as IdentityAuthorizationException).cancelled)
+            assertEquals(1, server.requestCount)
         }
     }
 

@@ -27,7 +27,7 @@ class ServiceLogin(private val baseUrl: String, client: Call.Factory) : LoginSer
     ): SenderIdentity {
         if (baseUrl.isBlank()) throw LoginServiceException()
         val challenge = try {
-            request { api.postAuthLoginInitWithHttpInfo() }.toIdentityChallenge()
+            request { api.postAuthLoginInitWithHttpInfo() }.toIdentityChallenge(senderId = senderId)
         } catch (_: LoginServiceException) {
             throw LoginServiceException()
         }

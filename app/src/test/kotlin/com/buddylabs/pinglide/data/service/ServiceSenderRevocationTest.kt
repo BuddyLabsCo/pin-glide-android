@@ -177,6 +177,7 @@ class ServiceSenderRevocationTest {
         val challenge = service.challenge(identity, "other-sender")
         assertEquals("issued-context", challenge.contextId)
         assertEquals("nonce", challenge.nonce)
+        assertEquals("other-sender", challenge.senderId)
         org.junit.Assert.assertTrue(challenge.fresh)
     }
 

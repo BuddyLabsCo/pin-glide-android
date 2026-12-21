@@ -54,7 +54,8 @@ class IdentityChallenge(
     val issuer: String,
     val expiresAt: String,
     val nonce: String,
-    val fresh: Boolean = false
+    val fresh: Boolean = false,
+    val senderId: String? = null
 )
 
 fun interface ChallengeAuthorization {

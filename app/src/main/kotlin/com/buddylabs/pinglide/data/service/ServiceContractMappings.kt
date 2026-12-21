@@ -15,7 +15,10 @@ import com.buddylabs.pinglide.generated.http.model.RefreshBundle
 import java.time.DateTimeException
 import java.time.Instant
 
-internal fun LoginChallenge.toIdentityChallenge(fresh: Boolean = false): IdentityChallenge {
+internal fun LoginChallenge.toIdentityChallenge(
+    fresh: Boolean = false,
+    senderId: String? = null
+): IdentityChallenge {
     if (clientId.isBlank() || contextId.isBlank() || contextId.length > 128 || nonce.isBlank() ||
         discoveryUrl.scheme != "https" || discoveryUrl.host.isNullOrBlank() ||
         issuer.scheme != "https" || issuer.host.isNullOrBlank()
@@ -34,7 +37,8 @@ internal fun LoginChallenge.toIdentityChallenge(fresh: Boolean = false): Identit
         issuer.toString(),
         expiresAt,
         nonce,
-        fresh
+        fresh,
+        senderId
     )
 }
 

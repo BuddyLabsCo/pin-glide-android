@@ -17,6 +17,22 @@ import org.junit.Test
 
 class SenderRevocationTest {
     @Test
+    fun cancelledBrowserProofDoesNotSubmitAndRetryRequestsNewContext() = withFixture {
+        cancelAuthorization = true
+        start()
+        revocation.state.first { it?.notice == OwnerProofNotice.Cancelled }
+        assertEquals(emptyList<Pair<String, String>>(), proofs)
+        assertEquals(listOf("context-1"), authorizationContexts)
+
+        cancelAuthorization = false
+        firstReply = RevocationReply.Revoked
+        revocation.verify()
+        await(RevocationStep.Revoked)
+        assertEquals(listOf("context-1", "context-2"), authorizationContexts)
+        assertEquals(listOf("context-2" to "token-context-2"), proofs)
+    }
+
+    @Test
     fun retryWithPresentTargetObtainsFreshChallengeAndToken() = withFixture {
         start()
         await(RevocationStep.Unconfirmed)
@@ -244,6 +260,7 @@ class SenderRevocationTest {
         val renewedRejectionStarted = CompletableDeferred<Unit>()
         val resumeRenewedRejection = CompletableDeferred<Unit>()
         var pauseRetryAuthorization = false
+        var cancelAuthorization = false
         val retryAuthorizationStarted = CompletableDeferred<Unit>()
         val resumeRetryAuthorization = CompletableDeferred<Unit>()
         val authorizationContexts = mutableListOf<String>()
@@ -278,6 +295,7 @@ class SenderRevocationTest {
             renewal,
             { challenge ->
                 authorizationContexts += challenge.contextId
+                if (cancelAuthorization) throw IdentityAuthorizationException(cancelled = true)
                 if (pauseRetryAuthorization && authorizationContexts.size == 2) {
                     retryAuthorizationStarted.complete(Unit)
                     resumeRetryAuthorization.await()
