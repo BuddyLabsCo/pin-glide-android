@@ -105,7 +105,14 @@ internal fun AcceptedNavigation(
             PairingCameraGate(pairing, state, cameraHost) { onScan ->
                 when {
                     state.needsPairingLogin(onboarding, entry) ->
-                        PairingLoginRecovery(home, onBackground)
+                        PairingRecoveryDestination(
+                            entry,
+                            state,
+                            home,
+                            pairing,
+                            onBackground,
+                            leaveEntry
+                        )
 
                     entry.isVisible(state) ->
                         PairingScreen(entry, pairing, onLeave = leaveEntry)
@@ -226,7 +233,8 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
 }
 
 private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
-    onboarding && (needsLogin() || entry.awaitingRestoration)
+    (onboarding && (needsLogin() || entry.awaitingRestoration)) ||
+        (authorization == AuthorizationState.Ready && entry.awaitingRestoration)
 
 private fun PairingEntryState.isVisible(state: HomeState): Boolean =
     page != PairingEntryPage.Idle && !awaitingRestoration && !state.needsLogin() &&

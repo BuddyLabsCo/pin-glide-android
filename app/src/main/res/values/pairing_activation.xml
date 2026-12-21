@@ -49,4 +49,8 @@
     <string name="pairing_login_title">需要重新登录</string>
     <string name="pairing_login_copy">配对尚未建立。重新登录后，从扫描二维码重新开始。</string>
     <string name="pairing_login_action">重新登录</string>
+    <string name="pairing_login_uncertain_copy">重新登录后，检查当前配对结果。</string>
+    <string name="pairing_recovery_title">继续配对</string>
+    <string name="pairing_recovery_checking">正在检查配对设备。</string>
+    <string name="pairing_recovery_retry">暂时无法检查配对设备，请重试。</string>
 </resources>

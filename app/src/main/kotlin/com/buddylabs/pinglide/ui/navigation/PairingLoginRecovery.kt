@@ -1,6 +1,8 @@
 package com.buddylabs.pinglide.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,12 +39,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.RestorationState
+import com.buddylabs.pinglide.domain.pairing.HomeState
+import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
+import com.buddylabs.pinglide.domain.pairing.PairingEntryState
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 import com.buddylabs.pinglide.ui.home.HomeLoginScreen
 import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.onboarding.CompactSetupButton
+import com.buddylabs.pinglide.ui.pairing.PairingEntryViewModel
+import com.buddylabs.pinglide.ui.pairing.PairingScreen
 
 internal fun RestorationState.showsLoginScreen(): Boolean = when (this) {
     RestorationState.Loading, RestorationState.Error, RestorationState.Unavailable,
@@ -51,19 +60,70 @@ internal fun RestorationState.showsLoginScreen(): Boolean = when (this) {
 }
 
 @Composable
-internal fun PairingLoginRecovery(home: HomeViewModel, onBackground: () -> Unit) {
+internal fun PairingRecoveryDestination(
+    entry: PairingEntryState,
+    state: HomeState,
+    home: HomeViewModel,
+    pairing: PairingEntryViewModel,
+    onBackground: () -> Unit,
+    onLeave: () -> Unit
+) {
+    val uncertain = entry.page == PairingEntryPage.Progress
+    if (state.authorization == AuthorizationState.Ready && entry.awaitingRestoration) {
+        if (uncertain) {
+            PairingScreen(entry, pairing, onLeave)
+        } else {
+            BackHandler(onBack = pairing::abandon)
+            PairingRecoveryContent(
+                R.string.pairing_recovery_title,
+                if (entry.pending) {
+                    R.string.pairing_recovery_checking
+                } else {
+                    R.string.pairing_recovery_retry
+                },
+                eyebrow = null,
+                actionLabel = R.string.pairing_recheck,
+                icon = R.drawable.ic_refresh,
+                onAction = pairing::recheck,
+                enabled = !entry.pending,
+                onLeave = pairing::abandon
+            )
+        }
+        return
+    }
     val restoration by home.loginRestoration.collectAsState()
     if (restoration.showsLoginScreen()) {
         HomeLoginScreen(restoration, home::restoreLogin, home::leaveLogin)
         return
     }
     BackHandler(onBack = onBackground)
-    PairingLoginExpiredScreen(home::restoreLogin)
+    PairingLoginExpiredScreen(uncertain, home::restoreLogin)
 }
 
 @Composable
-internal fun PairingLoginExpiredScreen(onLogin: () -> Unit) {
-    val title = stringResource(R.string.pairing_login_title)
+internal fun PairingLoginExpiredScreen(uncertain: Boolean = false, onLogin: () -> Unit) {
+    PairingRecoveryContent(
+        R.string.pairing_login_title,
+        if (uncertain) R.string.pairing_login_uncertain_copy else R.string.pairing_login_copy,
+        R.string.pairing_login_eyebrow,
+        R.string.pairing_login_action,
+        R.drawable.ic_account_circle,
+        onLogin
+    )
+}
+
+@Composable
+private fun PairingRecoveryContent(
+    @StringRes titleId: Int,
+    @StringRes copyId: Int,
+    @StringRes eyebrow: Int?,
+    @StringRes actionLabel: Int,
+    @DrawableRes icon: Int,
+    onAction: () -> Unit,
+    enabled: Boolean = true,
+    onLeave: (() -> Unit)? = null
+) {
+    val title = stringResource(titleId)
     val warning = colorResource(R.color.setup_on_warning)
     val colors = MaterialTheme.colorScheme
     ScreenLayout {
@@ -90,20 +150,22 @@ internal fun PairingLoginExpiredScreen(onLogin: () -> Unit) {
                     )
                 }
             }
-            Row(
-                Modifier.padding(top = 21.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(Modifier.size(18.dp, 2.dp).background(warning, CircleShape))
-                Text(
-                    stringResource(R.string.pairing_login_eyebrow),
-                    color = warning,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight(800),
-                    letterSpacing = 1.21.sp
-                )
+            if (eyebrow != null) {
+                Row(
+                    Modifier.padding(top = 21.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(Modifier.size(18.dp, 2.dp).background(warning, CircleShape))
+                    Text(
+                        stringResource(eyebrow),
+                        color = warning,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight(800),
+                        letterSpacing = 1.21.sp
+                    )
+                }
             }
             Text(
                 title,
@@ -117,7 +179,7 @@ internal fun PairingLoginExpiredScreen(onLogin: () -> Unit) {
                 modifier = Modifier.semantics { heading() }
             )
             Text(
-                stringResource(R.string.pairing_login_copy),
+                stringResource(copyId),
                 modifier = Modifier.padding(top = 8.dp).widthIn(max = 306.dp),
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
@@ -128,6 +190,11 @@ internal fun PairingLoginExpiredScreen(onLogin: () -> Unit) {
                 textAlign = TextAlign.Center
             )
         }
-        CompactSetupButton(R.string.pairing_login_action, R.drawable.ic_account_circle, onLogin)
+        CompactSetupButton(actionLabel, icon, onAction, enabled)
+        if (onLeave != null) {
+            TextButton(onClick = onLeave, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.pairing_return))
+            }
+        }
     }
 }

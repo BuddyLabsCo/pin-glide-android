@@ -1,6 +1,10 @@
-package com.buddylabs.pinglide.ui.pairing
+package com.buddylabs.pinglide.domain.pairing
 
+import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
+import com.buddylabs.pinglide.data.storage.TestSnapshotProtection
+import com.buddylabs.pinglide.data.storage.testSenderIdentity
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RestorationState
@@ -23,7 +27,6 @@ import com.buddylabs.pinglide.domain.pairing.PairingSession
 import com.buddylabs.pinglide.domain.pairing.PairingSessionService
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
-import com.buddylabs.pinglide.ui.home.HomePairingStore
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -36,17 +39,37 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class PairingRestorationTest {
+    @get:Rule
+    val directory = TemporaryFolder()
+
     @Test
-    fun lostConfirmationThenLoginExpiryReconcilesEstablishedPairingWithoutRescan() = runBlocking {
+    fun lostConfirmationThenLoginExpiryReconcilesEstablishedPairingWithoutRescan() =
+        verifyInterrupted(activationCommitted = true)
+
+    @Test
+    fun unfinishedSessionAfterLoginRequiresFreshScanAndNeverCompletesAgain() =
+        verifyInterrupted(activationCommitted = false)
+
+    private fun verifyInterrupted(activationCommitted: Boolean) = runBlocking {
         withTimeout(10_000) {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
                 val now = Instant.now()
                 val expiry = now.plusSeconds(3600).toString()
-                val store = HomePairingStore(emptyList(), expiry)
+                val protection = TestSnapshotProtection()
+                val store = ProtectedIdentityStore(directory.newFolder(), protection)
+                assertTrue(
+                    store.accept(
+                        0,
+                        testSenderIdentity("account", "sender", "first"),
+                        LoginAttempt()
+                    )
+                )
                 val renewal =
                     CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope)
                 val initial = PairingSession(
@@ -58,7 +81,7 @@ class PairingRestorationTest {
                     "credential_ready", initial.expiresAt, true, true
                 )
                 var committed = false
-                var inventoryUnavailable = true
+                var inventoryUnavailable = activationCommitted
                 var confirmations = 0
                 val key = ByteArray(32) { 7 }
                 val sessions = object : PairingSessionService {
@@ -66,8 +89,18 @@ class PairingRestorationTest {
                     override suspend fun cancel(token: String, sessionId: String) =
                         error("An uncertain activation must not be cancelled")
 
-                    override fun watch(token: String, sessionId: String) =
-                        if (committed) flowOf(active) else emptyFlow()
+                    override fun watch(token: String, sessionId: String) = if (confirmations == 0) {
+                        emptyFlow()
+                    } else if (committed) {
+                        flowOf(active)
+                    } else {
+                        flowOf(
+                            PairingSession(
+                                "session", "receiver", "sender", "pairing", "new_receiver",
+                                "awaiting_confirmation", initial.expiresAt, false, true
+                            )
+                        )
+                    }
 
                     override fun connect(token: String, sessionId: String) =
                         object : PairingConnection {
@@ -84,7 +117,7 @@ class PairingRestorationTest {
                         sessionId: String
                     ): PairingSession {
                         confirmations++
-                        committed = true
+                        committed = activationCommitted
                         throw PairingServiceException(PairingFailure.LoginRequired)
                     }
                 }
@@ -134,7 +167,7 @@ class PairingRestorationTest {
                 entry.start(PairingHost.Home)
                 entry.scan("session", "Office")
                 entry.confirm()
-                assertTrue(committed)
+                assertEquals(activationCommitted, committed)
                 assertEquals(PairingEntryProblem.Unconfirmed, entry.state.value.problem)
                 assertArrayEquals(key, store.readPairings().provisional.single().key)
                 entry.pauseForLogin()
@@ -157,19 +190,48 @@ class PairingRestorationTest {
                 )
                 restoration.restore()
                 assertEquals(RestorationState.Restored, restoration.state.value)
-                entry.foreground()
-                assertFalse(entry.state.value.awaitingRestoration)
-                assertEquals(PairingEntryPage.Progress, entry.state.value.page)
-                assertEquals(PairingEntryProblem.Unconfirmed, entry.state.value.problem)
-                inventoryUnavailable = false
-                entry.foreground()
-                assertEquals(PairingEntryPage.Success, entry.state.value.page)
-                assertEquals("pairing", entry.state.value.activatedPairingId)
+                // This is also called independently by process startup and foreground authorization.
+                activation.recover()
                 assertEquals(1, confirmations)
-                val pairing = store.readPairings().items.single()
-                assertEquals("Office", pairing.alias)
-                assertArrayEquals(key, pairing.key)
-                assertTrue(store.readPairings().provisional.isEmpty())
+                if (activationCommitted) {
+                    protection.failOpen = true
+                    entry.foreground()
+                    protection.failOpen = false
+                    assertTrue(entry.state.value.awaitingRestoration)
+                    assertTrue(entry.state.value.restorationNeedsRetry)
+                    assertFalse(entry.state.value.pending)
+                    assertEquals(PairingEntryProblem.Unconfirmed, entry.state.value.problem)
+                    assertArrayEquals(key, store.readPairings().provisional.single().key)
+                    entry.foreground(retryRestoration = true)
+                } else {
+                    entry.foreground()
+                }
+                if (activationCommitted) {
+                    assertTrue(entry.state.value.awaitingRestoration)
+                    assertEquals(PairingEntryPage.Progress, entry.state.value.page)
+                    assertEquals(PairingEntryProblem.Unconfirmed, entry.state.value.problem)
+                    inventoryUnavailable = false
+                    entry.foreground(retryRestoration = true)
+                    assertFalse(entry.state.value.awaitingRestoration)
+                    assertEquals(PairingEntryPage.Success, entry.state.value.page)
+                    assertEquals("pairing", entry.state.value.activatedPairingId)
+                    val pairing = store.readPairings().items.single()
+                    assertEquals("Office", pairing.alias)
+                    assertArrayEquals(key, pairing.key)
+                    assertTrue(store.readPairings().provisional.isEmpty())
+                } else {
+                    assertFalse(entry.state.value.awaitingRestoration)
+                    assertEquals(PairingEntryPage.Idle, entry.state.value.page)
+                    assertEquals(store.read().generation, entry.state.value.restoredScanGeneration)
+                    assertTrue(store.readPairings().items.isEmpty())
+                    // The key stays recoverable if the earlier request eventually commits.
+                    assertArrayEquals(key, store.readPairings().provisional.single().key)
+                    activation.recover()
+                    entry.start(PairingHost.Home)
+                    entry.scan("session", "Old session")
+                    assertEquals(PairingEntryProblem.Closed, entry.state.value.problem)
+                }
+                assertEquals(1, confirmations)
             } finally {
                 scope.cancel()
             }

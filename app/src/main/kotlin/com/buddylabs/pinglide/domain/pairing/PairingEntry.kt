@@ -12,12 +12,10 @@ import java.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class PairingEntry(
     private val store: PairingStore,
@@ -121,10 +119,10 @@ class PairingEntry(
         val scannedOwner = owner
         var accepted = false
         try {
-            val result = authorize(scanned.sessionId)
+            val result = service.authorizeForOwner(scanned.sessionId, owner, renewal)
             val latest = currentSnapshot() ?: return
             if (expected != epoch) return
-            validate(result, scanned)
+            result.validateConsent(scanned, owner?.second, session, clock.instant())
             aliases = latest.items.map { it.alias }
             if (!same) {
                 qr = PairingQr(
@@ -144,7 +142,7 @@ class PairingEntry(
                 alias = alias,
                 aliasError = pairingAliasError(alias, aliases),
                 confirmed = false,
-                remainingSeconds = remaining(result)
+                remainingSeconds = result.remainingSeconds(clock.instant())
             )
             observe(expected)
         } finally {
@@ -183,11 +181,11 @@ class PairingEntry(
 
     private suspend fun confirmSession(current: PairingQr, alias: String, expected: Long) {
         try {
-            val result = authorize(current.sessionId)
+            val result = service.authorizeForOwner(current.sessionId, owner, renewal)
             if (expected != epoch) return
             val snapshot = currentSnapshot() ?: return
             if (expected != epoch || !admitTarget(snapshot, current.receiverId)) return
-            validate(result, current)
+            result.validateConsent(current, owner?.second, session, clock.instant())
             session = result
             aliases = snapshot.items.map { it.alias }
             val error = pairingAliasError(alias, aliases)
@@ -229,7 +227,8 @@ class PairingEntry(
             page = PairingEntryPage.Success,
             pending = false,
             problem = null,
-            activatedPairingId = pairingId
+            activatedPairingId = pairingId,
+            awaitingRestoration = false
         )
     }
 
@@ -265,7 +264,10 @@ class PairingEntry(
             leave()
             return
         }
-        if (state.value.awaitingRestoration) return
+        if (state.value.awaitingRestoration) {
+            mutableState.value = state.value.copy(pending = false, restorationNeedsRetry = false)
+            return
+        }
         if (state.value.page == PairingEntryPage.Progress && session?.pairingId != null) {
             // Confirmation may already have committed. Retain its session for reconciliation.
             epoch++
@@ -297,9 +299,12 @@ class PairingEntry(
         mutableState.value = state.value.copy(duplicatePairingId = null, highlightUntil = 0)
     }
 
-    suspend fun foreground() {
+    suspend fun foreground(retryRestoration: Boolean = false) {
         if (state.value.page == PairingEntryPage.Idle) return
-        if (state.value.awaitingRestoration && !resumeAfterLogin()) return
+        if (state.value.awaitingRestoration) {
+            resumeAfterLogin(retryRestoration)
+            return
+        }
         if (state.value.page == PairingEntryPage.Progress) {
             recheckActivation()
             return
@@ -332,70 +337,71 @@ class PairingEntry(
         }
     }
 
-    private suspend fun resumeAfterLogin(): Boolean {
-        if (renewal.state.value != AuthorizationState.Ready) return false
-        val snapshot = currentSnapshot() ?: return false
-        val interrupted = session
-        if ((snapshot.items + snapshot.provisional).none {
-                interrupted != null && it.pairingId == interrupted.pairingId &&
-                    it.receiverId == interrupted.receiverId
-            }
+    private suspend fun resumeAfterLogin(retry: Boolean) {
+        if (renewal.state.value != AuthorizationState.Ready ||
+            (state.value.restorationNeedsRetry && !retry)
         ) {
-            interrupted?.let { releaseSession(it.sessionId, owner) }
-            freshScan()
+            return
         }
-        mutableState.value = state.value.copy(awaitingRestoration = false)
-        return true
-    }
-
-    private suspend fun authorize(sessionId: String): PairingSession = withContext(NonCancellable) {
+        val expected = epoch
+        val authority = renewal.sessionGeneration
+        mutableState.value = state.value.copy(pending = true, restorationNeedsRetry = false)
         try {
-            renewal.withAccess(CredentialAccess.Management) { identity ->
-                if (owner != identity.accountId to identity.senderId) {
-                    throw PairingEntryException(PairingEntryProblem.Closed)
-                }
-                requestSession(identity, sessionId)
+            val snapshot = currentSnapshot() ?: return
+            val pairingId = activation.reconcileInterrupted(snapshot, session)
+            if (!recoveryCurrent(expected, authority)) return
+            if (pairingId != null) {
+                activated(pairingId, expected)
+            } else {
+                val current = currentSnapshot() ?: return
+                if (!recoveryCurrent(expected, authority)) return
+                session?.let { releaseSession(it.sessionId, owner) }
+                val host = state.value.host
+                leave()
+                mutableState.value = PairingEntryState(
+                    host = host,
+                    restoredScanGeneration = current.authority.generation
+                )
             }
-        } catch (_: AccessExpiredException) {
-            throw PairingEntryException(PairingEntryProblem.Unavailable)
+        } catch (_: IdentityStorageException) {
+            recoveryFailed(expected)
+        } catch (_: PairingEntryException) {
+            recoveryFailed(expected)
+        } finally {
+            if (expected == epoch && state.value.awaitingRestoration) {
+                mutableState.value = state.value.copy(pending = false)
+            }
         }
     }
 
-    private suspend fun requestSession(
-        identity: SenderIdentity,
-        sessionId: String
-    ): PairingSession = try {
-        service.authorize(identity.management.token, sessionId)
-    } catch (failure: PairingServiceException) {
-        if (failure.failure == PairingFailure.LoginRequired) {
-            renewal.rejectAccess(identity, RefreshState.LoginRequired)
+    private fun recoveryCurrent(expected: Long, authority: Long): Boolean =
+        expected == epoch && renewal.isSessionCurrent(authority)
+
+    fun recoveryFailed(expected: Long = epoch) {
+        if (expected != epoch) return
+        val problem = when (state.value.page) {
+            PairingEntryPage.Progress -> PairingEntryProblem.Unconfirmed
+            else -> PairingEntryProblem.Unavailable
         }
-        throw PairingEntryException(PairingEntryProblem.Unavailable)
+        mutableState.value =
+            state.value.copy(pending = false, problem = problem, restorationNeedsRetry = true)
     }
 
     private suspend fun currentSnapshot(): PairingSnapshot? {
         val current = store.readPairings()
         val identity = current.authority.identity
-        if (identity == null || owner != identity.accountId to identity.senderId ||
-            renewal.state.value ==
-            AuthorizationState.LoggedOut ||
-            current.authority.refreshState != RefreshState.Active
+        val sameOwner = identity != null && owner == identity.accountId to identity.senderId
+        val refresh = current.authority.refreshState
+        val loggedOut = renewal.state.value == AuthorizationState.LoggedOut
+        if (sameOwner && !loggedOut && refresh == RefreshState.Active) return current
+        if (sameOwner &&
+            refresh in setOf(RefreshState.LoginRequired, RefreshState.RecoveryRequired)
         ) {
-            if (identity != null && owner == identity.accountId to identity.senderId &&
-                current.authority.refreshState in
-                setOf(RefreshState.LoginRequired, RefreshState.RecoveryRequired)
-            ) {
-                pauseForLogin()
-            } else {
-                leave()
-            }
-            return null
+            pauseForLogin()
+        } else {
+            leave()
         }
-        return current
-    }
-
-    private fun validate(result: PairingSession, scanned: PairingQr) {
-        result.validateConsent(scanned, owner?.second, session, clock.instant())
+        return null
     }
 
     private fun observe(expected: Long) {
@@ -421,7 +427,7 @@ class PairingEntry(
         }
         ticker = scope.launch {
             while (expected == epoch && state.value.page == PairingEntryPage.Consent) {
-                val seconds = remaining(current)
+                val seconds = current.remainingSeconds(clock.instant())
                 mutableState.value = state.value.copy(remainingSeconds = seconds)
                 if (seconds <= 0) {
                     fail(PairingEntryProblem.Closed)
@@ -433,23 +439,15 @@ class PairingEntry(
     }
 
     private suspend fun watch(identity: SenderIdentity, current: PairingSession, expected: Long) {
-        try {
-            service.watch(identity.management.token, current.sessionId).collect { updated ->
-                if (expected == epoch) {
-                    val scanned = qr ?: return@collect
-                    if (currentSnapshot() != null) validate(updated, scanned)
+        service.watchForSender(identity, current.sessionId, renewal) { updated ->
+            if (expected == epoch) {
+                val scanned = qr ?: return@watchForSender
+                if (currentSnapshot() != null) {
+                    updated.validateConsent(scanned, owner?.second, session, clock.instant())
                 }
             }
-        } catch (failure: PairingServiceException) {
-            if (failure.failure == PairingFailure.LoginRequired) {
-                renewal.rejectAccess(identity, RefreshState.LoginRequired)
-            }
-            throw PairingEntryException(PairingEntryProblem.Unavailable)
         }
     }
-
-    private fun remaining(current: PairingSession): Long =
-        ((current.expiresAt.toEpochMilli() - clock.millis() + 999) / 1000).coerceAtLeast(0)
 
     private fun fail(problem: PairingEntryProblem) {
         watcher?.cancel()
@@ -460,7 +458,8 @@ class PairingEntry(
         } else if (problem != PairingEntryProblem.InvalidQr) {
             releaseCurrent()
         }
-        mutableState.value = state.value.copy(
+        val previous = state.value
+        mutableState.value = previous.copy(
             pending = false,
             problem = problem,
             remainingSeconds = if (problem ==
@@ -468,14 +467,14 @@ class PairingEntry(
             ) {
                 0
             } else {
-                state.value.remainingSeconds
+                previous.remainingSeconds
             },
             page = if (problem ==
                 PairingEntryProblem.Capacity
             ) {
                 PairingEntryPage.Idle
             } else {
-                state.value.page
+                previous.page
             }
         )
     }

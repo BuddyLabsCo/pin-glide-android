@@ -234,6 +234,7 @@ private fun HomeContent(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = maxHeight
             val compact = viewportHeight < 320.dp
+            val addTop = if (compact) 8.dp else HomeAddTop
             val showAdd = state.listed && state.targets.size in 1..4 &&
                 !state.hasCachedListFailure && canAdd(readiness)
             Column(Modifier.fillMaxSize()) {
@@ -287,6 +288,7 @@ private fun HomeContent(
                     action.result == PairingChange.Removed && action.owner == state.owner,
                     showAdd,
                     viewportHeight,
+                    addTop,
                     restoration,
                     state,
                     onDismissRestoration
@@ -295,7 +297,7 @@ private fun HomeContent(
                     AddDeviceAction(
                         onAdd,
                         Modifier.align(Alignment.End).padding(
-                            top = if (compact) 8.dp else HomeAddTop,
+                            top = addTop,
                             bottom = if (compact) 8.dp else HomeAddBottom
                         )
                     )

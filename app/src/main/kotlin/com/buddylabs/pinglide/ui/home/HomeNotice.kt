@@ -72,6 +72,7 @@ internal fun ColumnScope.HomeFooterNotice(
     showRemoval: Boolean,
     showAdd: Boolean,
     viewportHeight: Dp,
+    addTop: Dp,
     restoration: RestorationState,
     state: HomeState,
     onDismissRestoration: () -> Unit
@@ -80,7 +81,6 @@ internal fun ColumnScope.HomeFooterNotice(
         state.authorization == AuthorizationState.Ready && !state.refreshing
     ) {
         LoginRestorationNotice(onDismissRestoration, Modifier.align(Alignment.CenterHorizontally))
-        val addTop = if (viewportHeight < 320.dp) 8.dp else HomeAddTop
         Spacer(
             Modifier.height(
                 if (showAdd) {
