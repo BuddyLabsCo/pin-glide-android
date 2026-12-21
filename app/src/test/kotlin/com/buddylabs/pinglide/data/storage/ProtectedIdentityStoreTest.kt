@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,24 +112,45 @@ class ProtectedIdentityStoreTest {
     @Test
     fun canceledConcreteCommitLeavesOriginalSnapshotAndRemovesPendingFile() = runBlocking {
         assertTrue(store.accept(0, identity, LoginAttempt()))
-        val original = store.read()
+        var pairings = store.readPairings()
+        val pairing = OwnPairing(
+            "retained",
+            "receiver",
+            "Office",
+            key = ByteArray(32) { 3 }
+        )
+        assertTrue(store.saveProvisional(pairings, pairing.copy(provisionalSessionId = "session")))
+        pairings = store.readPairings()
+        assertTrue(
+            store.reconcile(
+                pairings,
+                listOf(
+                    RemotePairing(
+                        pairing.pairingId,
+                        pairing.receiverId,
+                        pairing.alias,
+                        Presence.Online,
+                        ""
+                    )
+                )
+            )
+        )
+        val originalBytes = Files.readAllBytes(File(directory, "identity.snapshot").toPath())
         val attempt = LoginAttempt()
         attempt.cancel()
 
         assertFalse(
-            store.updateRenewal(
-                original,
-                original.copy(refreshState = RefreshState.LoginRequired),
-                attempt
-            )
+            store.accept(store.read().generation, identity, attempt)
         )
 
-        val current = store.read()
-        assertEquals(original.generation, current.generation)
-        assertEquals(original.refreshState, current.refreshState)
-        assertEquals(original.identity?.accountId, current.identity?.accountId)
-        assertEquals(original.identity?.senderId, current.identity?.senderId)
+        assertArrayEquals(
+            originalBytes,
+            Files.readAllBytes(File(directory, "identity.snapshot").toPath())
+        )
         assertFalse(File(directory, "identity.snapshot.new").exists())
+        val reloaded = ProtectedIdentityStore(directory, RecordingProtection()).readPairings()
+        assertEquals(listOf(pairing.pairingId), reloaded.items.map { it.pairingId })
+        assertTrue(reloaded.items.single().keyUsable)
     }
 
     private inner class RecordingProtection : SnapshotProtection() {
