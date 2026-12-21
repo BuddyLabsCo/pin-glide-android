@@ -1,6 +1,5 @@
 package com.buddylabs.pinglide.data.service
 
-import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
@@ -27,14 +26,7 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
         } catch (_: SerializationException) {
             throw AuthorizationCheckException()
         }
-        if (response is ClientError) {
-            requireCurrentSenderAccess(response.statusCode, response.body)
-            if (response.statusCode == 401 &&
-                serviceProblem(response.statusCode, response.body)?.code == "credential_invalid"
-            ) {
-                throw AccessExpiredException()
-            }
-        }
+        if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
         // The authenticated subject is an OIDC UUID, distinct from the internal Account ID.
         if (response !is Success || response.statusCode != 200 ||
             response.data?.sub.isNullOrBlank()

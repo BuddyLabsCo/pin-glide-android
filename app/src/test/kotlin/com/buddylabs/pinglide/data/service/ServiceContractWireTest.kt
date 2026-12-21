@@ -7,14 +7,7 @@ import com.buddylabs.pinglide.domain.pairing.OwnPairing
 import com.buddylabs.pinglide.domain.pairing.PairingEntryException
 import com.buddylabs.pinglide.generated.http.infrastructure.Serializer
 import com.buddylabs.pinglide.generated.http.model.AccountProfile
-import com.buddylabs.pinglide.generated.http.model.CredentialBundle
-import com.buddylabs.pinglide.generated.http.model.DeviceRevocationRequest
-import com.buddylabs.pinglide.generated.http.model.LoginChallenge
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -24,37 +17,6 @@ import org.junit.Test
 
 class ServiceContractWireTest {
     private val serviceJson = Serializer.kotlinxSerializationJson
-
-    @Test
-    fun loginChallengeAndCredentialBundleMapToSafeIdentityValues() {
-        val challenge = serviceJson.decodeFromString<LoginChallenge>(
-            """{
-                "clientId":"pin-glide",
-                "contextId":"context",
-                "discoveryUrl":"https://id.example/.well-known/openid-configuration",
-                "expiresAt":"2030-01-01T00:05:00Z",
-                "issuer":"https://id.example",
-                "nonce":"nonce"
-            }"""
-        )
-        assertEquals("context", challenge.toIdentityChallenge().contextId)
-        assertEquals("https://id.example", challenge.toIdentityChallenge().issuer)
-
-        val bundle = serviceJson.decodeFromString<CredentialBundle>(
-            """{
-                "accountId":"account",
-                "senderId":"sender",
-                "userSession":{"token":"management","expiresAt":"2030-01-01T00:00:00Z"},
-                "uploader":{"token":"upload","expiresAt":"2030-01-01T00:00:00Z"},
-                "refresh":{"token":"refresh","expiresAt":"2030-01-08T00:00:00Z"}
-            }"""
-        )
-        val identity = bundle.toSenderIdentity()
-        assertEquals("account", identity.accountId)
-        assertEquals("management", identity.management.token)
-        assertEquals("upload", identity.upload.token)
-        assertEquals("refresh", identity.refresh.token)
-    }
 
     @Test
     fun v2PairingStateUsesVersionTwoAndPreservesSessionFields() {
@@ -124,14 +86,6 @@ class ServiceContractWireTest {
     }
 
     @Test
-    fun ownerProofRequestKeepsContextAndIdTokenWireNames() {
-        val request = DeviceRevocationRequest("context", "id-token")
-        val wire = serviceJson.parseToJsonElement(serviceJson.encodeToString(request)).jsonObject
-        assertEquals("context", wire.getValue("contextId").jsonPrimitive.content)
-        assertEquals("id-token", wire.getValue("idToken").jsonPrimitive.content)
-    }
-
-    @Test
     fun accountProfilePrefersCasdoorUsernameThenDisplayName() {
         val profile = AccountProfile(
             email = null,
@@ -142,5 +96,9 @@ class ServiceContractWireTest {
             sub = "account"
         )
         assertEquals("username", profile.displayName())
+        assertEquals("Display Name", profile.copy(preferredUsername = null).displayName())
+        assertEquals("Display Name", profile.copy(preferredUsername = "  ").displayName())
+        assertEquals(null, profile.copy(preferredUsername = " ", name = null).displayName())
+        assertEquals(null, profile.copy(preferredUsername = null, name = " ").displayName())
     }
 }

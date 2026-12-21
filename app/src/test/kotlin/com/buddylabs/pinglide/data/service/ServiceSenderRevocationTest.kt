@@ -1,5 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.OwnerProof
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
@@ -51,7 +53,9 @@ class ServiceSenderRevocationTest {
         val cases = listOf(
             Triple("other-sender", 404, "resource_not_found"),
             Triple("sender", 401, "credential_invalid"),
-            Triple("sender", 503, "service_unavailable")
+            Triple("sender", 503, "service_unavailable"),
+            Triple("other-sender", 409, "device_registration_revoked"),
+            Triple("sender", 409, "unknown_problem")
         )
         for ((index, case) in cases.withIndex()) {
             val (target, status, code) = case
@@ -98,6 +102,9 @@ class ServiceSenderRevocationTest {
         val service = ServiceSenderRevocation(
             "https://example.invalid",
             Call.Factory { request ->
+                assertEquals("/v2/devices/other-sender/revoke", request.url.encodedPath)
+                assertEquals("POST", request.method)
+                assertEquals("Bearer management", request.header("Authorization"))
                 val buffer = Buffer()
                 request.body?.writeTo(buffer)
                 requestBody = buffer.readUtf8()
@@ -107,10 +114,14 @@ class ServiceSenderRevocationTest {
 
         assertEquals(
             RevocationReply.Revoked,
-            service.revoke(identity, "sender", OwnerProof("owner-context", "signed-id-token"))
+            service.revoke(identity, "other-sender", OwnerProof("owner-context", "signed-id-token"))
         )
-        org.junit.Assert.assertTrue(requestBody.contains("\"contextId\":\"owner-context\""))
-        org.junit.Assert.assertTrue(requestBody.contains("\"idToken\":\"signed-id-token\""))
+        assertEquals(
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"contextId":"owner-context","idToken":"signed-id-token"}"""
+            ),
+            kotlinx.serialization.json.Json.parseToJsonElement(requestBody)
+        )
     }
 
     @Test
@@ -167,6 +178,30 @@ class ServiceSenderRevocationTest {
         assertEquals("issued-context", challenge.contextId)
         assertEquals("nonce", challenge.nonce)
         org.junit.Assert.assertTrue(challenge.fresh)
+    }
+
+    @Test
+    fun ownerInitRejectedManagementCredentialRequiresRenewal() = runBlocking {
+        for (code in listOf("credential_invalid", "credential_expired")) {
+            val service = ServiceSenderRevocation(
+                "https://example.invalid",
+                Call.Factory { request -> responseCall(request, 401, code, 401) }
+            )
+            val failure = runCatching {
+                service.challenge(identity, "other-sender")
+            }.exceptionOrNull()
+            assertEquals(AccessExpiredException::class.java, failure?.javaClass)
+        }
+    }
+
+    @Test
+    fun ownerInitTemporaryFailureDoesNotRejectManagementCredential() = runBlocking {
+        val service = ServiceSenderRevocation(
+            "https://example.invalid",
+            Call.Factory { request -> responseCall(request, 503, "service_unavailable", 503) }
+        )
+        val failure = runCatching { service.challenge(identity, "other-sender") }.exceptionOrNull()
+        assertEquals(AuthorizationCheckException::class.java, failure?.javaClass)
     }
 
     private fun responseCall(

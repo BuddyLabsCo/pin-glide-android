@@ -65,6 +65,13 @@ internal fun requireCurrentSenderAccess(status: Int, body: Any?) {
     }
 }
 
+internal fun requireManagementAccess(status: Int, body: Any?) {
+    requireCurrentSenderAccess(status, body)
+    if (status == 401 && serviceProblem(status, body)?.code == "credential_invalid") {
+        throw AccessExpiredException()
+    }
+}
+
 private fun renewalFailure(status: Int, body: Any?): RenewalFailure {
     val code = serviceProblem(status, body)?.code
     return when {

@@ -49,18 +49,22 @@ class SenderRevocationUnconfirmedTest {
     @Test
     fun unconfirmedShowsCenteredExplanationAndRetryFeedback() {
         val retryResponse = CompletableDeferred<RevocationReply>()
+        val retrySubmitted = CompletableDeferred<Unit>()
         var submitted = false
         var proofRequests = 0
+        val proofs = mutableListOf<Pair<String, String>>()
         compose.withSystemFontScale(1f) {
             compose.renderRevocationInventory(
                 scope,
                 AppLanguage.SimplifiedChinese,
                 authorization = {
                     proofRequests++
-                    "fresh-proof"
+                    "fresh-proof-$proofRequests"
                 },
-                service = { _, _, _ ->
+                service = { _, _, proof ->
+                    proofs += proof.contextId to proof.idToken
                     if (submitted) {
+                        retrySubmitted.complete(Unit)
                         retryResponse.await()
                     } else {
                         submitted = true
@@ -84,7 +88,17 @@ class SenderRevocationUnconfirmedTest {
             retry.performClick()
             val pending = compose.onNodeWithText("重试中…").assertIsDisplayed().assertIsNotEnabled()
             leave.assertIsNotEnabled()
-            compose.runOnIdle { assertEquals(1, proofRequests) }
+            compose.waitUntil { retrySubmitted.isCompleted }
+            compose.runOnIdle {
+                assertEquals(2, proofRequests)
+                assertEquals(
+                    listOf(
+                        "owner-context-1" to "fresh-proof-1",
+                        "owner-context-2" to "fresh-proof-2"
+                    ),
+                    proofs
+                )
+            }
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             pending.assertIsDisplayed()
             captureSettledUiEvidence("sender-revoke-retrying.png", pending)

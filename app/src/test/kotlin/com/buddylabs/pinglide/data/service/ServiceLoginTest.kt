@@ -55,12 +55,17 @@ class ServiceLoginTest {
             ).login("Pixel", null) {
                 challengeContext = it.contextId
                 assertEquals("https://id.example", it.issuer)
+                assertEquals("nonce", it.nonce)
+                assertEquals("pin-glide", it.clientId)
+                assertEquals("2030-01-01T00:05:00Z", it.expiresAt)
                 "signed-id-token"
             }
 
             assertEquals("account", identity.accountId)
             assertEquals("sender", identity.senderId)
             assertEquals("management", identity.management.token)
+            assertEquals("upload", identity.upload.token)
+            assertEquals("refresh", identity.refresh.token)
             assertEquals("context", challengeContext)
             assertEquals("/v2/auth/login/init", server.takeRequest().target)
             val complete = server.takeRequest()
