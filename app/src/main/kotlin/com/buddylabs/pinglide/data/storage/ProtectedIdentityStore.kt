@@ -57,9 +57,6 @@ class ProtectedIdentityStore(context: Context) :
         writer.withLock {
             storageOperation {
                 val (document, authority, alias) = load()
-                if (authority.refreshState == RefreshState.LoggedOut) {
-                    return@storageOperation PairingSnapshot(authority)
-                }
                 val current = pairings(document, authority)
                 val retained = current.items + current.provisional
                 if (retained.any { !it.keyUsable && (it.enabled || !it.keyFailed) }) {
@@ -144,28 +141,8 @@ class ProtectedIdentityStore(context: Context) :
         }
     }
 
-    private fun pairings(document: JsonObject, authority: IdentitySnapshot): PairingSnapshot {
-        val items = document["pairings"]?.jsonArray?.map { entry ->
-            json.readPairing(document, entry.jsonObject, protection)
-        }.orEmpty()
-        if (items.isNotEmpty()) {
-            require(
-                document["pairingsAccountId"]?.jsonPrimitive?.content ==
-                    authority.identity?.accountId
-            )
-            require(
-                document["pairingsSenderId"]?.jsonPrimitive?.content == authority.identity?.senderId
-            )
-            require(items.map { it.pairingId }.distinct().size == items.size)
-        }
-        return PairingSnapshot(
-            authority,
-            document["pairingsRevision"]?.jsonPrimitive?.long ?: 0,
-            document["pairingsListed"]?.jsonPrimitive?.boolean ?: false,
-            items.filter { it.provisionalSessionId == null },
-            items.filter { it.provisionalSessionId != null }
-        )
-    }
+    private fun pairings(document: JsonObject, authority: IdentitySnapshot): PairingSnapshot =
+        json.readPairings(document, authority, protection)
 
     private fun pairingDocument(
         document: JsonObject,
@@ -438,17 +415,21 @@ class ProtectedIdentityStore(context: Context) :
         registrationRevoked: Boolean
     ): Boolean {
         val pending = File(file.parentFile, "identity.snapshot.new")
-        FileOutputStream(pending).use { stream ->
-            stream.write(bytes)
-            stream.fd.sync()
-        }
-        return attempt.commit(registrationRevoked) {
-            Files.move(
-                pending.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING
-            )
+        try {
+            FileOutputStream(pending).use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            return attempt.commit(registrationRevoked) {
+                Files.move(
+                    pending.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            Files.deleteIfExists(pending.toPath())
         }
     }
 
