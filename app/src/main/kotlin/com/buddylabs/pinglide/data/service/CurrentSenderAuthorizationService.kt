@@ -17,7 +17,7 @@ class CurrentSenderAuthorizationService(
     override suspend fun check(identity: SenderIdentity) {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
-            accessTokenProvider = { identity.management.token }
+            accessTokenProvider = { identity.upload.token }
         }
         val response = try {
             api.getSelfAccountWithHttpInfo()
@@ -30,7 +30,7 @@ class CurrentSenderAuthorizationService(
             requireCurrentSenderAccess(response.statusCode, response.body)
         }
         if (response !is Success || response.statusCode != 200 ||
-            response.data?.sub != identity.accountId
+            response.data?.accountId != identity.accountId
         ) {
             throw AuthorizationCheckException()
         }

@@ -19,55 +19,6 @@ import org.junit.Test
 
 class LogoutRaceTest {
     @Test
-    fun ownerChallengePrecedesIdTokenAuthorizationAndSubmission() = withSession {
-        val events = mutableListOf<String>()
-        val inventory = AccountSenders(
-            store,
-            renewal,
-            SenderInventoryService { listOf(AccountSender("sender", "Phone")) },
-            scope
-        )
-        val revocation = SenderRevocation(
-            store,
-            inventory,
-            renewal,
-            QqAuthorization { error("Legacy authorization must not run") },
-            SenderRevocationService { _, _, proof ->
-                events += "submit:${proof.contextId}:${proof.idToken}"
-                RevocationReply.CurrentSenderRevoked
-            },
-            scope,
-            ownerChallenges = OwnerChallengeProvider { _, _ ->
-                events += "challenge"
-                IdentityChallenge(
-                    "context",
-                    "client",
-                    "https://id.example/discovery",
-                    "https://id.example",
-                    "2030-01-01T00:05:00Z",
-                    "nonce",
-                    fresh = true
-                )
-            },
-            challengeAuthorization = ChallengeAuthorization {
-                events += "authorize:${it.contextId}"
-                "signed-id-token"
-            }
-        )
-        inventory.open()
-        val available = inventory.state.first { it.canSelect }
-        revocation.select(checkNotNull(inventory.select(available, "sender")))
-        revocation.confirm()
-        revocation.verify()
-        renewal.state.first { it == AuthorizationState.RegistrationRevoked }
-
-        assertEquals(
-            listOf("challenge", "authorize:context", "submit:context:signed-id-token"),
-            events
-        )
-    }
-
-    @Test
     fun discoveredSelfRevocationClosesAuthorityAndRestartsOnRevoked() = withSession {
         var submissions = 0
         val inventory = AccountSenders(
