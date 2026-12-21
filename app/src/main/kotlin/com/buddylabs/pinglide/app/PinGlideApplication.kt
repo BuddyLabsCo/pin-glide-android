@@ -145,8 +145,8 @@ class PinGlideApplication : Application() {
         CurrentSenderAuthorization(
             credentialRenewal,
             serviceAccount,
-            identityStore,
-            accountSession::reportAuthorizationUnavailable
+            accountSession::reportAuthorizationUnavailable,
+            accountSession::reportAuthorizationAvailable
         )
     }
 

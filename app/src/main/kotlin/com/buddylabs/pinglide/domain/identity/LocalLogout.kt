@@ -9,34 +9,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal class LocalLogout(
-    private val identity: IdentityStore,
-    private val scope: CoroutineScope,
-    private val gate: Mutex
-) {
+internal class LocalLogout(private val scope: CoroutineScope, private val gate: Mutex) {
     @Volatile
     var flight: Deferred<RefreshCredential?>? = null
 
     @Volatile
-    private var pendingSwitch = false
+    private var pendingSwitch: Long? = null
     private val mutableState = MutableStateFlow(LogoutState.Ready)
     val state = mutableState.asStateFlow()
 
-    fun start(store: LogoutStore, accountSwitch: Boolean): Deferred<RefreshCredential?> {
-        pendingSwitch = pendingSwitch || accountSwitch
+    fun failRecovery() {
+        if (state.value != LogoutState.Pending) mutableState.value = LogoutState.Failed
+    }
+
+    fun start(store: LogoutStore, switchGeneration: Long?): Deferred<RefreshCredential?> {
+        pendingSwitch = switchGeneration ?: pendingSwitch
         mutableState.value = LogoutState.Pending
         return scope.async(start = CoroutineStart.UNDISPATCHED) {
             gate.withLock {
                 try {
-                    val credential = if (pendingSwitch) {
-                        if (!store.clearAfterAccountSwitch(
-                                identity.read().generation,
-                                LoginAttempt()
-                            )
-                        ) {
+                    val confirmed = pendingSwitch
+                    val credential = if (confirmed != null) {
+                        if (!store.clearAfterAccountSwitch(confirmed, LoginAttempt())) {
                             throw IdentityStorageException()
                         }
-                        pendingSwitch = false
+                        pendingSwitch = null
                         null
                     } else {
                         store.logout()

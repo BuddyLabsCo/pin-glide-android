@@ -32,15 +32,14 @@ import com.buddylabs.pinglide.ui.components.ScreenLayout
 internal fun AccountPage(
     noticeGeneration: Long?,
     onBack: () -> Unit,
-    switchFailed: Boolean = false,
+    noticeText: Int = R.string.account_error,
     content: @Composable () -> Unit
 ) {
-    val noticeText = if (switchFailed) R.string.account_switch_failed else R.string.account_error
     val bottomInset = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
     val scrollState = rememberScrollState()
     var revealedGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
-    LaunchedEffect(noticeGeneration, switchFailed) {
-        if (switchFailed || (noticeGeneration != null && noticeGeneration != revealedGeneration)) {
+    LaunchedEffect(noticeGeneration) {
+        if (noticeGeneration != null && noticeGeneration != revealedGeneration) {
             scrollState.scroll(MutatePriority.PreventUserInput) {
                 scrollBy(-scrollState.value.toFloat())
             }
@@ -61,7 +60,7 @@ internal fun AccountPage(
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 28.dp)) {
                         content()
                     }
-                    AccountFeedback(noticeGeneration != null || switchFailed, noticeText)
+                    AccountFeedback(noticeGeneration != null, noticeText)
                 }
             ) { measurables, constraints ->
                 val loose = constraints.copy(minHeight = 0)

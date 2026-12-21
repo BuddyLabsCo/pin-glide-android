@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.data.storage
 
 import android.content.Context
+import com.buddylabs.pinglide.domain.identity.AccountSwitchCleanupPendingException
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.IdentityStore
@@ -207,8 +208,7 @@ class ProtectedIdentityStore internal constructor(
                 val (document, original, alias) = load(applyLogout = false)
                 if (original.refreshState.closesRegistration) return@storageOperation null
                 if (logoutMarker.appliesSwitchTo(original)) {
-                    val switched = original.loggedOut().copy(restoration = null)
-                    check(persist(json.registrationDocument(switched), null, LoginAttempt()))
+                    finishSwitchCleanup(original)
                     return@storageOperation null
                 }
                 val next = original.loggedOut()
@@ -226,22 +226,20 @@ class ProtectedIdentityStore internal constructor(
         writer.withLock {
             storageOperation {
                 val (_, original, _) = load(applyLogout = false)
-                val retry = logoutMarker.appliesSwitchTo(original) &&
-                    original.loggedOut().generation == expectedGeneration
-                if ((!retry && original.generation != expectedGeneration) ||
-                    original.identity == null ||
+                val next = original.switchedAccount()
+                if (logoutMarker.appliesSwitchTo(original) && original == next &&
+                    original.generation == Math.addExact(expectedGeneration, 1)
+                ) {
+                    return@storageOperation attempt.commit { }
+                }
+                if (original.generation != expectedGeneration || original.identity == null ||
                     original.refreshState.closesRegistration
                 ) {
                     return@storageOperation false
                 }
-                val next = IdentitySnapshot(
-                    generation = Math.addExact(original.generation, 1),
-                    refreshState = RefreshState.LoggedOut,
-                    closedSenderIds = original.closedSenderIds
-                )
                 attempt.commit {
                     logoutMarker.markLogout(next, accountSwitch = true)
-                    check(persist(json.registrationDocument(next), null, LoginAttempt()))
+                    finishSwitchCleanup(original)
                 }
             }
         }
@@ -374,7 +372,7 @@ class ProtectedIdentityStore internal constructor(
         if (logoutApplies(snapshot, applyLogout)) {
             val loggedOut = snapshot.loggedOut()
             if (logoutMarker.appliesSwitchTo(snapshot)) {
-                val switched = loggedOut.copy(restoration = null)
+                val switched = finishSwitchCleanup(snapshot)
                 return Triple(json.registrationDocument(switched), switched, null)
             }
             return Triple(json.logoutDocument(document, loggedOut), loggedOut, envelope.keyAlias)
@@ -400,39 +398,18 @@ class ProtectedIdentityStore internal constructor(
         )
     }
 
-    private fun validateRegistrationTransition(
-        original: IdentitySnapshot,
-        replacement: IdentitySnapshot
-    ) {
-        require(replacement.generation == Math.addExact(original.generation, 1))
-        require(
-            replacement.identity == null && replacement.renewal == null &&
-                replacement.restoration == null
-        )
-        val senderId = original.identity?.senderId ?: original.restoration?.senderId
-        if (senderId != null) {
-            require(replacement.refreshState.closesRegistration)
-            if (original.identity == null) {
-                require(
-                    original.refreshState == RefreshState.LoggedOut &&
-                        replacement.refreshState == RefreshState.RegistrationRevoked
-                )
+    private fun finishSwitchCleanup(original: IdentitySnapshot): IdentitySnapshot {
+        val switched = original.switchedAccount()
+        if (original != switched) {
+            try {
+                check(persist(json.registrationDocument(switched), null, LoginAttempt()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw AccountSwitchCleanupPendingException()
             }
-            require(
-                replacement.closedSenderIds ==
-                    original.closedSenderIds + senderId
-            )
-        } else {
-            require(original.refreshState.closesRegistration)
-            require(
-                replacement.refreshState == RefreshState.Active ||
-                    (
-                        original.refreshState == RefreshState.RegistrationRevoked &&
-                            replacement.refreshState == RefreshState.RegistrationClosed
-                        )
-            )
-            require(replacement.closedSenderIds == original.closedSenderIds)
         }
+        return switched
     }
 
     private fun logoutApplies(snapshot: IdentitySnapshot, enabled: Boolean): Boolean =
@@ -488,6 +465,8 @@ class ProtectedIdentityStore internal constructor(
         action()
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (failure: IdentityStorageException) {
+        throw failure
     } catch (_: Exception) {
         throw IdentityStorageException()
     }

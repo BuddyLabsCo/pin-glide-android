@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -185,7 +186,36 @@ class LogoutConfirmationTest {
         action.assertIsEnabled()
         compose.onNodeWithText("示例昵称").assertIsDisplayed()
         captureSettledUiEvidence("account-switch-unconfirmed.png", failure)
+        compose.mainClock.advanceTimeBy(4_100)
+        failure.assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, switches) }
+    }
+
+    @Test
+    fun leavingPendingSwitchKeepsLaterAccountProfileFeedbackVisible() {
+        val remote = CompletableDeferred<Unit>()
+        var profileReads = 0
+        renderAccount(
+            AppLanguage.English,
+            onSwitch = { remote.await() },
+            onProfile = {
+                if (++profileReads > 1) throw AuthorizationCheckException()
+                AccountPresentation("\u793a\u4f8b\u6635\u79f0")
+            }
+        ) { error("Unexpected logout") }
+        compose.onNodeWithText("Switch account").performClick()
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Switch account?")
+        compose.onNode(hasText("Switch account") and hasAnyAncestor(pane)).performClick()
+        compose.onNodeWithText("Switching accounts...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        remote.completeExceptionally(AuthorizationCheckException())
+        compose.onNodeWithTag("settings-account-entry").performClick()
+        val profileError = compose.onNodeWithText("Network error. Try again later.")
+        compose.waitUntil(5_000) { profileError.isDisplayed() }
+        compose.onNodeWithText(
+            "Account switching could not be confirmed. Try again."
+        ).assertDoesNotExist()
+        compose.onNodeWithText("Switch account").assertIsEnabled()
     }
 
     @Test
@@ -234,10 +264,13 @@ class LogoutConfirmationTest {
     private fun renderAccount(
         language: AppLanguage,
         onSwitch: suspend () -> Unit = { error("Unexpected switch") },
+        onProfile: suspend () -> AccountPresentation = {
+            AccountPresentation("\u793a\u4f8b\u6635\u79f0")
+        },
         onLogout: () -> Unit
     ) {
         val app = compose.activity.application as PinGlideApplication
-        val account = sampleAccount(onSwitch)
+        val account = sampleAccount(onSwitch, onProfile)
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
@@ -261,7 +294,10 @@ class LogoutConfirmationTest {
         compose.onNodeWithText("示例昵称").assertIsDisplayed()
     }
 
-    private fun sampleAccount(onSwitch: suspend () -> Unit): AccountSession {
+    private fun sampleAccount(
+        onSwitch: suspend () -> Unit,
+        onProfile: suspend () -> AccountPresentation
+    ): AccountSession {
         val expiry = "2099-01-01T00:00:00Z"
         val identity = SenderIdentity(
             "example-account",
@@ -297,7 +333,7 @@ class LogoutConfirmationTest {
             },
             renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope),
             service = object : AccountService {
-                override suspend fun profile(identity: SenderIdentity) = AccountPresentation("示例昵称")
+                override suspend fun profile(identity: SenderIdentity) = onProfile()
 
                 override suspend fun switchAccount(credential: ManagementCredential) = onSwitch()
 

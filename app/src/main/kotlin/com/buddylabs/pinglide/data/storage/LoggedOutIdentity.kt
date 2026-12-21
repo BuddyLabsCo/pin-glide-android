@@ -36,6 +36,8 @@ internal fun IdentitySnapshot.loggedOut() = copy(
     restoration = identity?.senderContext() ?: restoration
 )
 
+internal fun IdentitySnapshot.switchedAccount() = loggedOut().copy(restoration = null)
+
 internal fun Json.logoutDocument(document: JsonObject, snapshot: IdentitySnapshot): JsonObject {
     val retained = document.filterKeys {
         it in
@@ -105,3 +107,38 @@ internal fun Json.registrationDocument(snapshot: IdentitySnapshot) = JsonObject(
         "closedSenderIds" to encodeToJsonElement(snapshot.closedSenderIds)
     )
 )
+
+internal fun validateRegistrationTransition(
+    original: IdentitySnapshot,
+    replacement: IdentitySnapshot
+) {
+    require(replacement.generation == Math.addExact(original.generation, 1))
+    require(
+        replacement.identity == null && replacement.renewal == null &&
+            replacement.restoration == null
+    )
+    val senderId = original.identity?.senderId ?: original.restoration?.senderId
+    if (senderId != null) {
+        require(replacement.refreshState.closesRegistration)
+        if (original.identity == null) {
+            require(
+                original.refreshState == RefreshState.LoggedOut &&
+                    replacement.refreshState == RefreshState.RegistrationRevoked
+            )
+        }
+        require(
+            replacement.closedSenderIds ==
+                original.closedSenderIds + senderId
+        )
+    } else {
+        require(original.refreshState.closesRegistration)
+        require(
+            replacement.refreshState == RefreshState.Active ||
+                (
+                    original.refreshState == RefreshState.RegistrationRevoked &&
+                        replacement.refreshState == RefreshState.RegistrationClosed
+                    )
+        )
+        require(replacement.closedSenderIds == original.closedSenderIds)
+    }
+}

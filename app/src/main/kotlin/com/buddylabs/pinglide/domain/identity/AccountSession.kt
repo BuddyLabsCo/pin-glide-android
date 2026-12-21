@@ -18,15 +18,14 @@ interface LogoutStore {
 
 enum class LogoutState { Ready, Pending, Failed }
 
-enum class AccountSwitchState { Idle, Pending, Failed, Complete }
+enum class AccountSwitchState { Idle, Pending, Complete }
 
 interface AccountService {
     suspend fun profile(identity: SenderIdentity): AccountPresentation
 
     suspend fun logout(credential: RefreshCredential)
 
-    suspend fun switchAccount(credential: ManagementCredential): Unit =
-        throw AuthorizationCheckException()
+    suspend fun switchAccount(credential: ManagementCredential)
 }
 
 data class AccountPresentation(val nickname: String?, val picture: ByteArray? = null)
@@ -36,7 +35,8 @@ data class AccountState(
     val presentation: AccountPresentation? = null,
     val established: Boolean = false,
     val failed: Boolean = false,
-    val failureGeneration: Long? = null
+    val failureGeneration: Long? = null,
+    val switchFailure: Boolean = false
 ) {
     val nickname: String? get() = presentation?.nickname
 }
@@ -57,6 +57,8 @@ class AccountSession(
     private val mutableSwitchState = MutableStateFlow(AccountSwitchState.Idle)
     val switchState = mutableSwitchState.asStateFlow()
     private var generation = 0L
+    private var noticeSequence = 0L
+    private var pageGeneration = 0L
     private var cachedSession: Long? = null
     private var cachedProfile: Pair<String, AccountPresentation>? = null
     private var pageOpen = false
@@ -90,6 +92,7 @@ class AccountSession(
     fun open() {
         if (pageOpen && cachedSession == renewal.sessionGeneration) return
         pageOpen = true
+        pageGeneration++
         refresh(fromPage = true)
     }
 
@@ -103,12 +106,13 @@ class AccountSession(
         mutableState.value = mutableState.value.copy(
             loading = true,
             failed = false,
-            failureGeneration = null
+            failureGeneration = null,
+            switchFailure = false
         )
         profile = scope.launch {
             var reportFailure = true
             val result = try {
-                renewal.withAccountAccess(store) { identity ->
+                renewal.withAccess(CredentialAccess.Management) { identity ->
                     synchronized(this@AccountSession) {
                         if (generation == expected && renewal.isSessionCurrent(session)) {
                             cachedProfile = cachedProfile?.takeIf { it.first == identity.accountId }
@@ -157,13 +161,22 @@ class AccountSession(
         }
         if (result != null) cachedProfile = result
         val failed = result == null && reportFailure
-        mutableState.value = mutableState.value.copy(
+        val notice = if (failed) ++noticeSequence else null
+        val current = mutableState.value
+        mutableState.value = current.copy(
             loading = false,
-            presentation = result?.second ?: mutableState.value.presentation,
+            presentation = result?.second ?: current.presentation,
             failed = failed,
-            failureGeneration = expected.takeIf { failed }
+            failureGeneration = if (failed ||
+                !current.switchFailure
+            ) {
+                notice
+            } else {
+                current.failureGeneration
+            },
+            switchFailure = !failed && current.switchFailure
         )
-        if (failed && !fromPage && !pageOpen) backgroundFailure.trySend(expected)
+        if (notice != null && !fromPage && !pageOpen) backgroundFailure.trySend(notice)
     }
 
     @Synchronized
@@ -173,9 +186,23 @@ class AccountSession(
         ) {
             return
         }
-        val failure = ++generation
-        mutableState.value = mutableState.value.copy(failed = true, failureGeneration = failure)
+        val failure = ++noticeSequence
+        mutableState.value = mutableState.value.copy(
+            failed = true,
+            failureGeneration = failure,
+            switchFailure = false
+        )
         if (!pageOpen) backgroundFailure.trySend(failure)
+    }
+
+    @Synchronized
+    fun reportAuthorizationAvailable(session: Long) {
+        if (!renewal.isSessionCurrent(session) || mutableState.value.loading) return
+        val current = mutableState.value
+        mutableState.value = current.copy(
+            failed = false,
+            failureGeneration = current.failureGeneration.takeIf { current.switchFailure }
+        )
     }
 
     @Synchronized
@@ -187,7 +214,9 @@ class AccountSession(
                 profile = null
                 mutableState.value = mutableState.value.copy(loading = false, failed = false)
             }
-            mutableState.value = mutableState.value.copy(failureGeneration = null)
+            mutableState.value =
+                mutableState.value.copy(failureGeneration = null, switchFailure = false)
+            pageGeneration++
         }
         pageOpen = false
     }
@@ -199,7 +228,7 @@ class AccountSession(
         profile = null
         cachedSession = null
         cachedProfile = null
-        mutableSwitchState.compareAndSet(AccountSwitchState.Failed, AccountSwitchState.Idle)
+        pageGeneration++
         pageOpen = false
         mutableState.value = AccountState(loading = false)
     }
@@ -208,6 +237,11 @@ class AccountSession(
     fun switchAccount() {
         if (switchState.value == AccountSwitchState.Pending || logoutInProgress()) return
         val session = renewal.sessionGeneration
+        val page = pageGeneration
+        if (mutableState.value.switchFailure) {
+            mutableState.value =
+                mutableState.value.copy(failureGeneration = null, switchFailure = false)
+        }
         mutableSwitchState.value = AccountSwitchState.Pending
         scope.launch {
             try {
@@ -217,9 +251,7 @@ class AccountSession(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (renewal.isSessionCurrent(session)) {
-                    mutableSwitchState.value = AccountSwitchState.Failed
-                }
+                reportSwitchFailure(session, page)
             } finally {
                 mutableSwitchState.compareAndSet(
                     AccountSwitchState.Pending,
@@ -227,6 +259,15 @@ class AccountSession(
                 )
             }
         }
+    }
+
+    @Synchronized
+    private fun reportSwitchFailure(session: Long, page: Long) {
+        if (!renewal.isSessionCurrent(session) || !pageOpen || pageGeneration != page) return
+        mutableState.value = mutableState.value.copy(
+            failureGeneration = ++noticeSequence,
+            switchFailure = true
+        )
     }
 
     fun acknowledgeSwitch() {

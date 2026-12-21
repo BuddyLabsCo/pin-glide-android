@@ -126,7 +126,26 @@ fun interface RenewalService {
     suspend fun renew(credential: RefreshCredential, operation: RenewalOperation): RenewalReply
 }
 
-enum class RenewalFailure { Uncertain, Unavailable, LoginRequired, RecoveryRequired, Revoked }
+enum class RenewalFailure {
+    Uncertain,
+    Unavailable,
+    CredentialInvalid,
+    CredentialExpired,
+    CredentialRevoked,
+    RefreshReuseDetected,
+    RecoveryRequired,
+    Revoked;
+
+    internal val terminalRefreshState: RefreshState?
+        get() = when (this) {
+            Unavailable, RecoveryRequired -> RefreshState.RecoveryRequired
+
+            CredentialInvalid, CredentialExpired, CredentialRevoked, RefreshReuseDetected ->
+                RefreshState.LoginRequired
+
+            Uncertain, Revoked -> null
+        }
+}
 
 class RenewalServiceException(val failure: RenewalFailure) : Exception("Credential renewal failed")
 

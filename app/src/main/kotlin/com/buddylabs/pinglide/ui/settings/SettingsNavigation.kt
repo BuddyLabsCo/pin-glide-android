@@ -87,6 +87,7 @@ fun SettingsNavigation(
         } else if (destination == SettingsDestination.Root) {
             onDismiss()
         } else {
+            if (destination == SettingsDestination.Account) account.close()
             destination = SettingsDestination.Root
         }
     }

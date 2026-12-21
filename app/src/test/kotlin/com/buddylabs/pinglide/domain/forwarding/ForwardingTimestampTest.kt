@@ -95,7 +95,14 @@ class ForwardingTimestampTest {
                         "482913"
                     }
                 )
-                val operation = async { forwarding.forward(" Code 482913 ", 1_794_492_009_123L) }
+                val operation =
+                    async {
+                        forwarding.forward(
+                            " Code 482913 ",
+                            1_794_492_009_123L,
+                            checkNotNull(forwarding.intakeSession())
+                        )
+                    }
                 extracting.await()
                 assertTrue(requests.isEmpty())
                 extracted.complete(Unit)
@@ -154,7 +161,11 @@ class ForwardingTimestampTest {
             OtpExtraction { _, _ -> error("No OTP candidate") }
         )
         for (timestamp in listOf(null, 0L, -1L, Long.MAX_VALUE)) {
-            forwarding.forward("Original non-OTP message", timestamp)
+            forwarding.forward(
+                "Original non-OTP message",
+                timestamp,
+                checkNotNull(forwarding.intakeSession())
+            )
         }
 
         assertEquals(8, delivered.size)

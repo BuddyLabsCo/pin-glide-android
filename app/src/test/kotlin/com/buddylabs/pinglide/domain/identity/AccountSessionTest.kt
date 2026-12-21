@@ -134,7 +134,19 @@ class AccountSessionTest {
             assertEquals(SenderContext("account", "sender"), store.snapshot.restoration)
             account.logout()
             assertNull(withTimeoutOrNull(100) { logouts.receive() })
-            assertFalse(remote.isCompleted)
+            assertEquals(LogoutState.Ready, renewal.logoutState.value)
+            val login = ExplicitLogin(
+                store,
+                { error("Unexpected authorization") },
+                { _, _, _, _ -> error("Unexpected sign-in") },
+                renewal,
+                { "Phone" },
+                clock
+            )
+            login.restore()
+            assertEquals(LoginState.Welcome, login.state.value)
+            login.beginRegistration()
+            assertEquals(LoginState.Entry, login.state.value)
             remote.complete(Unit)
         }
 
@@ -158,9 +170,10 @@ class AccountSessionTest {
     @Test
     fun unconfirmedSwitchPreservesAccountAndPairings() = withFixture {
         cacheProfile()
+        openAccount()
         account.switchAccount()
         switches.receive().second.completeExceptionally(AuthorizationCheckException())
-        account.switchState.first { it == AccountSwitchState.Failed }
+        account.state.first { it.switchFailure }
         assertEquals(identity, store.snapshot.identity)
         assertEquals(listOf("pairing-key"), store.pairingKeys)
         assertEquals("Example", account.state.value.nickname)
@@ -168,38 +181,76 @@ class AccountSessionTest {
     }
 
     @Test
-    fun rejectedAccountAndRevokedRenewalClearAuthorityButRetainPairings() = withFixture {
+    fun switchFailureAfterLeavingPageDoesNotHideLaterProfileFailure() = withFixture {
         cacheProfile()
-        val session = renewal.sessionGeneration
-        renewalFailure = RenewalFailure.LoginRequired
-        CurrentSenderAuthorization(
-            renewal,
-            { throw AccountAccessRejectedException() },
-            store
-        ).check()
-        assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
-        assertFalse(renewal.isSessionCurrent(session))
-        assertNull(store.snapshot.identity)
-        assertEquals(SenderContext("account", "sender"), store.snapshot.restoration)
-        assertEquals(listOf("pairing-key"), store.pairingKeys)
-        account.state.first { !it.established }
-        assertNull(account.state.value.presentation)
+        openAccount()
+        account.switchAccount()
+        val pending = switches.receive()
+        account.close()
+        pending.second.completeExceptionally(AuthorizationCheckException())
+        account.switchState.first { it == AccountSwitchState.Idle }
+        assertFalse(account.state.value.switchFailure)
+        assertNull(account.state.value.failureGeneration)
+        account.open()
+        val refresh = calls.receive()
+        refresh.response.completeExceptionally(AuthorizationCheckException())
+        refresh.job.join()
+        assertFalse(account.state.value.switchFailure)
+        assertTrue(account.state.value.failed)
+        assertTrue(account.state.value.failureGeneration != null)
+        assertEquals("Example", account.state.value.nickname)
     }
 
     @Test
-    fun inconclusiveAccountCheckKeepsAuthorityAndReportsTemporaryFailure() = withFixture {
+    fun ambiguousProfileAndRefreshRejectionRetainsHomeRecovery() {
+        for (reason in listOf(
+            RenewalFailure.CredentialInvalid,
+            RenewalFailure.CredentialExpired,
+            RenewalFailure.CredentialRevoked,
+            RenewalFailure.RefreshReuseDetected
+        )) {
+            withFixture {
+                cacheProfile()
+                renewalFailure = reason
+                CurrentSenderAuthorization(renewal, {
+                    throw AccountAccessRejectedException()
+                }).check()
+                assertEquals(AuthorizationState.LoginRequired, renewal.state.value)
+                assertEquals(RefreshState.LoginRequired, store.snapshot.refreshState)
+                assertEquals(identity, store.snapshot.identity)
+                assertEquals(listOf("pairing-key"), store.pairingKeys)
+                assertEquals("Example", account.state.value.nickname)
+            }
+        }
+    }
+
+    @Test
+    fun laterInconclusiveAccountCheckReportsAgainAfterSuccessWithCachedProfile() = withFixture {
         cacheProfile()
-        CurrentSenderAuthorization(
+        var available = false
+        val check = CurrentSenderAuthorization(
             renewal,
-            { throw AuthorizationCheckException() },
-            store,
-            account::reportAuthorizationUnavailable
-        ).check()
+            { if (!available) throw AuthorizationCheckException() },
+            account::reportAuthorizationUnavailable,
+            account::reportAuthorizationAvailable
+        )
+        check.check()
+        val first = account.backgroundFailures.first()
+        assertEquals(account.state.value.failureGeneration, first)
+        assertEquals("Example", account.state.value.nickname)
+        available = true
+        check.check()
+        assertFalse(account.state.value.failed)
+        assertNull(account.state.value.failureGeneration)
+        available = false
+        check.check()
+        val later = account.backgroundFailures.first()
+        assertTrue(later > first)
+        assertEquals(later, account.state.value.failureGeneration)
         assertEquals(AuthorizationState.Ready, renewal.state.value)
         assertEquals(identity, store.snapshot.identity)
         assertEquals(listOf("pairing-key"), store.pairingKeys)
         assertEquals("Example", account.state.value.nickname)
-        assertEquals(account.state.value.failureGeneration, account.backgroundFailures.first())
     }
 
     @Test
@@ -301,6 +352,13 @@ class AccountSessionTest {
             request.response.complete(AccountPresentation("Example"))
             request.job.join()
             assertEquals("Example", account.state.value.nickname)
+        }
+
+        suspend fun openAccount() {
+            account.open()
+            val request = calls.receive()
+            request.response.complete(AccountPresentation("Example"))
+            request.job.join()
         }
 
         suspend fun assertNoBackgroundFeedback() {
