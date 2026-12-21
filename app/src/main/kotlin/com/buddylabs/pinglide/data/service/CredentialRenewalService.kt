@@ -75,12 +75,13 @@ internal fun requireManagementAccess(status: Int, body: Any?) {
 private fun renewalFailure(status: Int, body: Any?): RenewalFailure {
     val code = serviceProblem(status, body)?.code
     return when {
-        status == 401 && code in setOf(
-            "credential_invalid",
-            "credential_expired",
-            "credential_revoked",
-            "refresh_reuse_detected"
-        ) -> RenewalFailure.LoginRequired
+        status == 401 && code == "credential_invalid" -> RenewalFailure.CredentialInvalid
+
+        status == 401 && code == "credential_expired" -> RenewalFailure.CredentialExpired
+
+        status == 401 && code == "credential_revoked" -> RenewalFailure.CredentialRevoked
+
+        status == 401 && code == "refresh_reuse_detected" -> RenewalFailure.RefreshReuseDetected
 
         status == 409 && code == "device_registration_revoked" -> RenewalFailure.Revoked
 

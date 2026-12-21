@@ -38,9 +38,15 @@ class ExplicitLogin(
 
     suspend fun restore() {
         mutableState.value = LoginState.Restoring
+        val session = renewal.sessionGeneration
         try {
-            snapshot = store.read()
-            mutableState.value = snapshot.loginState()
+            val current = store.read()
+            snapshot = current.withoutCredentials()
+            mutableState.value = current.loginState()
+        } catch (_: AccountSwitchCleanupPendingException) {
+            renewal.switchCleanupFailed(session)
+            snapshot = IdentitySnapshot()
+            mutableState.value = LoginState.Welcome
         } catch (_: IdentityStorageException) {
             mutableState.value = LoginState.StorageError
         }
@@ -170,7 +176,7 @@ class ExplicitLogin(
         try {
             val latest = readForLoginCompletion(current)
             if (attempt !== current) return@withContext
-            if (latest != null) snapshot = latest
+            if (latest != null) snapshot = latest.withoutCredentials()
             mutableState.value = when {
                 logoutState.value != LogoutState.Ready -> LoginState.Welcome
 
@@ -258,3 +264,5 @@ private fun IdentitySnapshot.loginState(): LoginState = when {
 
     else -> LoginState.StorageError
 }
+
+private fun IdentitySnapshot.withoutCredentials() = copy(identity = null, renewal = null)

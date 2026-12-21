@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.domain.forwarding
 
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.RenewalService
@@ -9,7 +10,9 @@ import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -147,6 +150,56 @@ class DeliveryGuardTest {
         assertNull(sender.loginLossNotice.value)
     }
 
+    @Test
+    fun queuedBroadcastBodiesCannotCrossLogoutAndReplacementLogin() = runTest {
+        val fixture = Fixture(this)
+        val firstUpload = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val submitted = mutableListOf<String>()
+        val delivery = DeliveryService { token, _, _, canSubmit ->
+            assertTrue(canSubmit())
+            submitted += token
+            if (submitted.size == 1) {
+                firstUpload.complete(Unit)
+                release.await()
+            }
+            DeliveryAttempt.Uncertain
+        }
+        val forwarding = SmsForwarding(
+            fixture.store,
+            fixture.renewal,
+            delivery,
+            ::encryptMessage,
+            { true },
+            OtpExtraction { _, _ -> null }
+        )
+        val session = checkNotNull(forwarding.intakeSession())
+        assertTrue(forwarding.canIntake(session))
+        val broadcast = async {
+            forwarding.forward("First body", now.toEpochMilli(), session)
+            forwarding.forward("Second body", now.toEpochMilli(), session)
+        }
+        firstUpload.await()
+        fixture.renewal.logout(fixture.store).await()
+        assertNull(forwarding.intakeSession())
+        assertTrue(!forwarding.canIntake(session))
+        assertTrue(
+            fixture.store.accept(
+                fixture.store.read().generation,
+                messageIdentity(now, "new"),
+                LoginAttempt()
+            )
+        )
+        assertTrue(fixture.renewal.resumeSession(fixture.renewal.sessionGeneration))
+        fixture.renewal.recover()
+        release.complete(Unit)
+        broadcast.await()
+        assertEquals(listOf("upload-initial"), submitted)
+        val next = checkNotNull(forwarding.intakeSession())
+        forwarding.forward("New broadcast", now.toEpochMilli(), next)
+        assertEquals(listOf("upload-initial", "upload-new"), submitted)
+    }
+
     private class RecoveryDelivery(
         private val recovery: (String, List<DeliveryItem>) -> DeliveryAttempt
     ) : DeliveryService {
@@ -181,14 +234,19 @@ class DeliveryGuardTest {
 
         suspend fun send(explicitTest: Boolean, delivery: DeliveryService): TestMessageOutcome? {
             if (explicitTest) return testMessage(delivery).send("pairing-0")
-            SmsForwarding(
+            val forwarding = SmsForwarding(
                 store,
                 renewal,
                 delivery,
                 ::encryptMessage,
                 { true },
                 OtpExtraction { _, _ -> null }
-            ).forward("Original message", now.toEpochMilli())
+            )
+            forwarding.forward(
+                "Original message",
+                now.toEpochMilli(),
+                checkNotNull(forwarding.intakeSession())
+            )
             return null
         }
     }

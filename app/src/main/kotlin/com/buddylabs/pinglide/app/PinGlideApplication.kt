@@ -144,7 +144,9 @@ class PinGlideApplication : Application() {
     private val currentSenderAuthorization by lazy {
         CurrentSenderAuthorization(
             credentialRenewal,
-            serviceAccount
+            serviceAccount,
+            accountSession::reportAuthorizationUnavailable,
+            accountSession::reportAuthorizationAvailable
         )
     }
 

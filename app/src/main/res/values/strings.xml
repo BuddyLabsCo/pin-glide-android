@@ -212,6 +212,11 @@
     <string name="account_logout">退出登录</string>
     <string name="account_logout_title">退出登录？</string>
     <string name="account_logout_description">鹊信会立即停止本机转发，并尝试撤销服务端凭据。设备配对和本地配对密钥会保留。</string>
+    <string name="account_switch">切换账户</string>
+    <string name="account_switch_title">切换账户？</string>
+    <string name="account_switch_description">切换账户将移除本机的设备配对和本地配对密钥，并开始新的登录。</string>
+    <string name="account_switch_pending">正在切换账户…</string>
+    <string name="account_switch_failed">无法确认账户切换，请重试。</string>
     <string name="account_logout_storage_error">本机转发已停止，但无法保存退出状态。请重试后再关闭应用。</string>
     <string name="senders_this_device">本设备</string>
     <string name="senders_other_devices">其他发送端设备</string>

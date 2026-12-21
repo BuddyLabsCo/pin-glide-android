@@ -8,13 +8,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +33,7 @@ import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
+import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStore
@@ -42,6 +47,7 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withSystemFontScale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -138,6 +144,7 @@ class LogoutConfirmationTest {
                     "service credentials. Device Pairings and local Pairing keys will be kept."
             ).performScrollTo().assertIsDisplayed()
             confirm.performScrollTo().assertIsDisplayed()
+            captureSettledUiEvidence("logout-confirm-large.png", confirm)
             cancel.performScrollTo().assertIsDisplayed().performClick()
             compose.onNode(pane).assertDoesNotExist()
             compose.runOnIdle { assertEquals(0, logouts) }
@@ -145,6 +152,103 @@ class LogoutConfirmationTest {
             confirm.performScrollTo().assertIsDisplayed().performClick()
             compose.onNode(pane).assertDoesNotExist()
             compose.runOnIdle { assertEquals(1, logouts) }
+        }
+    }
+
+    @Test
+    fun switchConfirmationAndUnconfirmedCleanupKeepAccountPage() {
+        val pending = CompletableDeferred<Unit>()
+        var switches = 0
+        renderAccount(AppLanguage.SimplifiedChinese, onSwitch = {
+            switches++
+            pending.await()
+        }) { error("Unexpected logout") }
+        val action = compose.onNodeWithText("切换账户")
+        action.performScrollTo().performClick()
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "切换账户？")
+        val dialog = compose.onNode(pane).assertIsDisplayed()
+        val cancel = compose.onNode(hasText("取消") and hasAnyAncestor(pane)).assertIsDisplayed()
+        val confirm = compose.onNode(hasText("切换账户") and hasAnyAncestor(pane)).assertIsDisplayed()
+        val bounds = confirm.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        captureSettledUiEvidence("account-switch-confirm.png", dialog)
+        cancel.performClick()
+        compose.runOnIdle { assertEquals(0, switches) }
+        action.performClick()
+        confirm.performClick()
+        val inProgress = compose.onNodeWithText("正在切换账户…").assertIsDisplayed()
+        compose.onNodeWithText("退出登录").assertIsNotEnabled()
+        inProgress.assertIsNotEnabled()
+        captureSettledUiEvidence("account-switch-pending.png", inProgress)
+        pending.completeExceptionally(AuthorizationCheckException())
+        val failure = compose.onNodeWithText("无法确认账户切换，请重试。")
+        compose.waitUntil(5_000) { failure.isDisplayed() }
+        action.assertIsEnabled()
+        compose.onNodeWithText("示例昵称").assertIsDisplayed()
+        captureSettledUiEvidence("account-switch-unconfirmed.png", failure)
+        compose.mainClock.advanceTimeBy(4_100)
+        failure.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, switches) }
+    }
+
+    @Test
+    fun leavingPendingSwitchKeepsLaterAccountProfileFeedbackVisible() {
+        val remote = CompletableDeferred<Unit>()
+        var profileReads = 0
+        renderAccount(
+            AppLanguage.English,
+            onSwitch = { remote.await() },
+            onProfile = {
+                if (++profileReads > 1) throw AuthorizationCheckException()
+                AccountPresentation("\u793a\u4f8b\u6635\u79f0")
+            }
+        ) { error("Unexpected logout") }
+        compose.onNodeWithText("Switch account").performClick()
+        val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Switch account?")
+        compose.onNode(hasText("Switch account") and hasAnyAncestor(pane)).performClick()
+        compose.onNodeWithText("Switching accounts...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        remote.completeExceptionally(AuthorizationCheckException())
+        compose.onNodeWithTag("settings-account-entry").performClick()
+        val profileError = compose.onNodeWithText("Network error. Try again later.")
+        compose.waitUntil(5_000) { profileError.isDisplayed() }
+        compose.onNodeWithText(
+            "Account switching could not be confirmed. Try again."
+        ).assertDoesNotExist()
+        compose.onNodeWithText("Switch account").assertIsEnabled()
+    }
+
+    @Test
+    fun englishSwitchConfirmationRemainsReachableAtDoubleFontScale() {
+        val remote = CompletableDeferred<Unit>()
+        compose.withSystemFontScale(2f) {
+            renderAccount(AppLanguage.English, onSwitch = { remote.await() }) {
+                error("Unexpected logout")
+            }
+            val action = compose.onNodeWithText("Switch account")
+            action.performScrollTo().performClick()
+            val pane = SemanticsMatcher.expectValue(
+                SemanticsProperties.PaneTitle,
+                "Switch account?"
+            )
+            val cancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(pane))
+            val confirm = compose.onNode(hasText("Switch account") and hasAnyAncestor(pane))
+            confirm.performScrollTo().assertIsDisplayed()
+            captureSettledUiEvidence("account-switch-confirm-large.png", confirm)
+            cancel.performScrollTo().assertIsDisplayed().performClick()
+            compose.onNode(pane).assertDoesNotExist()
+            action.performScrollTo().performClick()
+            confirm.performScrollTo().performClick()
+            val pending = compose.onNodeWithText("Switching accounts...")
+            pending.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            captureSettledUiEvidence("account-switch-pending-large.png", pending)
+            remote.completeExceptionally(AuthorizationCheckException())
+            val failure = compose.onNodeWithText(
+                "Account switching could not be confirmed. Try again."
+            )
+            failure.performScrollTo().assertIsDisplayed()
+            captureSettledUiEvidence("account-switch-unconfirmed-large.png", failure)
+            action.performScrollTo().assertIsEnabled()
         }
     }
 
@@ -157,9 +261,16 @@ class LogoutConfirmationTest {
     private fun pressKey(keyCode: Int) =
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(keyCode)
 
-    private fun renderAccount(language: AppLanguage, onLogout: () -> Unit) {
+    private fun renderAccount(
+        language: AppLanguage,
+        onSwitch: suspend () -> Unit = { error("Unexpected switch") },
+        onProfile: suspend () -> AccountPresentation = {
+            AccountPresentation("\u793a\u4f8b\u6635\u79f0")
+        },
+        onLogout: () -> Unit
+    ) {
         val app = compose.activity.application as PinGlideApplication
-        val account = sampleAccount()
+        val account = sampleAccount(onSwitch, onProfile)
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
@@ -183,7 +294,10 @@ class LogoutConfirmationTest {
         compose.onNodeWithText("示例昵称").assertIsDisplayed()
     }
 
-    private fun sampleAccount(): AccountSession {
+    private fun sampleAccount(
+        onSwitch: suspend () -> Unit,
+        onProfile: suspend () -> AccountPresentation
+    ): AccountSession {
         val expiry = "2099-01-01T00:00:00Z"
         val identity = SenderIdentity(
             "example-account",
@@ -219,7 +333,9 @@ class LogoutConfirmationTest {
             },
             renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope),
             service = object : AccountService {
-                override suspend fun profile(identity: SenderIdentity) = AccountPresentation("示例昵称")
+                override suspend fun profile(identity: SenderIdentity) = onProfile()
+
+                override suspend fun switchAccount(credential: ManagementCredential) = onSwitch()
 
                 override suspend fun logout(credential: RefreshCredential) {
                     error("Unexpected service logout")

@@ -23,7 +23,7 @@ internal fun AccountPresentationHost(
     val context = LocalContext.current
     LaunchedEffect(session, context) {
         session.backgroundFailures.collect { failure ->
-            if (session.state.value.failureGeneration == failure) {
+            if (session.isBackgroundFailureCurrent(failure)) {
                 Toast.makeText(context, R.string.account_error, Toast.LENGTH_SHORT).show()
             }
         }

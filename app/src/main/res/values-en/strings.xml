@@ -209,6 +209,11 @@
     <string name="account_logout">Log out</string>
     <string name="account_logout_title">Log out?</string>
     <string name="account_logout_description">Pin Glide will immediately stop forwarding on this device and try to revoke its service credentials. Device Pairings and local Pairing keys will be kept.</string>
+    <string name="account_switch">Switch account</string>
+    <string name="account_switch_title">Switch account?</string>
+    <string name="account_switch_description">Switching accounts will remove Pairings and local Pairing keys on this device and start a new sign-in.</string>
+    <string name="account_switch_pending">Switching accounts...</string>
+    <string name="account_switch_failed">Account switching could not be confirmed. Try again.</string>
     <string name="account_logout_storage_error">Forwarding has stopped, but the logout state could not be saved. Retry before closing the app.</string>
     <string name="senders_this_device">This device</string>
     <string name="senders_other_devices">Other Sender devices</string>

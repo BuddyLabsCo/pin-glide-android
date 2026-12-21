@@ -32,6 +32,7 @@ import com.buddylabs.pinglide.ui.components.ScreenLayout
 internal fun AccountPage(
     noticeGeneration: Long?,
     onBack: () -> Unit,
+    noticeText: Int = R.string.account_error,
     content: @Composable () -> Unit
 ) {
     val bottomInset = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
@@ -59,15 +60,7 @@ internal fun AccountPage(
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 28.dp)) {
                         content()
                     }
-                    if (noticeGeneration != null) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            FeedbackPill(
-                                stringResource(R.string.account_error),
-                                accessible = true,
-                                modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 280.dp)
-                            )
-                        }
-                    }
+                    AccountFeedback(noticeGeneration != null, noticeText)
                 }
             ) { measurables, constraints ->
                 val loose = constraints.copy(minHeight = 0)
@@ -93,6 +86,19 @@ internal fun AccountPage(
                     feedback?.placeRelative(0, feedbackTop)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AccountFeedback(visible: Boolean, message: Int) {
+    if (visible) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            FeedbackPill(
+                stringResource(message),
+                accessible = true,
+                modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 280.dp)
+            )
         }
     }
 }

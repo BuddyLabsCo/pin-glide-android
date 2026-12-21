@@ -6,11 +6,14 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-internal fun File.markLogout(snapshot: IdentitySnapshot) {
+private const val SWITCH_PREFIX = "switch:"
+
+internal fun File.markLogout(snapshot: IdentitySnapshot, accountSwitch: Boolean = false) {
     require(snapshot.generation > 0)
     val pending = File(parentFile, "$name.new")
     FileOutputStream(pending).use { stream ->
-        stream.write(snapshot.generation.toString().toByteArray(Charsets.UTF_8))
+        val prefix = if (accountSwitch) SWITCH_PREFIX else ""
+        stream.write("$prefix${snapshot.generation}".toByteArray(Charsets.UTF_8))
         stream.fd.sync()
     }
     Files.move(
@@ -21,13 +24,19 @@ internal fun File.markLogout(snapshot: IdentitySnapshot) {
     )
 }
 
-internal fun File.appliesTo(snapshot: IdentitySnapshot): Boolean {
-    if (!exists()) return false
+private data class LogoutMarker(val generation: Long, val accountSwitch: Boolean)
+
+private fun File.readLogoutMarker(): LogoutMarker? {
+    if (!exists()) return null
     val bytes = readBytes()
-    val generation = if (bytes.contentEquals(byteArrayOf(1))) {
-        Long.MAX_VALUE
-    } else {
-        bytes.toString(Charsets.UTF_8).toLong().also { require(it > 0) }
-    }
-    return snapshot.generation <= generation
+    if (bytes.contentEquals(byteArrayOf(1))) return LogoutMarker(Long.MAX_VALUE, false)
+    val marker = bytes.toString(Charsets.UTF_8)
+    val generation = marker.removePrefix(SWITCH_PREFIX).toLong().also { require(it > 0) }
+    return LogoutMarker(generation, marker.startsWith(SWITCH_PREFIX))
 }
+
+internal fun File.appliesTo(snapshot: IdentitySnapshot): Boolean =
+    readLogoutMarker()?.let { snapshot.generation <= it.generation } == true
+
+internal fun File.appliesSwitchTo(snapshot: IdentitySnapshot): Boolean =
+    readLogoutMarker()?.let { it.accountSwitch && snapshot.generation <= it.generation } == true

@@ -59,11 +59,19 @@ class SmsForwardingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
+        val forwarding = (application as PinGlideApplication).smsForwarding
+        val session = intent?.getLongExtra(INTAKE_SESSION, -1L) ?: -1L
+        if (intent == null || forwarding.intakeSession() != session ||
+            intent.getStringExtra(INTAKE_PROCESS) != forwarding.intakeProcessId
+        ) {
+            finishIfIdle()
+            return START_NOT_STICKY
+        }
         val messages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableArrayListExtra(MESSAGES, Bundle::class.java)
+            intent.getParcelableArrayListExtra(MESSAGES, Bundle::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent?.getParcelableArrayListExtra<Bundle>(MESSAGES)
+            intent.getParcelableArrayListExtra<Bundle>(MESSAGES)
         }
         if (stopping || messages.isNullOrEmpty() || !enterForeground()) {
             finishIfIdle()
@@ -73,10 +81,16 @@ class SmsForwardingService : Service() {
         scope.launch {
             try {
                 withTimeout(150_000) {
-                    val forwarding = (application as PinGlideApplication).smsForwarding
                     messages.forEach { message ->
+                        if (forwarding.intakeSession() != session) return@withTimeout
                         val body = message.getString(BODY) ?: return@forEach
-                        forwarding.forward(body, message.getLong(RECEIVED_AT).takeIf { it > 0 })
+                        forwarding.forward(
+                            body,
+                            message.getLong(RECEIVED_AT).takeIf {
+                                it > 0
+                            },
+                            session
+                        )
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -118,6 +132,8 @@ class SmsForwardingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val INTAKE_PROCESS = "sms_intake_process"
+        const val INTAKE_SESSION = "sms_intake_session"
         const val MESSAGES = "sms_messages"
         const val BODY = "sms_body"
         const val RECEIVED_AT = "sms_received_at"

@@ -45,6 +45,20 @@ enum class AuthorizationState {
     LoggedOut
 }
 
+internal val AuthorizationState.allowsAccountFeedback: Boolean
+    get() = when (this) {
+        AuthorizationState.LoginRequired,
+        AuthorizationState.RecoveryRequired,
+        AuthorizationState.RegistrationRevoked,
+        AuthorizationState.RegistrationClosed,
+        AuthorizationState.LoggedOut -> false
+
+        else -> true
+    }
+
+internal fun CredentialRenewal.canReportAccountFeedback(session: Long): Boolean =
+    isSessionCurrent(session) && state.value.allowsAccountFeedback
+
 internal fun IdentitySnapshot.authorizationFailure(
     loggedOut: Boolean,
     registrationClosed: Boolean
@@ -126,13 +140,34 @@ fun interface RenewalService {
     suspend fun renew(credential: RefreshCredential, operation: RenewalOperation): RenewalReply
 }
 
-enum class RenewalFailure { Uncertain, Unavailable, LoginRequired, RecoveryRequired, Revoked }
+enum class RenewalFailure {
+    Uncertain,
+    Unavailable,
+    CredentialInvalid,
+    CredentialExpired,
+    CredentialRevoked,
+    RefreshReuseDetected,
+    RecoveryRequired,
+    Revoked;
+
+    internal val terminalRefreshState: RefreshState?
+        get() = when (this) {
+            Unavailable, RecoveryRequired -> RefreshState.RecoveryRequired
+
+            CredentialInvalid, CredentialExpired, CredentialRevoked, RefreshReuseDetected ->
+                RefreshState.LoginRequired
+
+            Uncertain, Revoked -> null
+        }
+}
 
 class RenewalServiceException(val failure: RenewalFailure) : Exception("Credential renewal failed")
 
 class AuthorizationException(val outcome: AuthorizationState) :
     Exception("Authorization unavailable")
 
-class AccessExpiredException : Exception("Required access expired")
+open class AccessExpiredException : Exception("Required access expired")
+
+class AccountAccessRejectedException : AccessExpiredException()
 
 class CurrentSenderRevokedException : Exception("Current Sender registration is closed")

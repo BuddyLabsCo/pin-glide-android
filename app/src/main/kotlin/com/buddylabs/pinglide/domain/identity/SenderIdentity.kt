@@ -108,7 +108,9 @@ fun interface LoginService {
     ): SenderIdentity
 }
 
-class IdentityStorageException : Exception("Protected identity is unavailable")
+open class IdentityStorageException : Exception("Protected identity is unavailable")
+
+class AccountSwitchCleanupPendingException : IdentityStorageException()
 
 enum class IdentityAuthorizationFailure {
     InvalidAuthentication,

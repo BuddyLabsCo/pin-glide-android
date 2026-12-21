@@ -1,8 +1,10 @@
 package com.buddylabs.pinglide.domain.forwarding
 
+import com.buddylabs.pinglide.data.storage.loggedOut
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
+import com.buddylabs.pinglide.domain.identity.LogoutStore
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -15,6 +17,7 @@ import java.time.Instant
 
 internal class MessageStore(identity: SenderIdentity) :
     IdentityStore,
+    LogoutStore,
     PairingStore {
     private var authority = IdentitySnapshot(1, identity)
     var beforePairingRead: suspend () -> Unit = {}
@@ -33,6 +36,17 @@ internal class MessageStore(identity: SenderIdentity) :
     }
 
     override suspend fun read(): IdentitySnapshot = authority
+
+    override suspend fun logout(): RefreshCredential? {
+        val credential = authority.identity?.refresh
+        authority = authority.loggedOut()
+        return credential
+    }
+
+    override suspend fun clearAfterAccountSwitch(
+        expectedGeneration: Long,
+        attempt: LoginAttempt
+    ): Boolean = error("Unexpected account switch")
 
     override suspend fun readPairings(): PairingSnapshot {
         beforePairingRead()

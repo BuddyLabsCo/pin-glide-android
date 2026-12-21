@@ -46,7 +46,14 @@ internal class LogoutRaceStore(var snapshot: IdentitySnapshot) :
     override suspend fun clearAfterAccountSwitch(
         expectedGeneration: Long,
         attempt: LoginAttempt
-    ): Boolean = error("Unexpected account switch")
+    ): Boolean {
+        if (snapshot.generation != expectedGeneration) return false
+        return attempt.commit {
+            snapshot =
+                IdentitySnapshot(expectedGeneration + 1, refreshState = RefreshState.LoggedOut)
+            pairingKeys = emptyList()
+        }
+    }
 
     override suspend fun updateRenewal(
         expected: IdentitySnapshot,

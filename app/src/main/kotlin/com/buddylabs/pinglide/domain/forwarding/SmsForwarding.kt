@@ -6,6 +6,8 @@ import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
+import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.withAccessSnapshot
 import com.buddylabs.pinglide.domain.pairing.OwnPairing
 import com.buddylabs.pinglide.domain.pairing.PairingServiceException
 import com.buddylabs.pinglide.domain.pairing.PairingSnapshot
@@ -20,8 +22,28 @@ class SmsForwarding(
     private val permitted: () -> Boolean,
     private val extraction: OtpExtraction
 ) {
-    suspend fun forward(smsText: String, receivedAt: Long?) {
+    val intakeProcessId: String = UUID.randomUUID().toString()
+
+    fun intakeSession(): Long? {
         val session = renewal.sessionGeneration
+        return session.takeIf { permitted() && renewal.isSessionCurrent(it) }
+    }
+
+    suspend fun canIntake(session: Long): Boolean {
+        if (intakeSession() != session) return false
+        return try {
+            val authority = store.readPairings().authority
+            authority.identity?.let { identity ->
+                !authority.refreshState.closesRegistration &&
+                    authority.refreshState != RefreshState.LoggedOut &&
+                    !renewal.isRegistrationClosed(identity) && intakeSession() == session
+            } == true
+        } catch (_: IdentityStorageException) {
+            false
+        }
+    }
+
+    suspend fun forward(smsText: String, receivedAt: Long?, session: Long) {
         try {
             if (!permitted() || !renewal.isSessionCurrent(session)) return
             val origin = store.readPairings()

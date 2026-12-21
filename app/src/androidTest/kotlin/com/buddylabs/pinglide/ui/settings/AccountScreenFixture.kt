@@ -17,12 +17,14 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.domain.identity.AccountNoticeSource
 import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.LogoutStore
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.settings.AppLanguage
@@ -75,6 +77,9 @@ internal class AccountScreenFixture(
                     return responses.receive().getOrThrow()
                 }
 
+                override suspend fun switchAccount(credential: ManagementCredential): Unit =
+                    error("Unexpected account switch")
+
                 override suspend fun logout(credential: RefreshCredential): Unit =
                     error("Unexpected service logout")
             },
@@ -88,7 +93,7 @@ internal class AccountScreenFixture(
                         failOnDisposal = false
                         check(account.state.value.loading)
                         sendFailure()
-                        check(account.state.value.failed)
+                        check(account.state.value.notice?.source == AccountNoticeSource.Profile)
                     }
                 }
             }
