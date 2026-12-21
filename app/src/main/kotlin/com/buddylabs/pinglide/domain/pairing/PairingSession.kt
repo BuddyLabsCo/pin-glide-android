@@ -7,15 +7,17 @@ import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
+import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 enum class PairingHost { Onboarding, Home }
 
-enum class PairingEntryPage { Idle, Scanner, Consent, Progress, Success }
+enum class PairingEntryPage { Idle, Scanner, Consent, Recovery, Progress, Success }
 
 enum class PairingStage { Opening, Identity, Key, Confirm }
 
@@ -44,7 +46,9 @@ data class PairingEntryState(
     val activatedPairingId: String? = null,
     val awaitingRestoration: Boolean = false,
     val restorationNeedsRetry: Boolean = false,
-    val restoredScanGeneration: Long? = null
+    val restoredScanGeneration: Long? = null,
+    val recoveringReceiver: Boolean = false,
+    val recoveryReceiverId: String? = null
 )
 
 class PairingQr(
@@ -216,3 +220,94 @@ internal suspend fun PairingSessionService.watchForSender(
         throw PairingEntryException(PairingEntryProblem.Unavailable)
     }
 }
+
+internal fun PairingEntryState.failed(problem: PairingEntryProblem): PairingEntryState = copy(
+    pending = false,
+    problem = problem,
+    remainingSeconds = if (problem == PairingEntryProblem.Closed) 0 else remainingSeconds,
+    page = if (problem == PairingEntryProblem.Capacity) PairingEntryPage.Idle else page
+)
+
+internal fun PairingEntryState.activated(pairingId: String) = copy(
+    page = PairingEntryPage.Success,
+    pending = false,
+    problem = null,
+    activatedPairingId = pairingId,
+    awaitingRestoration = false
+)
+
+internal fun PairingEntryState.freshScanner() = PairingEntryState(
+    page = PairingEntryPage.Scanner,
+    host = host,
+    recoveringReceiver = recoveringReceiver
+)
+
+internal fun PairingEntryState.consent(
+    alias: String,
+    aliasError: PairingAliasError?,
+    remainingSeconds: Long
+) = copy(
+    page = PairingEntryPage.Consent,
+    pending = false,
+    problem = null,
+    alias = alias,
+    aliasError = aliasError,
+    confirmed = false,
+    remainingSeconds = remainingSeconds
+)
+
+internal suspend fun PairingSessionService.observeSession(
+    renewal: CredentialRenewal,
+    sessionId: String,
+    onRead: suspend (PairingSession) -> Unit,
+    onProblem: (PairingEntryProblem) -> Unit,
+    onLoginRequired: () -> Unit
+) {
+    try {
+        renewal.withAccess(CredentialAccess.Management) { identity ->
+            watchForSender(identity, sessionId, renewal, onRead)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: PairingEntryException) {
+        onProblem(failure.problem)
+    } catch (_: AuthorizationException) {
+        onLoginRequired()
+    } catch (_: IdentityStorageException) {
+        onProblem(PairingEntryProblem.Unavailable)
+    } catch (_: AccessExpiredException) {
+        onProblem(PairingEntryProblem.Unavailable)
+    }
+}
+
+internal suspend fun PairingSession.countdown(clock: Clock, update: (Long) -> Boolean) {
+    while (update(remainingSeconds(clock.instant()))) {
+        delay(250)
+    }
+}
+
+internal fun PairingEntryState.restoredScanner(generation: Long) = PairingEntryState(
+    host = host,
+    restoredScanGeneration = generation,
+    recoveringReceiver = recoveringReceiver
+)
+
+internal fun pairingCapacityReached(count: Int, recoveringReceiver: Boolean = false) =
+    count >= 5 && !recoveringReceiver
+
+internal fun PairingEntryState.returnedToScanner() = copy(
+    page = PairingEntryPage.Scanner,
+    pending = false,
+    problem = null,
+    confirmed = false
+)
+
+internal fun PairingEntryState.restorationFailed() = copy(
+    pending = false,
+    problem = if (page == PairingEntryPage.Progress) {
+        PairingEntryProblem.Unconfirmed
+    } else {
+        PairingEntryProblem.Unavailable
+    },
+    restorationNeedsRetry = true
+)

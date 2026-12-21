@@ -77,7 +77,13 @@ internal fun PairingScannerScreen(
     model: PairingEntryViewModel,
     resumed: Boolean
 ) {
-    val title = stringResource(R.string.pairing_scan_title)
+    val title = stringResource(
+        if (state.recoveringReceiver) {
+            R.string.pairing_recover_receiver
+        } else {
+            R.string.pairing_scan_title
+        }
+    )
     val cancel = stringResource(R.string.pairing_cancel)
     val insets = WindowInsets.safeDrawing
     val colors = MaterialTheme.colorScheme

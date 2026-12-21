@@ -4,6 +4,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
+import com.buddylabs.pinglide.domain.identity.RecoveryBinding
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -18,7 +19,8 @@ import java.time.Instant
 
 internal fun LoginChallenge.toIdentityChallenge(
     purpose: IdentityPurpose,
-    senderId: String? = null
+    senderId: String? = null,
+    recovery: RecoveryBinding? = null
 ): IdentityChallenge {
     if (clientId.isBlank() || contextId.isBlank() || contextId.length > 128 || nonce.isBlank() ||
         discoveryUrl.scheme != "https" || discoveryUrl.host.isNullOrBlank() ||
@@ -39,7 +41,8 @@ internal fun LoginChallenge.toIdentityChallenge(
         expiresAt,
         nonce,
         purpose,
-        senderId
+        senderId,
+        recovery
     )
 }
 

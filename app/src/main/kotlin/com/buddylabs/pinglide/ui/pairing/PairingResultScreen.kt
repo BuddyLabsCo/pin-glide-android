@@ -64,7 +64,9 @@ internal fun PairingResultScreen(
             else -> R.string.pairing_progress_title
         }
     )
-    if (state.problem == PairingEntryProblem.Unavailable) {
+    if (state.problem == PairingEntryProblem.Unavailable ||
+        (state.recoveringReceiver && state.problem != null)
+    ) {
         PairingFailureScreen(state, model::freshScan, onLeave)
         return
     }

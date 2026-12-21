@@ -70,7 +70,7 @@ internal fun PairingRecoveryDestination(
     onBackground: () -> Unit,
     onLeave: () -> Unit
 ) {
-    val uncertain = entry.page == PairingEntryPage.Progress
+    val uncertain = entry.page == PairingEntryPage.Progress && !entry.recoveringReceiver
     if (state.authorization == AuthorizationState.Ready && entry.awaitingRestoration) {
         if (uncertain) {
             PairingScreen(entry, pairing, onLeave)

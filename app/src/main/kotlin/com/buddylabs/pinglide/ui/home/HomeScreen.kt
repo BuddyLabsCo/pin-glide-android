@@ -24,6 +24,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -71,7 +72,8 @@ fun HomeScreen(
     onRestoreSms: () -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
-    highlightedPairingId: String? = null
+    highlightedPairingId: String? = null,
+    onRecover: (() -> Unit)? = null
 ) {
     val readiness = state.readiness(smsGranted)
     val action by home.action.collectAsState()
@@ -173,7 +175,8 @@ fun HomeScreen(
         rememberDuplicateNotice(highlightedPairingId, state.owner),
         now,
         restoration,
-        home::dismissLoginNotice
+        home::dismissLoginNotice,
+        onRecover
     )
     SmsRecoveryNotice(state, smsGranted, smsRecovery, home::dismissSmsFeedback)
     if (selected != null) {
@@ -225,7 +228,8 @@ private fun HomeContent(
     showDuplicateNotice: Boolean,
     now: Instant,
     restoration: RestorationState,
-    onDismissRestoration: () -> Unit
+    onDismissRestoration: () -> Unit,
+    onRecover: (() -> Unit)?
 ) {
     LaunchedEffect(Unit) { headingFocus.requestFocus() }
     val showListProgress = readiness == HomeReadiness.Unknown && state.refreshing &&
@@ -293,6 +297,7 @@ private fun HomeContent(
                     state,
                     onDismissRestoration
                 )
+                RecoverReceiverAction(state, readiness, onRecover, Modifier.align(Alignment.End))
                 if (showAdd) {
                     AddDeviceAction(
                         onAdd,
@@ -303,6 +308,20 @@ private fun HomeContent(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecoverReceiverAction(
+    state: HomeState,
+    readiness: HomeReadiness,
+    onRecover: (() -> Unit)?,
+    modifier: Modifier
+) {
+    if (onRecover != null && state.listed && canAdd(readiness) && !state.hasCachedListFailure) {
+        TextButton(onClick = onRecover, modifier = modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.pairing_recover_receiver))
         }
     }
 }
