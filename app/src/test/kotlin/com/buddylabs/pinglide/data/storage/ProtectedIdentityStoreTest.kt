@@ -2,6 +2,9 @@ package com.buddylabs.pinglide.data.storage
 
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
+import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
@@ -256,6 +259,70 @@ class ProtectedIdentityStoreTest {
                 "pairings"
             ).jsonArray.single().jsonObject.containsKey("key")
         )
+    }
+
+    @Test
+    fun cancelledBrowserLoginPreservesProtectedSenderAndPairingMaterial() = runBlocking {
+        seedPairing()
+        val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
+        renewal.logout(store).await()
+        val original = reopened().read()
+        val protectedBytes = file.readBytes()
+        assertEquals(SenderContext("account", "sender"), original.restoration)
+        assertNull(original.identity)
+        var cancelled = true
+        val restored = testSenderIdentity("account", "sender", "restored")
+        val login = ExplicitLogin(
+            store,
+            {
+                if (cancelled) {
+                    throw IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
+                }
+                "signed-id-token"
+            },
+            { _, senderId, purpose, authorize ->
+                assertEquals("sender", senderId)
+                assertEquals(IdentityPurpose.ExplicitLogin, purpose)
+                assertEquals(
+                    "signed-id-token",
+                    authorize(
+                        IdentityChallenge(
+                            "context",
+                            "client",
+                            "https://example.test/discovery",
+                            "https://example.test",
+                            "2099-01-01T00:00:00Z",
+                            "nonce",
+                            purpose,
+                            senderId
+                        )
+                    )
+                )
+                restored
+            },
+            renewal,
+            { "Phone" }
+        )
+        login.beginRegistration()
+        login.login()
+        assertEquals(LoginState.Cancelled, login.state.value)
+        login.acknowledgeCancellation()
+        assertEquals(LoginState.Entry, login.state.value)
+        assertEquals(original, reopened().read())
+        assertArrayEquals(protectedBytes, file.readBytes())
+
+        cancelled = false
+        login.login()
+        assertEquals(LoginState.FirstDevice, login.state.value)
+        val accepted = checkNotNull(reopened().read().identity)
+        assertEquals(restored.accountId, accepted.accountId)
+        assertEquals(restored.senderId, accepted.senderId)
+        assertEquals(restored.management.token, accepted.management.token)
+        val pairing = reopened().readPairings().items.single()
+        assertEquals("pairing", pairing.pairingId)
+        assertEquals("Office", pairing.alias)
+        assertFalse(pairing.enabled)
+        assertArrayEquals(key, pairing.key)
     }
 
     @Test

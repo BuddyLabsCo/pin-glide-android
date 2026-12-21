@@ -295,7 +295,11 @@ class SenderRevocationTest {
             renewal,
             { challenge ->
                 authorizationContexts += challenge.contextId
-                if (cancelAuthorization) throw IdentityAuthorizationException(cancelled = true)
+                if (cancelAuthorization) {
+                    throw IdentityAuthorizationException(
+                        IdentityAuthorizationFailure.Cancelled
+                    )
+                }
                 if (pauseRetryAuthorization && authorizationContexts.size == 2) {
                     retryAuthorizationStarted.complete(Unit)
                     resumeRetryAuthorization.await()

@@ -107,9 +107,11 @@ class ExplicitLogin(
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
 
-        failure is IdentityAuthorizationException && failure.cancelled -> LoginState.Cancelled
+        failure is IdentityAuthorizationException &&
+            failure.reason == IdentityAuthorizationFailure.Cancelled -> LoginState.Cancelled
 
-        failure is IdentityAuthorizationException && failure.unavailable -> LoginState.Unavailable
+        failure is IdentityAuthorizationException &&
+            failure.reason == IdentityAuthorizationFailure.Unavailable -> LoginState.Unavailable
 
         failure is LoginServiceException && failure.failure == LoginFailure.Unavailable ->
             LoginState.Unavailable

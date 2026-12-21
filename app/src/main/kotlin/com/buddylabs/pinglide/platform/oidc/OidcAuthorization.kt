@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import java.io.Closeable
@@ -66,11 +67,13 @@ internal class OidcAuthorization(
         try {
             val remaining = Duration.between(now(), transaction.expiresAt).toMillis()
             withTimeoutOrNull(remaining) { authorize(current) }
-                ?: throw IdentityAuthorizationException(unavailable = true)
+                ?: throw IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: IdentityAuthorizationException) {
             throw failure
+        } catch (_: IOException) {
+            throw IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
         } catch (_: Exception) {
             throw IdentityAuthorizationException()
         } finally {
@@ -89,7 +92,9 @@ internal class OidcAuthorization(
             configuration.authorizationEndpoint.toString(),
             configuration.tokenEndpoint.toString()
         )
-        if (!now().isBefore(transaction.expiresAt)) throw IdentityAuthorizationException()
+        if (!now().isBefore(transaction.expiresAt)) {
+            throw IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
+        }
         val request = authorizationRequest(transaction, configuration)
         browser(request).use { session ->
             current.browserIntent = session.intent
@@ -128,14 +133,16 @@ internal class OidcAuthorization(
                 it.activity != null && !it.code.isCompleted
         } ?: return
         current.activity = WeakReference(activity)
-        current.code.completeExceptionally(IdentityAuthorizationException(cancelled = true))
+        current.code.completeExceptionally(
+            IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
+        )
     }
 
     fun browserClosed(id: String?, activity: Activity) {
         pending?.takeIf {
             it.id == id && it.activity?.get() === activity
         }?.code?.completeExceptionally(
-            IdentityAuthorizationException(cancelled = true)
+            IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
         )
     }
 
@@ -179,9 +186,7 @@ private suspend fun discoverConfiguration(
         { configuration, failure ->
             if (continuation.isActive) {
                 if (configuration == null || failure != null) {
-                    continuation.resumeWithException(
-                        IdentityAuthorizationException(unavailable = true)
-                    )
+                    continuation.resumeWithException(IOException("OIDC discovery did not complete"))
                 } else {
                     continuation.resume(configuration)
                 }

@@ -49,7 +49,13 @@ class SenderRestoration(
         } catch (failure: IdentityAuthorizationException) {
             finish(
                 current,
-                if (failure.cancelled) RestorationState.Cancelled else RestorationState.Error
+                if (failure.reason ==
+                    IdentityAuthorizationFailure.Cancelled
+                ) {
+                    RestorationState.Cancelled
+                } else {
+                    RestorationState.Error
+                }
             )
         } catch (_: Exception) {
             finish(current, RestorationState.Error)

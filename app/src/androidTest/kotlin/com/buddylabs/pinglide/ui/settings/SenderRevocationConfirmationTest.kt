@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
@@ -150,7 +151,9 @@ class SenderRevocationConfirmationTest {
             compose.renderRevocationInventory(
                 scope,
                 AppLanguage.English,
-                authorization = { throw IdentityAuthorizationException(cancelled = true) }
+                authorization = {
+                    throw IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
+                }
             )
             val revoke = compose.onNodeWithContentDescription("Revoke Pixel 9")
             revoke.performScrollTo().performClick()
@@ -224,7 +227,11 @@ class SenderRevocationConfirmationTest {
             AppLanguage.SimplifiedChinese,
             authorization = {
                 attempts++
-                if (attempts == 1) throw IdentityAuthorizationException(cancelled = true)
+                if (attempts ==
+                    1
+                ) {
+                    throw IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
+                }
                 proof.await()
             },
             service = { _, senderId, code ->

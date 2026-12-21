@@ -58,6 +58,7 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.domain.settings.SetupProgress
 import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.assertSingleNativeToast
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.captureUiEvidence
 import com.buddylabs.pinglide.ui.components.uiEvidenceEnabled
@@ -168,12 +169,14 @@ class PairingConsentNavigationTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText(loading).assertIsDisplayed()
         captureSettledUiEvidence("login-loading-$suffix.png", compose.onRoot())
-        compose.runOnIdle { login.value = LoginState.Cancelled }
+        compose.assertSingleNativeToast(if (chinese) "登录取消" else "Sign-in cancelled") {
+            completeLogin(login, LoginState.Cancelled)
+        }
         entry.performScrollTo().assertIsDisplayed()
-        compose.runOnIdle { assertEquals(LoginState.Entry, login.value) }
         failure.assertDoesNotExist()
         signIn.performScrollTo().performClick()
-        compose.runOnIdle { login.value = LoginState.Unavailable }
+        compose.onNodeWithText(loading).performScrollTo().assertIsDisplayed()
+        completeLogin(login, LoginState.Unavailable)
         failure.performScrollTo().assertIsDisplayed()
         retry.performScrollTo().assertIsDisplayed()
         assertTrue(retry.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
@@ -181,10 +184,20 @@ class PairingConsentNavigationTest {
         retry.assertIsDisplayed()
         captureSettledUiEvidence("login-failure-$suffix.png", compose.onRoot())
         retry.performClick()
-        compose.runOnIdle { login.value = LoginState.FirstDevice }
+        compose.onNodeWithText(loading).performScrollTo().assertIsDisplayed()
+        completeLogin(login, LoginState.FirstDevice)
+        compose.onNodeWithContentDescription(if (chinese) "第 4 步，共 4 步" else "Step 4 of 4")
+            .assertExists()
         compose.onNodeWithText(if (chinese) "扫描二维码" else "Scan QR code")
             .performScrollTo().assertIsDisplayed()
         entry.assertDoesNotExist()
+    }
+
+    private fun completeLogin(login: MutableState<LoginState>, result: LoginState) {
+        compose.runOnIdle {
+            assertEquals(LoginState.Loading, login.value)
+            login.value = result
+        }
     }
 
     @Test
@@ -346,11 +359,13 @@ class PairingConsentNavigationTest {
         fontScale: Float,
         login: MutableState<LoginState> = mutableStateOf(LoginState.FirstDevice)
     ) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.uiAutomation.grantRuntimePermission(
-            instrumentation.targetContext.packageName,
-            Manifest.permission.CAMERA
-        )
+        if (login.value == LoginState.FirstDevice) {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName,
+                Manifest.permission.CAMERA
+            )
+        }
         configureWindow()
         val activity = compose.activity
         compose.setContent {
