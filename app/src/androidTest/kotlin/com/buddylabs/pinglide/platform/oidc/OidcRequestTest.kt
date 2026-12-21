@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.AuthorizationServiceDiscovery
 import net.openid.appauth.TokenRequest
@@ -144,12 +145,14 @@ class OidcRequestTest {
     fun discoveryFailureIsUnavailableAndAllowsFreshAuthorization() = runTest {
         val fixture = Fixture(this)
         fixture.failDiscovery = true
-        val request = fixture.request()
-        val failure = request.await().exceptionOrNull() as IdentityAuthorizationException
-        assertEquals(IdentityAuthorizationFailure.Unavailable, failure.reason)
-        assertEquals(0, fixture.hostCount)
-        assertTrue(fixture.exchanges.isEmpty())
-        fixture.succeed(fixture.begin())
+        fixture.assertDiscoveryUnavailableAndRetry(fixture.request())
+    }
+
+    @Test
+    fun challengeExpiryDuringDiscoveryIsUnavailableBeforeScheduledTimeout() = runTest {
+        val fixture = Fixture(this)
+        fixture.discoveryClockAdvanceMillis = 1000
+        fixture.assertDiscoveryUnavailableAndRetry(fixture.request(lifetimeMillis = 1000))
     }
 
     @Test
@@ -214,7 +217,8 @@ class OidcRequestTest {
         var nextToken: String? = null
         var nextFailure: ExchangeFailure? = null
         var failDiscovery = false
-        val hostCount get() = hosts.size
+        var discoveryClockAdvanceMillis = 0L
+        private var clockOffsetMillis = 0L
         private val client = OkHttpClient()
         private val transport = OidcTokenExchange(
             Call.Factory { request ->
@@ -251,21 +255,29 @@ class OidcRequestTest {
             }
         )
         val authorization = OidcAuthorization(
-            discover = {
+            fetchDiscovery = { uri, callback ->
+                assertEquals("https://id.example/discovery", uri.toString())
+                clockOffsetMillis += discoveryClockAdvanceMillis
+                discoveryClockAdvanceMillis = 0
                 if (failDiscovery) {
                     failDiscovery = false
-                    throw IOException("Discovery failed")
-                }
-                AuthorizationServiceConfiguration(
-                    AuthorizationServiceDiscovery(
-                        JSONObject(
-                            """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
-                        "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
-                        "response_types_supported":["code"],"subject_types_supported":["public"],
-                        "id_token_signing_alg_values_supported":["RS256"]}"""
+                    callback.onFetchConfigurationCompleted(
+                        null,
+                        AuthorizationException.GeneralErrors.NETWORK_ERROR
+                    )
+                } else {
+                    val configuration = AuthorizationServiceConfiguration(
+                        AuthorizationServiceDiscovery(
+                            JSONObject(
+                                """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
+                            "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
+                            "response_types_supported":["code"],"subject_types_supported":["public"],
+                            "id_token_signing_alg_values_supported":["RS256"]}"""
+                            )
                         )
                     )
-                )
+                    callback.onFetchConfigurationCompleted(configuration, null)
+                }
             },
             browser = { request ->
                 OidcBrowserSession(Intent(Intent.ACTION_VIEW, request.toUri())) { closedSessions++ }
@@ -324,6 +336,16 @@ class OidcRequestTest {
             assertEquals(token(), attempt.result.await().getOrThrow())
         }
 
+        suspend fun assertDiscoveryUnavailableAndRetry(request: Deferred<Result<String>>) {
+            assertTrue(request.isCompleted)
+            assertEquals(0L, scope.testScheduler.currentTime)
+            val failure = request.await().exceptionOrNull() as IdentityAuthorizationException
+            assertEquals(IdentityAuthorizationFailure.Unavailable, failure.reason)
+            assertTrue(hosts.isEmpty())
+            assertTrue(exchanges.isEmpty())
+            succeed(begin())
+        }
+
         suspend fun assertFailure(
             attempt: Attempt,
             reason: IdentityAuthorizationFailure,
@@ -356,7 +378,8 @@ class OidcRequestTest {
             return "eyJhbGciOiJSUzI1NiJ9.$payload.c2lnbmF0dXJl"
         }
 
-        private fun now(): Instant = start.plusMillis(scope.testScheduler.currentTime)
+        private fun now(): Instant =
+            start.plusMillis(scope.testScheduler.currentTime + clockOffsetMillis)
     }
 
     private class TimeoutBody : ResponseBody() {

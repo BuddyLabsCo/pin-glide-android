@@ -31,13 +31,14 @@ import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
+import net.openid.appauth.AuthorizationServiceConfiguration.RetrieveConfigurationCallback
 import net.openid.appauth.ResponseTypeValues
 import net.openid.appauth.TokenRequest
 import net.openid.appauth.connectivity.ConnectionBuilder
 import okhttp3.Call
 
 internal class OidcAuthorization(
-    private val discover: suspend (IdentityChallenge) -> AuthorizationServiceConfiguration,
+    private val fetchDiscovery: (Uri, RetrieveConfigurationCallback) -> Unit,
     private val browser: (AuthorizationRequest) -> OidcBrowserSession,
     private val launchHost: (String) -> Unit,
     private val exchange: suspend (TokenRequest) -> String?,
@@ -45,7 +46,9 @@ internal class OidcAuthorization(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
 ) : ChallengeAuthorization {
     constructor(context: Context, client: Call.Factory) : this(
-        ::discoverConfiguration,
+        { uri, callback ->
+            AuthorizationServiceConfiguration.fetchFromUrl(uri, callback, httpsConnections)
+        },
         { openBrowser(context, it) },
         { context.startActivity(browserActivityIntent(context, it)) },
         OidcTokenExchange(client)::exchange
@@ -86,15 +89,13 @@ internal class OidcAuthorization(
 
     private suspend fun authorize(current: Pending): String {
         val transaction = current.transaction
-        val configuration = discover(transaction.challenge)
+        val configuration = discoverConfiguration(transaction.challenge, fetchDiscovery)
         transaction.validateDiscovery(
             configuration.discoveryDoc?.issuer,
             configuration.authorizationEndpoint.toString(),
             configuration.tokenEndpoint.toString()
         )
-        if (!now().isBefore(transaction.expiresAt)) {
-            throw IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
-        }
+        transaction.requireUnexpired(now())
         val request = authorizationRequest(transaction, configuration)
         browser(request).use { session ->
             current.browserIntent = session.intent
@@ -179,21 +180,18 @@ private val httpsConnections = ConnectionBuilder { uri ->
 }
 
 private suspend fun discoverConfiguration(
-    challenge: IdentityChallenge
+    challenge: IdentityChallenge,
+    fetch: (Uri, RetrieveConfigurationCallback) -> Unit
 ): AuthorizationServiceConfiguration = suspendCancellableCoroutine { continuation ->
-    AuthorizationServiceConfiguration.fetchFromUrl(
-        Uri.parse(challenge.discoveryUrl),
-        { configuration, failure ->
-            if (continuation.isActive) {
-                if (configuration == null || failure != null) {
-                    continuation.resumeWithException(IOException("OIDC discovery did not complete"))
-                } else {
-                    continuation.resume(configuration)
-                }
+    fetch(Uri.parse(challenge.discoveryUrl)) { configuration, failure ->
+        if (continuation.isActive) {
+            if (configuration == null || failure != null) {
+                continuation.resumeWithException(IOException("OIDC discovery did not complete"))
+            } else {
+                continuation.resume(configuration)
             }
-        },
-        httpsConnections
-    )
+        }
+    }
 }
 
 // Only the browser URL crosses the activity boundary. AppAuth's management activity serializes

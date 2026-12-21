@@ -1,6 +1,7 @@
 ﻿package com.buddylabs.pinglide.platform.oidc
 
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import java.time.Instant
@@ -51,9 +52,10 @@ class OidcTransactionTest {
         )
         for (callback in invalidCallbacks) {
             val transaction = OidcTransaction(challenge)
-            assertThrows(IdentityAuthorizationException::class.java) {
+            val failure = assertThrows(IdentityAuthorizationException::class.java) {
                 transaction.consumeCallback(callback.replace("STATE", transaction.state), now)
             }
+            assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, failure.reason)
             assertNull(transaction.consumeCallback(redirect(transaction), now))
         }
     }
@@ -68,32 +70,44 @@ class OidcTransactionTest {
     @Test
     fun expiryAndCancellationRejectLaterCallbacksAndTokens() {
         val expired = OidcTransaction(challenge)
-        assertThrows(IdentityAuthorizationException::class.java) {
+        assertNull(
+            expired.consumeCallback("$OIDC_REDIRECT?state=other&code=code", expired.expiresAt)
+        )
+        val callbackFailure = assertThrows(IdentityAuthorizationException::class.java) {
             expired.consumeCallback(redirect(expired), expired.expiresAt)
         }
+        assertEquals(IdentityAuthorizationFailure.Unavailable, callbackFailure.reason)
         assertNull(expired.consumeCallback(redirect(expired), now))
 
         val cancelled = OidcTransaction(challenge)
         cancelled.close()
         assertNull(cancelled.consumeCallback(redirect(cancelled), now))
-        assertThrows(IdentityAuthorizationException::class.java) {
-            cancelled.acceptToken(token("nonce"), now)
+        val cancelledFailure = assertThrows(IdentityAuthorizationException::class.java) {
+            cancelled.acceptToken(token("nonce"), cancelled.expiresAt)
         }
+        assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, cancelledFailure.reason)
 
         val exchanging = OidcTransaction(challenge)
         exchanging.consumeCallback(redirect(exchanging), now)
-        assertThrows(IdentityAuthorizationException::class.java) {
-            exchanging.acceptToken(token("nonce"), exchanging.expiresAt)
+        val validToken = token("nonce", expiry = exchanging.expiresAt.plusSeconds(1))
+        val tokenFailure = assertThrows(IdentityAuthorizationException::class.java) {
+            exchanging.acceptToken(validToken, exchanging.expiresAt)
         }
+        assertEquals(IdentityAuthorizationFailure.Unavailable, tokenFailure.reason)
+        val replayFailure = assertThrows(IdentityAuthorizationException::class.java) {
+            exchanging.acceptToken(validToken, now)
+        }
+        assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, replayFailure.reason)
     }
 
     @Test
     fun tokenMustCarryTheChallengeNonceAndCannotBeAcceptedTwice() {
         val wrongNonce = OidcTransaction(challenge)
         wrongNonce.consumeCallback(redirect(wrongNonce), now)
-        assertThrows(IdentityAuthorizationException::class.java) {
+        val failure = assertThrows(IdentityAuthorizationException::class.java) {
             wrongNonce.acceptToken(token("other"), now)
         }
+        assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, failure.reason)
         assertThrows(IdentityAuthorizationException::class.java) {
             wrongNonce.acceptToken(token("nonce"), now)
         }
@@ -120,9 +134,10 @@ class OidcTransactionTest {
         for (idToken in invalid) {
             val transaction = OidcTransaction(challenge)
             transaction.consumeCallback(redirect(transaction), now)
-            assertThrows(IdentityAuthorizationException::class.java) {
+            val failure = assertThrows(IdentityAuthorizationException::class.java) {
                 transaction.acceptToken(idToken, now)
             }
+            assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, failure.reason)
             assertThrows(IdentityAuthorizationException::class.java) {
                 transaction.acceptToken(token("nonce"), now)
             }
