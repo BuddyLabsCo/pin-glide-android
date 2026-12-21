@@ -4,6 +4,7 @@ import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.LoginFailure
@@ -51,7 +52,7 @@ class ExplicitLoginRaceTest {
             val committed = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val pausedStore = pauseAfterAccept(committed, release)
-            val login = preparedLogin(pausedStore, renewal) { _, _, _ -> renewed }
+            val login = preparedLogin(pausedStore, renewal) { _, _, _, _ -> renewed }
             val request = async { login.login() }
             committed.await()
             assertEquals("renewed-management", reopened().read().identity?.management?.token)
@@ -82,9 +83,9 @@ class ExplicitLoginRaceTest {
             val committed = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val pausedStore = pauseAfterAccept(committed, release)
-            val first = preparedLogin(pausedStore, renewal) { _, _, _ -> renewed }
+            val first = preparedLogin(pausedStore, renewal) { _, _, _, _ -> renewed }
             var secondCalls = 0
-            val second = preparedLogin(store, renewal) { _, _, _ ->
+            val second = preparedLogin(store, renewal) { _, _, _, _ ->
                 secondCalls++
                 old
             }
@@ -126,8 +127,9 @@ class ExplicitLoginRaceTest {
                     authorizations++
                     "first-token"
                 },
-                { _, _, authorize ->
+                { _, _, purpose, authorize ->
                     serviceCalls++
+                    assertEquals(IdentityPurpose.ExplicitLogin, purpose)
                     authorize(challenge())
                     completions++
                     old
@@ -136,7 +138,7 @@ class ExplicitLoginRaceTest {
                 { "Phone" }
             )
             first.beginRegistration()
-            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
+            val second = preparedLogin(store, renewal) { _, _, _, _ -> renewed }
             val request = async { first.login() }
             entered.await()
             second.login()
@@ -158,11 +160,11 @@ class ExplicitLoginRaceTest {
             val release = CompletableDeferred<Unit>()
             var pauseNextRead = false
             val pausedStore = pauseRead(entered, release) { pauseNextRead }
-            val first = preparedLogin(pausedStore, renewal) { _, _, _ ->
+            val first = preparedLogin(pausedStore, renewal) { _, _, _, _ ->
                 pauseNextRead = true
                 throw LoginServiceException(LoginFailure.SenderUnavailable)
             }
-            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
+            val second = preparedLogin(store, renewal) { _, _, _, _ -> renewed }
             val request = async { first.login() }
             entered.await()
             second.login()
@@ -183,12 +185,12 @@ class ExplicitLoginRaceTest {
             val releaseCommit = CompletableDeferred<Unit>()
             var pauseNextRead = false
             val pausedStore = pauseRead(entered, release) { pauseNextRead }
-            val first = preparedLogin(pausedStore, renewal) { _, _, _ ->
+            val first = preparedLogin(pausedStore, renewal) { _, _, _, _ ->
                 pauseNextRead = true
                 throw LoginServiceException(LoginFailure.SenderUnavailable)
             }
             val second =
-                preparedLogin(pauseAfterAccept(committed, releaseCommit), renewal) { _, _, _ ->
+                preparedLogin(pauseAfterAccept(committed, releaseCommit), renewal) { _, _, _, _ ->
                     renewed
                 }
             val firstRequest = async { first.login() }
@@ -211,12 +213,12 @@ class ExplicitLoginRaceTest {
             val renewal = loggedOutRenewal(this)
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            val first = preparedLogin(store, renewal) { _, _, _ ->
+            val first = preparedLogin(store, renewal) { _, _, _, _ ->
                 entered.complete(Unit)
                 release.await()
                 throw LoginServiceException(LoginFailure.RegistrationRevoked)
             }
-            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
+            val second = preparedLogin(store, renewal) { _, _, _, _ -> renewed }
             val request = async { first.login() }
             entered.await()
             second.login()
@@ -236,7 +238,7 @@ class ExplicitLoginRaceTest {
             val secondEntered = CompletableDeferred<Unit>()
             val secondRelease = CompletableDeferred<Unit>()
             var calls = 0
-            val login = preparedLogin(store, renewal) { _, _, _ ->
+            val login = preparedLogin(store, renewal) { _, _, _, _ ->
                 if (++calls == 1) {
                     firstEntered.complete(Unit)
                     firstRelease.await()
@@ -323,6 +325,7 @@ class ExplicitLoginRaceTest {
         "https://example.test/discovery",
         "https://example.test",
         "2099-01-01T00:00:00Z",
-        "nonce"
+        "nonce",
+        IdentityPurpose.ExplicitLogin
     )
 }

@@ -116,7 +116,7 @@ class ExplicitLogin(
         val name = senderName()
         requireCurrent(original, current, expectedSession)
         val identity = try {
-            service.login(name, senderId = retained?.senderId) { challenge ->
+            service.login(name, retained?.senderId, IdentityPurpose.ExplicitLogin) { challenge ->
                 requireCurrent(original, current, expectedSession)
                 authorization.authorize(challenge).also {
                     requireCurrent(original, current, expectedSession)

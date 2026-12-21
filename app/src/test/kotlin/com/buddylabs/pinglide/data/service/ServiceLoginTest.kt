@@ -1,5 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginFailure
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import kotlinx.coroutines.runBlocking
@@ -9,6 +11,8 @@ import mockwebserver3.MockWebServer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServiceLoginTest {
@@ -52,12 +56,14 @@ class ServiceLoginTest {
             val identity = ServiceLogin(
                 server.url("/").toString(),
                 OkHttpClient()
-            ).login("Pixel", null) {
+            ).login("Pixel", null, IdentityPurpose.ExplicitLogin) {
                 challengeContext = it.contextId
                 assertEquals("https://id.example", it.issuer)
                 assertEquals("nonce", it.nonce)
                 assertEquals("pin-glide", it.clientId)
                 assertEquals("2030-01-01T00:05:00Z", it.expiresAt)
+                assertNull(it.senderId)
+                assertEquals(IdentityPurpose.ExplicitLogin, it.purpose)
                 "signed-id-token"
             }
 
@@ -80,6 +86,39 @@ class ServiceLoginTest {
     }
 
     @Test
+    fun cancelledExplicitLoginAndRestorationKeepDistinctPurposeWithSameSender() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val challenge =
+                MockResponse.Builder().code(200)
+                    .addHeader("Content-Type", "application/json")
+                    .body(
+                        """{"clientId":"client","contextId":"restore-context",
+                            "discoveryUrl":"https://id.example/discovery",
+                            "expiresAt":"2030-01-01T00:05:00Z","issuer":"https://id.example",
+                            "nonce":"restore-nonce"}"""
+                    ).build()
+            val service = ServiceLogin(server.url("/").toString(), OkHttpClient())
+            for (purpose in listOf(
+                IdentityPurpose.ExplicitLogin,
+                IdentityPurpose.SenderRestoration
+            )) {
+                server.enqueue(challenge)
+                val failure = runCatching {
+                    service.login("Pixel", "retained", purpose) {
+                        assertEquals("retained", it.senderId)
+                        assertEquals("restore-context", it.contextId)
+                        assertEquals(purpose, it.purpose)
+                        throw IdentityAuthorizationException(cancelled = true)
+                    }
+                }.exceptionOrNull()
+                assertTrue((failure as IdentityAuthorizationException).cancelled)
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
     fun malformedChallengeNeverInvokesAuthorizationOrLeaksTransportError() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -94,7 +133,10 @@ class ServiceLoginTest {
                     ).build()
             )
             val failure = runCatching {
-                ServiceLogin(server.url("/").toString(), OkHttpClient()).login("Pixel", null) {
+                ServiceLogin(
+                    server.url("/").toString(),
+                    OkHttpClient()
+                ).login("Pixel", null, IdentityPurpose.ExplicitLogin) {
                     error("Malformed challenge cannot authorize")
                 }
             }.exceptionOrNull()

@@ -47,6 +47,8 @@ data class IdentitySnapshot(
 @Serializable
 data class SenderContext(val accountId: String, val senderId: String)
 
+enum class IdentityPurpose { ExplicitLogin, SenderRestoration, OwnerAuthentication }
+
 class IdentityChallenge(
     val contextId: String,
     val clientId: String,
@@ -54,7 +56,8 @@ class IdentityChallenge(
     val issuer: String,
     val expiresAt: String,
     val nonce: String,
-    val fresh: Boolean = false
+    val purpose: IdentityPurpose,
+    val senderId: String? = null
 )
 
 fun interface ChallengeAuthorization {
@@ -100,6 +103,7 @@ fun interface LoginService {
     suspend fun login(
         deviceName: String,
         senderId: String?,
+        purpose: IdentityPurpose,
         authorize: suspend (IdentityChallenge) -> String
     ): SenderIdentity
 }

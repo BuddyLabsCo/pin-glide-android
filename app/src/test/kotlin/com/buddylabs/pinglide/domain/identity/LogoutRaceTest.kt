@@ -1,10 +1,8 @@
 package com.buddylabs.pinglide.domain.identity
 
-import com.buddylabs.pinglide.data.storage.loggedOut
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -19,6 +17,49 @@ import org.junit.Test
 
 class LogoutRaceTest {
     @Test
+    fun sameSenderLoginAndRestorationCarryTheirInitiatingPurpose() = withSession {
+        val seen = mutableListOf<Pair<IdentityPurpose, String?>>()
+        val authorization = ChallengeAuthorization {
+            seen += it.purpose to it.senderId
+            throw IdentityAuthorizationException(cancelled = true)
+        }
+        val service = LoginService { _, senderId, purpose, authorize ->
+            authorize(
+                IdentityChallenge(
+                    "context",
+                    "client",
+                    "https://id.example/discovery",
+                    "https://id.example",
+                    now.plusSeconds(300).toString(),
+                    "nonce",
+                    purpose,
+                    senderId
+                )
+            )
+            error("Cancelled browser cannot complete login")
+        }
+        store.snapshot = store.snapshot.copy(refreshState = RefreshState.LoginRequired)
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val restoration =
+            SenderRestoration(store, authorization, service, renewal, { "Phone" }, clock)
+        restoration.restore()
+        assertEquals(RestorationState.Cancelled, restoration.state.value)
+
+        renewal.logout(store).await()
+        val login = ExplicitLogin(store, authorization, service, renewal, { "Phone" }, clock)
+        login.beginRegistration()
+        login.login()
+        assertEquals(LoginState.Entry, login.state.value)
+        assertEquals(
+            listOf(
+                IdentityPurpose.SenderRestoration to "sender",
+                IdentityPurpose.ExplicitLogin to "sender"
+            ),
+            seen
+        )
+    }
+
+    @Test
     fun ownerChallengePrecedesIdTokenAuthorizationAndSubmission() = withSession {
         val events = mutableListOf<String>()
         val inventory = AccountSenders(
@@ -32,6 +73,7 @@ class LogoutRaceTest {
             inventory,
             renewal,
             ChallengeAuthorization {
+                assertEquals(IdentityPurpose.OwnerAuthentication, it.purpose)
                 events += "authorize:${it.contextId}"
                 "signed-id-token"
             },
@@ -49,7 +91,7 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    fresh = true
+                    purpose = IdentityPurpose.OwnerAuthentication
                 )
             }
         )
@@ -93,7 +135,7 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    fresh = true
+                    purpose = IdentityPurpose.OwnerAuthentication
                 )
             }
         )
@@ -139,7 +181,7 @@ class LogoutRaceTest {
 
     @Test
     fun pendingSelfRevocationRetainsProofButLogoutStillWins() = withSession {
-        val paused = Pause()
+        val paused = LogoutRacePause()
         store.readPause = paused
         val confirmation = scope.async(start = CoroutineStart.UNDISPATCHED) {
             renewal.confirmSelfRevocation(identity, renewal.sessionGeneration)
@@ -242,7 +284,7 @@ class LogoutRaceTest {
 
     @Test
     fun logoutDuringRevocationReadPreservesRestorationAndWelcome() = withSession {
-        val paused = Pause()
+        val paused = LogoutRacePause()
         store.readPause = paused
         val rejection = scope.async(start = CoroutineStart.UNDISPATCHED) {
             runCatching { renewal.rejectAccess(identity, RefreshState.RegistrationRevoked) }
@@ -260,7 +302,7 @@ class LogoutRaceTest {
 
     @Test
     fun logoutBeforeRevocationCommitPreservesRestorationAndWelcome() = withSession {
-        val paused = Pause()
+        val paused = LogoutRacePause()
         store.writePause = paused
         val rejection = scope.async(start = CoroutineStart.UNDISPATCHED) {
             runCatching { renewal.rejectAccess(identity, RefreshState.RegistrationRevoked) }
@@ -280,7 +322,7 @@ class LogoutRaceTest {
     fun immediateSetupDuringFailedLogoutStaysOnWelcomeUntilRetrySucceeds() = withSession {
         val login = login()
         login.restore()
-        val paused = Pause()
+        val paused = LogoutRacePause()
         store.logoutPause = paused
         store.failLogout = true
         val local = renewal.logout(store)
@@ -311,11 +353,11 @@ class LogoutRaceTest {
     fun logoutInvalidatesLoginAlreadyWaitingToCommit() = withSession {
         renewal.logout(store).await()
         val login = login(identity).also { it.beginRegistration() }
-        val pending = Pause()
+        val pending = LogoutRacePause()
         store.writePause = pending
         val request = scope.async(start = CoroutineStart.UNDISPATCHED) { login.login() }
         pending.entered.await()
-        val logout = Pause()
+        val logout = LogoutRacePause()
         store.logoutPause = logout
         val local = renewal.logout(store)
         logout.entered.await()
@@ -334,7 +376,7 @@ class LogoutRaceTest {
         renewal.logout(store).await()
         val first = login(identity).also { it.beginRegistration() }
         val second = login(identity).also { it.beginRegistration() }
-        val pending = Pause()
+        val pending = LogoutRacePause()
         store.writePause = pending
         val request = scope.async(start = CoroutineStart.UNDISPATCHED) { first.login() }
         pending.entered.await()
@@ -349,7 +391,7 @@ class LogoutRaceTest {
 
     @Test
     fun logoutCancelsRenewalWaitingToCommit() = withSession {
-        val pending = Pause()
+        val pending = LogoutRacePause()
         renew = RenewalService { _, operation ->
             store.writePause = pending
             val replacement = SenderIdentity(
@@ -392,7 +434,7 @@ class LogoutRaceTest {
             UploadCredential("upload", now.plusSeconds(3_600).toString()),
             RefreshCredential("refresh", now.plusSeconds(86_400).toString())
         )
-        val store = MemoryStore(IdentitySnapshot(generation = 1, identity = identity))
+        val store = LogoutRaceStore(IdentitySnapshot(generation = 1, identity = identity))
         var renew = RenewalService { _, _ -> error("Unexpected renewal") }
         val renewal = CredentialRenewal(
             store,
@@ -404,7 +446,7 @@ class LogoutRaceTest {
         fun login(reply: SenderIdentity? = null) = ExplicitLogin(
             store,
             ChallengeAuthorization { error("Unexpected authorization") },
-            LoginService { _, _, _ -> reply ?: error("Unexpected login") },
+            LoginService { _, _, _, _ -> reply ?: error("Unexpected login") },
             renewal,
             { "Phone" },
             Clock.fixed(now, ZoneOffset.UTC)
@@ -421,79 +463,6 @@ class LogoutRaceTest {
             val restarted = login()
             restarted.restore()
             assertEquals(LoginState.Welcome, restarted.state.value)
-        }
-    }
-
-    private class Pause {
-        val entered = CompletableDeferred<Unit>()
-        val resume = CompletableDeferred<Unit>()
-
-        suspend fun await() {
-            entered.complete(Unit)
-            resume.await()
-        }
-    }
-
-    private class MemoryStore(var snapshot: IdentitySnapshot) :
-        IdentityStore,
-        LogoutStore {
-        var readPause: Pause? = null
-        var writePause: Pause? = null
-        var logoutPause: Pause? = null
-        var failLogout = false
-        var failReads = 0
-        var pairingKeys = listOf("pairing-key")
-        var loginCommits = 0
-
-        override suspend fun read(): IdentitySnapshot {
-            if (failReads > 0) {
-                failReads--
-                throw IdentityStorageException()
-            }
-            val current = snapshot
-            readPause?.also { readPause = null }?.await()
-            return current
-        }
-
-        override suspend fun logout(): RefreshCredential? {
-            logoutPause?.also { logoutPause = null }?.await()
-            if (failLogout) throw IdentityStorageException()
-            if (snapshot.refreshState.closesRegistration) return null
-            val credential = snapshot.identity?.refresh
-            snapshot = snapshot.loggedOut()
-            return credential
-        }
-
-        override suspend fun clearAfterAccountSwitch(
-            expectedGeneration: Long,
-            attempt: LoginAttempt
-        ): Boolean = error("Unexpected account switch")
-
-        override suspend fun updateRenewal(
-            expected: IdentitySnapshot,
-            replacement: IdentitySnapshot,
-            attempt: LoginAttempt
-        ): Boolean {
-            if (snapshot != expected) return false
-            writePause?.also { writePause = null }?.await()
-            return attempt.commit {
-                snapshot = replacement
-                if (replacement.refreshState.closesRegistration) pairingKeys = emptyList()
-            }
-        }
-
-        override suspend fun accept(
-            expectedGeneration: Long,
-            identity: SenderIdentity,
-            attempt: LoginAttempt
-        ): Boolean {
-            if (snapshot.generation != expectedGeneration) return false
-            return updateRenewal(
-                snapshot,
-                IdentitySnapshot(expectedGeneration + 1, identity),
-                attempt
-            )
-                .also { if (it) loginCommits++ }
         }
     }
 }

@@ -219,6 +219,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.appauth)
     implementation(
         files(rootProject.layout.buildDirectory.file("dependencies/qq/open_sdk_3.5.19_lite.jar")) {
             builtBy(rootProject.tasks.named("downloadQqSdk"))

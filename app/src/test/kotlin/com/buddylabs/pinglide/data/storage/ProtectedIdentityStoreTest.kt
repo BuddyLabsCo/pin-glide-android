@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.data.storage
 
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
@@ -178,8 +179,9 @@ class ProtectedIdentityStoreTest {
         val restoration = SenderRestoration(
             store,
             { error("Unexpected authorization") },
-            { _, senderId, _ ->
+            { _, senderId, purpose, _ ->
                 assertEquals("sender", senderId)
+                assertEquals(IdentityPurpose.SenderRestoration, purpose)
                 testSenderIdentity("account", "sender", "restored")
             },
             renewal,
@@ -281,7 +283,8 @@ class ProtectedIdentityStoreTest {
             val login = ExplicitLogin(
                 store,
                 { error("Unexpected authorization") },
-                { _, senderId, _ ->
+                { _, senderId, purpose, _ ->
+                    assertEquals(IdentityPurpose.ExplicitLogin, purpose)
                     val next = replacement
                     if (next == null) {
                         assertEquals("sender", senderId)
