@@ -84,7 +84,7 @@ class ExplicitLogin(
         mutableState.value = LoginState.Loading
         try {
             val name = senderName()
-            val code = authorization.authorize(
+            val result = authorization.authorize(
                 OwnerAuthorizationRequest(
                     purpose = AuthorizationPurpose.Login,
                     contextBinding = current.contextBinding,
@@ -93,9 +93,13 @@ class ExplicitLogin(
                 )
             )
             if (attempt !== current) return
-            require(code.isNotBlank())
+            require(result.proof().isNotBlank())
             check(store.read().generation == snapshot.generation)
-            val identity = service.login(code, name, senderId = retained?.senderId)
+            val identity =
+                result.signedIdToken?.let {
+                    service.login(result.contextId, it, name, senderId = retained?.senderId)
+                }
+                    ?: service.login(result.proof(), name, senderId = retained?.senderId)
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()
@@ -113,7 +117,7 @@ class ExplicitLogin(
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
-        failure is QqAuthorizationException && failure.cancelled -> LoginState.Entry
+        failure is OwnerAuthorizationException && failure.cancelled -> LoginState.Entry
         retained != null -> LoginState.RestorationError
         else -> LoginState.Error
     }

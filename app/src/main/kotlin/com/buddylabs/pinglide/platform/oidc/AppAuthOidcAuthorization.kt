@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.buddylabs.pinglide.domain.identity.AuthCompletion
 import com.buddylabs.pinglide.domain.identity.OidcCallback
+import com.buddylabs.pinglide.domain.identity.OidcChallengeProvider
 import com.buddylabs.pinglide.domain.identity.OidcServiceChallenge
 import com.buddylabs.pinglide.domain.identity.OidcTransaction
 import com.buddylabs.pinglide.domain.identity.OidcTransactionBoundary
@@ -25,13 +27,10 @@ import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
+import net.openid.appauth.TokenResponse
 import org.json.JSONObject
 
-fun interface OidcChallengeProvider {
-    suspend fun challenge(request: OwnerAuthorizationRequest): OidcServiceChallenge
-}
-
-const val REGISTERED_OIDC_REDIRECT_URI = "com.buddylabs.pinglide:/oauth2redirect"
+const val REGISTERED_OIDC_REDIRECT_URI = "com.buddylabs.pinglide:/oidc/callback"
 
 class AppAuthOidcAuthorization(
     context: Context,
@@ -42,9 +41,9 @@ class AppAuthOidcAuthorization(
     private val authorizationService = AuthorizationService(applicationContext)
     private val expiryHandler = Handler(Looper.getMainLooper())
 
-    override suspend fun authorize(): String = authorize(OwnerAuthorizationRequest())
+    override suspend fun authorize(): String = authorize(OwnerAuthorizationRequest()).proof()
 
-    override suspend fun authorize(request: OwnerAuthorizationRequest): String {
+    override suspend fun authorize(request: OwnerAuthorizationRequest): AuthCompletion {
         val challenge = challenges.challenge(request)
         check(challenge.redirectUri == REGISTERED_OIDC_REDIRECT_URI)
         val transaction = boundary.begin(challenge, request)
@@ -60,16 +59,25 @@ class AppAuthOidcAuthorization(
             if (response == null || failure != null) {
                 throw OwnerAuthorizationException()
             }
-            boundary.accept(
+            val callbackUri = result.intent.data
+                ?: throw OwnerAuthorizationException()
+            require(response.authorizationCode.isNullOrBlank().not())
+            require(callbackUri.toString() == transaction.challenge.redirectUri)
+            val token = exchange(response)
+            val code = boundary.accept(
                 transaction.id,
                 OidcCallback(
-                    redirectUri = result.intent.dataString
-                        ?: response.request.redirectUri.toString(),
+                    redirectUri = callbackUri.toString(),
                     authorizationCode = response.authorizationCode,
                     state = response.state,
-                    nonce = responseNonce(response),
-                    contextBinding = request.contextBinding
+                    nonce = responseNonce(token),
+                    contextId = transaction.contextId
                 )
+            )
+            AuthCompletion(
+                contextId = transaction.contextId,
+                signedIdToken = token.idToken,
+                authorizationCode = code
             )
         } catch (cancelled: CancellationException) {
             boundary.cancel(transaction.id)
@@ -87,17 +95,18 @@ class AppAuthOidcAuthorization(
         configuration: AuthorizationServiceConfiguration,
         transaction: OidcTransaction
     ): AuthorizationRequest {
+        val spec = oidcRequestSpec(transaction)
         val builder = AuthorizationRequest.Builder(
             configuration,
-            transaction.challenge.clientId,
+            spec.clientId,
             ResponseTypeValues.CODE,
-            Uri.parse(transaction.challenge.redirectUri)
+            Uri.parse(spec.redirectUri)
         )
-            .setScopes(transaction.challenge.scopes)
-            .setState(transaction.state)
-            .setNonce(transaction.nonce)
-            .setCodeVerifier(transaction.codeVerifier)
-        if (transaction.request.fresh) {
+            .setScopes(spec.scopes)
+            .setState(spec.state)
+            .setNonce(spec.nonce)
+            .setCodeVerifier(spec.codeVerifier)
+        if (spec.prompt != null) {
             builder.setPrompt("login")
             builder.setAdditionalParameters(mapOf("max_age" to "0"))
         }
@@ -107,14 +116,18 @@ class AppAuthOidcAuthorization(
     private fun scheduleExpiry(transaction: OidcTransaction) {
         val delay = (transaction.expiresAt.toEpochMilli() - System.currentTimeMillis())
             .coerceAtLeast(0)
-        expiryHandler.postDelayed({ boundary.expire(transaction.id) }, delay)
+        expiryHandler.postDelayed({
+            if (boundary.expire(transaction.id)) {
+                OidcAuthorizationRegistry.expire(transaction.id)
+            }
+        }, delay)
     }
 
     private suspend fun fetchConfiguration(
         challenge: OidcServiceChallenge
     ): AuthorizationServiceConfiguration = suspendCancellableCoroutine { continuation ->
-        AuthorizationServiceConfiguration.fetchFromIssuer(
-            Uri.parse(challenge.issuer)
+        AuthorizationServiceConfiguration.fetchFromUrl(
+            Uri.parse(challenge.discoveryUrl)
         ) { configuration, exception ->
             if (configuration != null && exception == null) {
                 continuation.resume(configuration)
@@ -126,6 +139,24 @@ class AppAuthOidcAuthorization(
             }
         }
     }
+
+    private suspend fun exchange(response: AuthorizationResponse): TokenResponse =
+        suspendCancellableCoroutine { continuation ->
+            authorizationService.performTokenRequest(
+                response.createTokenExchangeRequest()
+            ) { token, exception ->
+                if (token != null && exception == null && !token.idToken.isNullOrBlank()) {
+                    continuation.resume(token)
+                } else {
+                    continuation.resumeWithException(
+                        exception
+                            ?: IllegalStateException(
+                                "OIDC token response did not include an ID token"
+                            )
+                    )
+                }
+            }
+        }
 
     private suspend fun awaitBrowser(
         transaction: OidcTransaction,
@@ -165,8 +196,7 @@ class AppAuthOidcAuthorization(
         )
     }
 
-    private fun responseNonce(response: AuthorizationResponse): String? {
-        response.additionalParameters["nonce"]?.let { return it }
+    private fun responseNonce(response: TokenResponse): String? {
         val token = response.idToken ?: return null
         val parts = token.split('.')
         if (parts.size < 2) return null
@@ -179,6 +209,30 @@ class AppAuthOidcAuthorization(
         }.getOrNull()
     }
 }
+
+internal data class OidcRequestSpec(
+    val clientId: String,
+    val redirectUri: String,
+    val scopes: Set<String>,
+    val state: String,
+    val nonce: String,
+    val codeVerifier: String,
+    val codeChallenge: String,
+    val prompt: String?,
+    val maxAge: String?
+)
+
+internal fun oidcRequestSpec(transaction: OidcTransaction): OidcRequestSpec = OidcRequestSpec(
+    clientId = transaction.challenge.clientId,
+    redirectUri = transaction.challenge.redirectUri,
+    scopes = transaction.challenge.scopes,
+    state = transaction.state,
+    nonce = transaction.nonce,
+    codeVerifier = transaction.codeVerifier,
+    codeChallenge = OidcTransactionBoundary.pkceChallenge(transaction.codeVerifier),
+    prompt = "login".takeIf { transaction.request.fresh },
+    maxAge = "0".takeIf { transaction.request.fresh }
+)
 
 internal data class BrowserResult(val intent: Intent, val cancelled: Boolean)
 
@@ -193,6 +247,14 @@ internal object OidcAuthorizationRegistry {
     @Synchronized
     fun remove(id: String) {
         pending.remove(id)
+    }
+
+    @Synchronized
+    fun expire(id: String) {
+        val continuation = pending.remove(id) ?: return
+        if (continuation.isActive) {
+            continuation.resumeWithException(OwnerAuthorizationException())
+        }
     }
 
     @Synchronized

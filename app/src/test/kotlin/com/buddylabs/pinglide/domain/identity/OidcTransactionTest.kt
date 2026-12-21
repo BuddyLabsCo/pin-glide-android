@@ -18,7 +18,10 @@ class OidcTransactionTest {
     private val challenge = OidcServiceChallenge(
         issuer = "https://identity.example.test",
         clientId = "pin-glide",
-        redirectUri = "com.buddylabs.pinglide:/oauth2redirect",
+        discoveryUrl = "https://identity.example.test/.well-known/openid-configuration",
+        contextId = "context-1",
+        nonce = "service-nonce",
+        redirectUri = "com.buddylabs.pinglide:/oidc/callback",
         scopes = setOf("openid", "profile"),
         expiresAt = now.plusSeconds(600)
     )
@@ -34,7 +37,8 @@ class OidcTransactionTest {
         val transaction = boundary.begin(challenge, request)
 
         assertTrue(transaction.state.isNotBlank())
-        assertTrue(transaction.nonce.isNotBlank())
+        assertEquals(challenge.nonce, transaction.nonce)
+        assertEquals(challenge.contextId, transaction.contextId)
         assertTrue(transaction.codeVerifier.length in 43..128)
         assertEquals(
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
@@ -57,7 +61,7 @@ class OidcTransactionTest {
                 authorizationCode = "authorization-code",
                 state = transaction.state,
                 nonce = transaction.nonce,
-                contextBinding = request.contextBinding
+                contextId = transaction.contextId
             )
         )
 
@@ -77,7 +81,7 @@ class OidcTransactionTest {
                     authorizationCode = "authorization-code",
                     state = "wrong-state",
                     nonce = transaction.nonce,
-                    contextBinding = request.contextBinding
+                    contextId = transaction.contextId
                 )
             )
         }.exceptionOrNull() as OidcTransactionException
@@ -92,11 +96,32 @@ class OidcTransactionTest {
                     authorizationCode = "authorization-code",
                     state = transaction.state,
                     nonce = transaction.nonce,
-                    contextBinding = request.contextBinding
+                    contextId = transaction.contextId
                 )
             )
         }.exceptionOrNull() as OidcTransactionException
         assertEquals(OidcTransactionFailure.Unmatched, replay.failure)
+    }
+
+    @Test
+    fun callbackWithoutRegisteredUriIsRejected() {
+        val transaction = boundary.begin(challenge, request)
+
+        val failure = runCatching {
+            boundary.accept(
+                transaction.id,
+                OidcCallback(
+                    redirectUri = "",
+                    authorizationCode = "authorization-code",
+                    state = transaction.state,
+                    nonce = transaction.nonce,
+                    contextId = transaction.contextId
+                )
+            )
+        }.exceptionOrNull() as OidcTransactionException
+
+        assertEquals(OidcTransactionFailure.InvalidCallback, failure.failure)
+        assertFalse(boundary.contains(transaction.id))
     }
 
     @Test

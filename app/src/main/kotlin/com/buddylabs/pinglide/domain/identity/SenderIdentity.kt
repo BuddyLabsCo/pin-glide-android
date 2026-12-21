@@ -66,13 +66,28 @@ interface IdentityStore {
 fun interface OwnerAuthorization {
     suspend fun authorize(): String
 
-    suspend fun authorize(request: OwnerAuthorizationRequest): String = authorize()
+    suspend fun authorize(request: OwnerAuthorizationRequest): AuthCompletion =
+        AuthCompletion(authorizationCode = authorize())
 }
 
-typealias QqAuthorization = OwnerAuthorization
+data class AuthCompletion(
+    val contextId: String? = null,
+    val signedIdToken: String? = null,
+    val authorizationCode: String? = null
+) {
+    fun proof(): String = signedIdToken ?: authorizationCode
+        ?: throw OwnerAuthorizationException()
+}
 
 fun interface LoginService {
     suspend fun login(code: String, deviceName: String, senderId: String?): SenderIdentity
+
+    suspend fun login(
+        contextId: String?,
+        signedIdToken: String,
+        deviceName: String,
+        senderId: String?
+    ): SenderIdentity = login(signedIdToken, deviceName, senderId)
 }
 
 class IdentityStorageException : Exception("Protected identity is unavailable")
@@ -80,10 +95,8 @@ class IdentityStorageException : Exception("Protected identity is unavailable")
 class OwnerAuthorizationException(val cancelled: Boolean = false) :
     Exception("Owner authorization did not complete")
 
-typealias QqAuthorizationException = OwnerAuthorizationException
-
 class LoginServiceException(val registrationRevoked: Boolean = false) :
-    Exception("QQ login did not complete")
+    Exception("Owner login did not complete")
 
 class LoginAttempt {
     private var active = true

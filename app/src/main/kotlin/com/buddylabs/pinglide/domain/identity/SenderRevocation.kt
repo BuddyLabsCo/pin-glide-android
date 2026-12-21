@@ -14,6 +14,13 @@ enum class RevocationReply { Revoked, CurrentSenderRevoked, WrongAccount, ProofF
 
 fun interface SenderRevocationService {
     suspend fun revoke(identity: SenderIdentity, senderId: String, code: String): RevocationReply
+
+    suspend fun revoke(
+        identity: SenderIdentity,
+        senderId: String,
+        contextId: String?,
+        signedIdToken: String
+    ): RevocationReply = revoke(identity, senderId, signedIdToken)
 }
 
 enum class RevocationStep {
@@ -96,7 +103,7 @@ class SenderRevocation(
             check(identity.accountId == selection.owner.accountId)
             check(identity.senderId == selection.owner.senderId)
             if (!isCurrent(selection)) return
-            val code = authorization.authorize(
+            val result = authorization.authorize(
                 OwnerAuthorizationRequest(
                     purpose = AuthorizationPurpose.OwnerProof,
                     contextBinding = UUID.randomUUID().toString(),
@@ -105,7 +112,7 @@ class SenderRevocation(
                 )
             )
             if (!isCurrent(selection)) return
-            require(code.isNotBlank() && code.length <= 512)
+            require(result.proof().isNotBlank() && result.proof().length <= 4096)
             val current = store.read()
             check(current.generation == snapshot.generation)
             check(current.identity?.management?.token == identity.management.token)
@@ -113,15 +120,20 @@ class SenderRevocation(
             check(!renewal.isRegistrationClosed(identity))
             synchronized(this) {
                 if (!transition(selection, RevocationStep.Submitting)) return
-                proofCode = code
+                proofCode = result.proof()
             }
-            val reply = withTimeout(30_000) { service.revoke(identity, selection.senderId, code) }
+            val reply = withTimeout(30_000) {
+                result.signedIdToken?.let {
+                    service.revoke(identity, selection.senderId, result.contextId, it)
+                }
+                    ?: service.revoke(identity, selection.senderId, result.proof())
+            }
             acceptReply(selection, identity, reply)
         } catch (_: TimeoutCancellationException) {
             failed(selection)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: QqAuthorizationException) {
+        } catch (failure: OwnerAuthorizationException) {
             proofFailed(
                 selection,
                 if (failure.cancelled) OwnerProofNotice.Cancelled else OwnerProofNotice.Failed

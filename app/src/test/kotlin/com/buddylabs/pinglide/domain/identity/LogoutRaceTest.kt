@@ -31,7 +31,7 @@ class LogoutRaceTest {
             store,
             inventory,
             renewal,
-            QqAuthorization { "fresh-proof" },
+            OwnerAuthorization { "fresh-proof" },
             SenderRevocationService { _, _, _ ->
                 submissions++
                 RevocationReply.CurrentSenderRevoked
@@ -278,7 +278,7 @@ class LogoutRaceTest {
 
         fun login() = ExplicitLogin(
             store,
-            QqAuthorization { error("Unexpected QQ authorization") },
+            OwnerAuthorization { error("Unexpected QQ authorization") },
             LoginService { _, _, _ -> error("Unexpected login") },
             renewal,
             { "Phone" },

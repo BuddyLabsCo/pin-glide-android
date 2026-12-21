@@ -40,7 +40,7 @@ class SenderRestoration(
                     RestorationState.Error
                 }
             )
-        } catch (failure: QqAuthorizationException) {
+        } catch (failure: OwnerAuthorizationException) {
             finish(
                 current,
                 if (failure.cancelled) RestorationState.Cancelled else RestorationState.Error
@@ -62,7 +62,7 @@ class SenderRestoration(
             name.isNotBlank() && name == name.trim() &&
                 name.codePointCount(0, name.length) <= 64
         )
-        val code = authorization.authorize(
+        val result = authorization.authorize(
             OwnerAuthorizationRequest(
                 purpose = AuthorizationPurpose.Restoration,
                 contextBinding = current.contextBinding,
@@ -73,9 +73,10 @@ class SenderRestoration(
         if (!isCurrent(original, current, expectedSession)) {
             return RestorationState.Idle
         }
-        require(code.isNotBlank())
+        require(result.proof().isNotBlank())
         val identity = try {
-            service.login(code, name, saved.senderId)
+            result.signedIdToken?.let { service.login(result.contextId, it, name, saved.senderId) }
+                ?: service.login(result.proof(), name, saved.senderId)
         } catch (failure: LoginServiceException) {
             if (!failure.registrationRevoked) throw failure
             if (!isCurrent(original, current, expectedSession)) {

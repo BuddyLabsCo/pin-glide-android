@@ -28,6 +28,9 @@ data class OwnerAuthorizationRequest(
 data class OidcServiceChallenge(
     val issuer: String,
     val clientId: String,
+    val discoveryUrl: String,
+    val contextId: String,
+    val nonce: String,
     val redirectUri: String,
     val scopes: Set<String>,
     val expiresAt: Instant
@@ -38,6 +41,10 @@ data class OidcServiceChallenge(
         require(!issuerUri.host.isNullOrBlank())
         require(issuerUri.rawQuery == null && issuerUri.rawFragment == null)
         require(clientId.isNotBlank())
+        val discovery = URI(discoveryUrl)
+        require(discovery.scheme == "https")
+        require(!discovery.host.isNullOrBlank())
+        require(contextId.isNotBlank() && nonce.isNotBlank())
 
         val redirect = URI(redirectUri)
         require(!redirect.scheme.isNullOrBlank())
@@ -46,12 +53,17 @@ data class OidcServiceChallenge(
     }
 }
 
+fun interface OidcChallengeProvider {
+    suspend fun challenge(request: OwnerAuthorizationRequest): OidcServiceChallenge
+}
+
 data class OidcTransaction(
     val id: String,
     val challenge: OidcServiceChallenge,
     val request: OwnerAuthorizationRequest,
     val state: String,
     val nonce: String,
+    val contextId: String,
     val codeVerifier: String,
     val expiresAt: Instant
 )
@@ -61,7 +73,7 @@ data class OidcCallback(
     val authorizationCode: String?,
     val state: String?,
     val nonce: String?,
-    val contextBinding: String
+    val contextId: String
 )
 
 enum class OidcTransactionFailure {
@@ -103,7 +115,8 @@ class OidcTransactionBoundary(
             challenge = challenge,
             request = request,
             state = randomValue(),
-            nonce = randomValue(),
+            nonce = challenge.nonce,
+            contextId = challenge.contextId,
             codeVerifier = randomValue(64),
             expiresAt = expiresAt
         )
@@ -117,7 +130,7 @@ class OidcTransactionBoundary(
             ?: throw OidcTransactionException(OidcTransactionFailure.Unmatched)
         val valid = clock.instant().isBefore(transaction.expiresAt) &&
             callback.redirectUri == transaction.challenge.redirectUri &&
-            callback.contextBinding == transaction.request.contextBinding &&
+            callback.contextId == transaction.contextId &&
             !callback.authorizationCode.isNullOrBlank() &&
             callback.state == transaction.state &&
             callback.nonce == transaction.nonce
@@ -145,9 +158,13 @@ class OidcTransactionBoundary(
     }
 
     @Synchronized
-    fun expire(id: String) {
-        val transaction = transactions[id] ?: return
-        if (!clock.instant().isBefore(transaction.expiresAt)) transactions.remove(id)
+    fun expire(id: String): Boolean {
+        val transaction = transactions[id] ?: return false
+        if (!clock.instant().isBefore(transaction.expiresAt)) {
+            transactions.remove(id)
+            return true
+        }
+        return false
     }
 
     @Synchronized

@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
-import com.buddylabs.pinglide.domain.identity.QqAuthorizationException
+import com.buddylabs.pinglide.domain.identity.OwnerAuthorizationException
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
@@ -150,7 +150,7 @@ class SenderRevocationConfirmationTest {
             compose.renderRevocationInventory(
                 scope,
                 AppLanguage.English,
-                authorization = { throw QqAuthorizationException(cancelled = true) }
+                authorization = { throw OwnerAuthorizationException(cancelled = true) }
             )
             val revoke = compose.onNodeWithContentDescription("Revoke Pixel 9")
             revoke.performScrollTo().performClick()
@@ -224,7 +224,7 @@ class SenderRevocationConfirmationTest {
             AppLanguage.SimplifiedChinese,
             authorization = {
                 attempts++
-                if (attempts == 1) throw QqAuthorizationException(cancelled = true)
+                if (attempts == 1) throw OwnerAuthorizationException(cancelled = true)
                 proof.await()
             },
             service = { _, senderId, code ->
@@ -264,7 +264,7 @@ class SenderRevocationConfirmationTest {
             authorization = {
                 attempts++
                 if (attempts == 2) retry.await()
-                throw QqAuthorizationException()
+                throw OwnerAuthorizationException()
             }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
@@ -374,7 +374,7 @@ class SenderRevocationConfirmationTest {
                 scope,
                 AppLanguage.English,
                 authorization = {
-                    if (attempts++ == 0) throw QqAuthorizationException()
+                    if (attempts++ == 0) throw OwnerAuthorizationException()
                     "fresh-proof"
                 },
                 service = { _, senderId, code ->
