@@ -313,7 +313,7 @@ private fun OwnerProofMessage(state: SenderRevocationState, headingModifier: Mod
                 account.established
             }
         ) {
-            AccountAvatar(Modifier.size(if (account.established) 92.dp else 54.dp), account)
+            AccountAvatar(if (account.established) 92.dp else 54.dp, account)
         }
         Row(
             Modifier.padding(top = 21.dp, bottom = 3.dp),

@@ -33,6 +33,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
+import com.buddylabs.pinglide.ui.components.assertLargeAccountShadow
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import kotlinx.coroutines.CompletableDeferred
@@ -126,6 +127,7 @@ class SenderRevocationConfirmationTest {
         val avatarNode = compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
             .assertIsDisplayed()
         avatarNode.assertApprovedAccountPortrait(compose.activity)
+        compose.assertLargeAccountShadow(avatarNode, root, compose.activity)
         val avatar = avatarNode.getUnclippedBoundsInRoot()
         assertDp("Avatar width", avatar.right - avatar.left, 92.dp)
         assertDp("Avatar height", avatar.bottom - avatar.top, 92.dp)

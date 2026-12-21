@@ -118,27 +118,33 @@ class AccountScreenTest {
     }
 
     @Test
-    fun servicePictureAppearsOnAccountAndCachedSettingsEntry() {
+    fun successfulSecondReadReplacesPictureAndNicknameInAccountAndSettings() {
         fixture.openAccount(AppLanguage.English)
         fixture.respond("Example nickname", solidPicture())
         assertServicePicture()
         compose.onNodeWithContentDescription("Back").performClick()
-        assertServicePicture()
+        compose.onNodeWithTag("settings-account-entry").performClick()
+        fixture.respond("Updated nickname", solidPicture(Color.CYAN))
+        assertServicePicture(Color.CYAN)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Updated nickname").assertIsDisplayed()
+        assertServicePicture(Color.CYAN)
+        compose.runOnIdle { assertEquals(2, fixture.readCount) }
     }
 
-    private fun solidPicture() = ByteArrayOutputStream().use { output ->
+    private fun solidPicture(color: Int = Color.MAGENTA) = ByteArrayOutputStream().use { output ->
         Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.MAGENTA)
+            eraseColor(color)
             compress(Bitmap.CompressFormat.PNG, 100, output)
         }
         output.toByteArray()
     }
 
-    private fun assertServicePicture() {
+    private fun assertServicePicture(color: Int = Color.MAGENTA) {
         val avatar = compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
             .assertIsDisplayed()
         val bitmap = avatar.captureToImage().asAndroidBitmap()
-        assertEquals(Color.MAGENTA, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+        assertEquals(color, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
         val bounds = avatar.getUnclippedBoundsInRoot()
         assertDp("Avatar size", bounds.right - bounds.left, 46.dp)
     }

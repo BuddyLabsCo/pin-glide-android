@@ -7,6 +7,9 @@ import android.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
 import kotlin.math.abs
 import org.junit.Assert.assertTrue
@@ -31,4 +34,18 @@ internal fun SemanticsNodeInteraction.assertApprovedAccountPortrait(context: Con
         }
     }
     assertTrue("Approved portrait RGB difference: ${samples.average()}", samples.average() < 35)
+}
+
+internal fun ComposeTestRule.assertLargeAccountShadow(
+    avatar: SemanticsNodeInteraction,
+    root: SemanticsNodeInteraction,
+    context: Context
+) = with(density) {
+    val bounds = avatar.getUnclippedBoundsInRoot()
+    val viewport = root.getUnclippedBoundsInRoot()
+    val bitmap = root.captureToImage().asAndroidBitmap()
+    val x = ((bounds.left + bounds.right) / 2 - viewport.left).roundToPx()
+    val y = (bounds.bottom - viewport.top + 6.dp).roundToPx()
+    val surface = context.getColor(R.color.surface)
+    assertTrue("Portrait shadow must extend beyond its clip", bitmap.getPixel(x, y) != surface)
 }

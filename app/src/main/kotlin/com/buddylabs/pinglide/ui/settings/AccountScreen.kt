@@ -161,7 +161,7 @@ private fun AccountProfileCard(state: AccountState) {
             horizontalArrangement = Arrangement.spacedBy(13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AccountAvatar(Modifier.size(46.dp), state)
+            AccountAvatar(46.dp, state)
             Column(
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(3.dp)

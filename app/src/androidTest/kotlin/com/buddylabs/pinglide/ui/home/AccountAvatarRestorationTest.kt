@@ -1,8 +1,9 @@
 package com.buddylabs.pinglide.ui.home
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
@@ -13,10 +14,12 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -29,8 +32,6 @@ import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
-import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
-import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
@@ -44,18 +45,25 @@ import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.platform.oidc.OIDC_REDIRECT
+import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
+import com.buddylabs.pinglide.platform.oidc.OidcBrowserSession
+import com.buddylabs.pinglide.platform.oidc.RecordingOidcActivity
+import com.buddylabs.pinglide.platform.oidc.oidcFixtureConfiguration
 import com.buddylabs.pinglide.ui.components.AccountPresentationHost
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
+import com.buddylabs.pinglide.ui.components.assertLargeAccountShadow
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.navigation.PairingLoginRecovery
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -73,17 +81,88 @@ class AccountAvatarRestorationTest {
 
     @Test
     fun knownAvatarSurvivesTemporaryFailuresAndCancellationButRejectedLoginClearsIt() {
+        val picture = ByteArrayOutputStream().use { output ->
+            Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.MAGENTA)
+                compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            output.toByteArray()
+        }
+        withFixture(picture) {
+            assertPairingRecoveryLayout()
+            assertServicePicture("pairing-recovery-known.png")
+            click(R.string.pairing_login_action)
+            assertServicePicture("home-restoration-known-loading.png")
+            click(R.string.setup_cancel)
+            assertServicePicture("home-restoration-cancelled.png")
+            click(R.string.home_login_action)
+            assertServicePicture("home-restoration-retry-loading.png")
+
+            compose.runOnIdle { browser.reject("temporarily_unavailable") }
+            awaitState(home, RestorationState.Unavailable)
+            assertGeneric("home-restoration-unavailable.png")
+            assertTrue(account.state.value.established)
+            assertArrayEquals(picture, account.state.value.presentation?.picture)
+            val serviceOutage = CompletableDeferred<Unit>()
+            compose.runOnIdle { nextServiceOutage = serviceOutage }
+            click(R.string.home_login_action)
+            assertServicePicture("home-restoration-after-outage.png")
+            serviceOutage.complete(Unit)
+            awaitState(home, RestorationState.Unavailable)
+            assertGeneric("home-restoration-service-unavailable.png")
+            assertArrayEquals(picture, account.state.value.presentation?.picture)
+            click(R.string.home_login_action)
+            assertServicePicture("home-restoration-after-service-outage.png")
+
+            compose.runOnIdle { browser.reject("access_denied") }
+            awaitState(home, RestorationState.Error)
+            assertGeneric("home-restoration-rejected.png")
+            compose.waitUntil(5_000) { !account.state.value.established }
+            assertFalse(account.state.value.established)
+            assertNull(account.state.value.presentation)
+            click(R.string.home_login_action)
+            assertGeneric("home-restoration-rejected-retry.png")
+            compose.onNodeWithContentDescription("返回").performClick()
+            awaitState(home, RestorationState.Idle)
+            assertGeneric("pairing-recovery-rejected.png")
+        }
+    }
+
+    @Test
+    fun missingServicePictureUsesApprovedLargePortraitAndShadow() = withFixture(null) {
+        assertDefaultPortrait("pairing-recovery-default.png")
+        click(R.string.pairing_login_action)
+        assertDefaultPortrait("home-restoration-default-loading.png")
+        click(R.string.setup_cancel)
+        assertDefaultPortrait("home-restoration-default-cancelled.png")
+    }
+
+    private fun withFixture(picture: ByteArray?, scenario: Fixture.() -> Unit) {
+        val fixture = Fixture(picture)
+        try {
+            establishProfile(fixture.account, fixture.renewal, fixture.store)
+            compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
+            compose.setContent {
+                val state by fixture.home.loginRestoration.collectAsState()
+                LocalizedContent(AppLanguage.SimplifiedChinese) {
+                    PinGlideTheme {
+                        AccountPresentationHost(fixture.account, LoginState.FirstDevice, state) {
+                            PairingLoginRecovery(fixture.home, onBackground = {})
+                        }
+                    }
+                }
+            }
+            fixture.scenario()
+        } finally {
+            fixture.home.viewModelScope.cancel()
+            fixture.scope.cancel()
+        }
+    }
+
+    private inner class Fixture(picture: ByteArray?) {
         val scope = CoroutineScope(Dispatchers.Main.immediate)
         val store = HomePairingStore(emptyList(), Instant.now().plusSeconds(3600).toString())
         val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope)
-        val picture = ByteArrayOutputStream().use { output ->
-            BitmapFactory.decodeResource(
-                compose.activity.resources,
-                R.drawable.account_default_avatar
-            )
-                .compress(Bitmap.CompressFormat.PNG, 100, output)
-            output.toByteArray()
-        }
         val account = AccountSession(
             object : LogoutStore {
                 override suspend fun logout(): RefreshCredential? = error("Unexpected logout")
@@ -103,17 +182,23 @@ class AccountAvatarRestorationTest {
             },
             scope
         )
-        val responses = Channel<Exception>(Channel.UNLIMITED)
+        val browser = RestorationBrowser()
+        var nextServiceOutage: CompletableDeferred<Unit>? = null
         val restoration = SenderRestoration(
             store,
-            { throw responses.receive() },
+            browser.authorization,
             { _, _, _, authorize ->
+                nextServiceOutage?.let { outage ->
+                    nextServiceOutage = null
+                    outage.await()
+                    throw LoginServiceException(LoginFailure.Unavailable)
+                }
                 authorize(
                     IdentityChallenge(
                         "context",
                         "client",
-                        "https://example.invalid/discovery",
-                        "https://example.invalid",
+                        "https://id.example/discovery",
+                        "https://id.example",
                         Instant.now().plusSeconds(60).toString(),
                         "nonce",
                         IdentityPurpose.SenderRestoration,
@@ -127,60 +212,34 @@ class AccountAvatarRestorationTest {
         )
         val app = compose.activity.application as PinGlideApplication
         val home = HomeViewModel(app.ownPairings, restoration) { null }
-        try {
-            establishProfile(account, renewal, store)
-            compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
-            compose.setContent {
-                val state by home.loginRestoration.collectAsState()
-                LocalizedContent(AppLanguage.SimplifiedChinese) {
-                    PinGlideTheme {
-                        AccountPresentationHost(account, LoginState.FirstDevice, state) {
-                            PairingLoginRecovery(home, onBackground = {})
-                        }
-                    }
-                }
-            }
-            assertPortrait("pairing-recovery-known.png")
-            click(R.string.pairing_login_action)
-            assertPortrait("home-restoration-known-loading.png")
-            click(R.string.setup_cancel)
-            assertPortrait("home-restoration-cancelled.png")
-            click(R.string.home_login_action)
-            assertPortrait("home-restoration-retry-loading.png")
+    }
 
-            responses.trySend(
-                IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
-            )
-                .getOrThrow()
-            awaitState(home, RestorationState.Unavailable)
-            assertGeneric("home-restoration-unavailable.png")
-            assertTrue(account.state.value.established)
-            assertArrayEquals(picture, account.state.value.presentation?.picture)
-            click(R.string.home_login_action)
-            assertPortrait("home-restoration-after-outage.png")
+    private class RestorationBrowser {
+        private var current: Pair<String, RecordingOidcActivity>? = null
+        val authorization = OidcAuthorization(
+            fetchDiscovery = { _, callback ->
+                callback.onFetchConfigurationCompleted(oidcFixtureConfiguration(), null)
+            },
+            browser = { request ->
+                OidcBrowserSession(Intent(Intent.ACTION_VIEW, request.toUri())) {}
+            },
+            launchHost = ::launch,
+            exchange = { error("An error callback must not exchange a code") }
+        )
 
-            responses.trySend(LoginServiceException(LoginFailure.Unavailable)).getOrThrow()
-            awaitState(home, RestorationState.Unavailable)
-            assertGeneric("home-restoration-service-unavailable.png")
-            assertArrayEquals(picture, account.state.value.presentation?.picture)
-            click(R.string.home_login_action)
-            assertPortrait("home-restoration-after-service-outage.png")
+        private fun launch(id: String) {
+            val activity = RecordingOidcActivity()
+            authorization.browserResumed(id, activity)
+            current = id to activity
+        }
 
-            responses.trySend(IdentityAuthorizationException()).getOrThrow()
-            awaitState(home, RestorationState.Error)
-            assertGeneric("home-restoration-rejected.png")
-            compose.waitUntil(5_000) { !account.state.value.established }
-            assertFalse(account.state.value.established)
-            assertNull(account.state.value.presentation)
-            click(R.string.home_login_action)
-            assertGeneric("home-restoration-rejected-retry.png")
-            compose.onNodeWithContentDescription("返回").performClick()
-            awaitState(home, RestorationState.Idle)
-            assertGeneric("pairing-recovery-rejected.png")
-        } finally {
-            home.viewModelScope.cancel()
-            scope.cancel()
-            responses.close()
+        fun reject(error: String) {
+            val (id, activity) = checkNotNull(current)
+            val state =
+                checkNotNull(activity.launches.single().first.data?.getQueryParameter("state"))
+            val callback = "$OIDC_REDIRECT?state=$state&error=$error"
+            assertEquals(id, authorization.redirect(callback))
+            assertNull(authorization.redirect(callback))
         }
     }
 
@@ -208,22 +267,52 @@ class AccountAvatarRestorationTest {
         compose.waitUntil(5_000) { home.loginRestoration.value == state }
     }
 
+    private fun localized(label: Int): String = compose.activity.createConfigurationContext(
+        Configuration(compose.activity.resources.configuration).apply {
+            setLocale(Locale.SIMPLIFIED_CHINESE)
+        }
+    ).getString(label)
+
     private fun click(label: Int) {
-        val localized = compose.activity.createConfigurationContext(
-            Configuration(compose.activity.resources.configuration).apply {
-                setLocale(Locale.SIMPLIFIED_CHINESE)
-            }
-        )
-        compose.onNodeWithText(localized.getString(label)).performClick()
+        compose.onNodeWithText(localized(label)).performClick()
         compose.waitForIdle()
+    }
+
+    private fun assertPairingRecoveryLayout() {
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val bounds = avatar().getUnclippedBoundsInRoot()
+        val expected = (root.top + root.bottom) / 2 - 92.dp
+        val center = (bounds.top + bounds.bottom) / 2
+        assertTrue(
+            "Portrait center $center, expected $expected",
+            abs((center - expected).value) <= 3f
+        )
+        compose.onNodeWithText(localized(R.string.pairing_login_status)).assertIsDisplayed()
+        val label = localized(R.string.pairing_login_action)
+        val action = compose.onNodeWithText(label).assertIsDisplayed().assertHeightIsEqualTo(48.dp)
+        compose.assertAccountActionIcon(
+            action,
+            label,
+            compose.activity.getColor(R.color.on_primary)
+        )
     }
 
     private fun avatar(): SemanticsNodeInteraction =
         compose.onNodeWithTag("account-avatar", useUnmergedTree = true).assertIsDisplayed()
 
-    private fun assertPortrait(evidence: String) {
+    private fun assertServicePicture(evidence: String) {
+        val avatar = avatar().assertWidthIsEqualTo(92.dp).assertHeightIsEqualTo(92.dp)
+        val bitmap = avatar.captureToImage().asAndroidBitmap()
+        assertEquals(Color.MAGENTA, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+        assertEquals(Color.MAGENTA, bitmap.getPixel(bitmap.width / 4, bitmap.height / 2))
+        compose.assertLargeAccountShadow(avatar, compose.onRoot(), compose.activity)
+        captureSettledUiEvidence(evidence, avatar)
+    }
+
+    private fun assertDefaultPortrait(evidence: String) {
         val avatar = avatar().assertWidthIsEqualTo(92.dp).assertHeightIsEqualTo(92.dp)
         avatar.assertApprovedAccountPortrait(compose.activity)
+        compose.assertLargeAccountShadow(avatar, compose.onRoot(), compose.activity)
         captureSettledUiEvidence(evidence, avatar)
     }
 

@@ -42,8 +42,12 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
     fun consumeCallback(callback: String, now: Instant): String? {
         if (phase != Phase.Waiting) return null
         val entries = callback.substringBefore('#').substringAfter('?', "").split('&').map {
-            runCatching { decode(it.substringBefore('=')) to decode(it.substringAfter('=', "")) }
-                .getOrNull()
+            runCatching {
+                require('=' in it)
+                val name = decode(it.substringBefore('='))
+                require(name.isNotEmpty())
+                name to decode(it.substringAfter('='))
+            }.getOrNull()
         }
         val parameters = entries.filterNotNull().groupBy({ it.first }, { it.second })
         val states = parameters["state"].orEmpty()
@@ -54,13 +58,32 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
         val code = parameters["code"]?.singleOrNull()
         if (uri == null || entries.any { it == null } ||
             callback.substringBefore('?') != OIDC_REDIRECT || uri.rawFragment != null ||
-            states.size != 1 || code.isNullOrBlank() || "error" in parameters
+            states.size != 1
         ) {
+            close()
+            throw IdentityAuthorizationException()
+        }
+        if ("error" in parameters) rejectProviderError(parameters)
+        if (code.isNullOrBlank()) {
             close()
             throw IdentityAuthorizationException()
         }
         phase = Phase.Exchanging
         return code
+    }
+
+    private fun rejectProviderError(parameters: Map<String, List<String>>): Nothing {
+        close()
+        val error = parameters["error"]?.singleOrNull()
+        val temporary = "code" !in parameters && parameters.values.all { it.size == 1 } &&
+            error in setOf("temporarily_unavailable", "server_error")
+        throw IdentityAuthorizationException(
+            if (temporary) {
+                IdentityAuthorizationFailure.Unavailable
+            } else {
+                IdentityAuthorizationFailure.InvalidAuthentication
+            }
+        )
     }
 
     fun acceptToken(idToken: String?, now: Instant): String {

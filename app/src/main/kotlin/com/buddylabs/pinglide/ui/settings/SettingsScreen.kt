@@ -187,7 +187,7 @@ private fun SettingsAccountRow(account: AccountState, modifier: Modifier, onClic
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        AccountAvatar(Modifier.size(46.dp), account)
+        AccountAvatar(46.dp, account)
         Text(
             account.nickname ?: stringResource(R.string.settings_account),
             Modifier.weight(1f),

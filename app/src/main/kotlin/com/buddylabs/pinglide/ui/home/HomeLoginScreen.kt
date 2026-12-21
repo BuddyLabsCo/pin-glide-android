@@ -170,7 +170,7 @@ private fun HomeLoginEmblem(state: RestorationState) {
             containerColor = Color.Transparent.takeIf { visibleAccount.established }
         ) {
             AccountAvatar(
-                Modifier.size(if (visibleAccount.established) 92.dp else 54.dp),
+                if (visibleAccount.established) 92.dp else 54.dp,
                 visibleAccount
             )
         }
@@ -193,7 +193,7 @@ private fun HomeLoginEmblem(state: RestorationState) {
         }
         LoadingEmblem(Modifier.offset(14.dp, 14.dp).size(196.dp)) {
             AccountAvatar(
-                Modifier.size(if (account.established) 92.dp else 54.dp),
+                if (account.established) 92.dp else 54.dp,
                 account,
                 RoundedCornerShape(28.dp)
             )
