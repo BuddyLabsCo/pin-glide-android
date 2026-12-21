@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.platform.oidc
 
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -29,14 +30,17 @@ internal class OidcTokenExchange(private val client: Call.Factory) {
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(IdentityAuthorizationException())
-                }
+                override fun onFailure(call: Call, e: IOException) = unavailable()
 
                 override fun onResponse(call: Call, response: Response) {
-                    val token = runCatching {
+                    if (response.code == 429 || response.code in 500..599) {
+                        response.close()
+                        unavailable()
+                        return
+                    }
+                    val token = try {
                         response.use {
-                            check(it.isSuccessful)
+                            if (!it.isSuccessful) return@use null
                             val json = JSONObject(it.body.string())
                             check(!json.has("error"))
                             // AppAuth 0.11.1's asynchronous ID token parser can throw before its callback.
@@ -44,8 +48,19 @@ internal class OidcTokenExchange(private val client: Call.Factory) {
                                 tokenRequest
                             ).fromResponseJson(json).build().idToken
                         }
-                    }.getOrNull()
+                    } catch (_: IOException) {
+                        unavailable()
+                        return
+                    } catch (_: Exception) {
+                        null
+                    }
                     continuation.resume(token)
+                }
+
+                private fun unavailable() {
+                    continuation.resumeWithException(
+                        IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
+                    )
                 }
             })
         }

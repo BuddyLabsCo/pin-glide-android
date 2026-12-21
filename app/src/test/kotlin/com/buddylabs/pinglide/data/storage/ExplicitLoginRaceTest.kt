@@ -3,6 +3,8 @@ package com.buddylabs.pinglide.data.storage
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentityStore
@@ -33,6 +35,59 @@ class ExplicitLoginRaceTest {
     private val store by lazy { reopened() }
     private val old = testSenderIdentity("account", "sender", "old")
     private val renewed = testSenderIdentity("account", "sender", "renewed")
+
+    @Test
+    fun temporaryFailureCanRetryWithoutPublishingCredentialsBeforeServiceConfirmation() =
+        runBlocking {
+            withTimeout(5_000) {
+                val renewal = loggedOutRenewal(this)
+                val original = reopened().read()
+                val pending = CompletableDeferred<Unit>()
+                val confirm = CompletableDeferred<Unit>()
+                var calls = 0
+                val failures = ArrayDeque(
+                    listOf(
+                        IdentityAuthorizationFailure.Unavailable,
+                        IdentityAuthorizationFailure.InvalidAuthentication
+                    )
+                )
+                val login = ExplicitLogin(
+                    store,
+                    {
+                        failures.removeFirstOrNull()?.let {
+                            throw IdentityAuthorizationException(it)
+                        }
+                        "signed-id-token"
+                    },
+                    { _, _, _, authorize ->
+                        if (++calls == 1) throw LoginServiceException(LoginFailure.Unavailable)
+                        assertEquals("signed-id-token", authorize(challenge()))
+                        pending.complete(Unit)
+                        confirm.await()
+                        renewed
+                    },
+                    renewal,
+                    { "Phone" }
+                )
+                login.beginRegistration()
+                for (expected in listOf(
+                    LoginState.Unavailable,
+                    LoginState.Unavailable,
+                    LoginState.RestorationError
+                )) {
+                    login.login()
+                    assertEquals(expected, login.state.value)
+                    assertEquals(original, reopened().read())
+                }
+                val request = async { login.login() }
+                pending.await()
+                assertEquals(LoginState.Loading, login.state.value)
+                assertEquals(original, reopened().read())
+                confirm.complete(Unit)
+                request.await()
+                assertReadySession(renewal, login)
+            }
+        }
 
     @Test
     fun cancelAfterDurableAcceptReconcilesBeforeSuccess() =

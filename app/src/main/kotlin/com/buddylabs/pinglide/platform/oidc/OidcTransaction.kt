@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.platform.oidc
 
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import java.net.URI
 import java.net.URLDecoder
@@ -47,13 +48,13 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
         val parameters = entries.filterNotNull().groupBy({ it.first }, { it.second })
         val states = parameters["state"].orEmpty()
         if (state !in states) return null
+        requireUnexpired(now)
 
         val uri = runCatching { URI(callback) }.getOrNull()
         val code = parameters["code"]?.singleOrNull()
         if (uri == null || entries.any { it == null } ||
             callback.substringBefore('?') != OIDC_REDIRECT || uri.rawFragment != null ||
-            states.size != 1 || code.isNullOrBlank() || "error" in parameters ||
-            !now.isBefore(expiresAt)
+            states.size != 1 || code.isNullOrBlank() || "error" in parameters
         ) {
             close()
             throw IdentityAuthorizationException()
@@ -65,12 +66,19 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
     fun acceptToken(idToken: String?, now: Instant): String {
         val exchanging = phase == Phase.Exchanging
         close()
-        if (!exchanging || idToken.isNullOrBlank() || idToken.length > 65_536 ||
-            !now.isBefore(expiresAt) || !validIdToken(idToken, now)
-        ) {
+        if (!exchanging) throw IdentityAuthorizationException()
+        requireUnexpired(now)
+        if (idToken.isNullOrBlank() || idToken.length > 65_536 || !validIdToken(idToken, now)) {
             throw IdentityAuthorizationException()
         }
         return idToken
+    }
+
+    fun requireUnexpired(now: Instant) {
+        if (!now.isBefore(expiresAt)) {
+            close()
+            throw IdentityAuthorizationException(IdentityAuthorizationFailure.Unavailable)
+        }
     }
 
     fun close() {

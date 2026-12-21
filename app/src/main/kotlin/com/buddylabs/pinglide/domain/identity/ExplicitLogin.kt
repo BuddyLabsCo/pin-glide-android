@@ -10,8 +10,10 @@ import kotlinx.coroutines.withContext
 enum class LoginState {
     Restoring,
     Entry,
+    Cancelled,
     Loading,
     Error,
+    Unavailable,
     RestorationError,
     StorageError,
     FirstDevice,
@@ -61,7 +63,13 @@ class ExplicitLogin(
 
     suspend fun login() {
         if (logoutState.value != LogoutState.Ready || state.value !in
-            listOf(LoginState.Entry, LoginState.Error, LoginState.RestorationError)
+            listOf(
+                LoginState.Entry,
+                LoginState.Cancelled,
+                LoginState.Error,
+                LoginState.Unavailable,
+                LoginState.RestorationError
+            )
         ) {
             return
         }
@@ -98,8 +106,18 @@ class ExplicitLogin(
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
-        failure is IdentityAuthorizationException && failure.cancelled -> LoginState.Entry
+
+        failure is IdentityAuthorizationException &&
+            failure.reason == IdentityAuthorizationFailure.Cancelled -> LoginState.Cancelled
+
+        failure is IdentityAuthorizationException &&
+            failure.reason == IdentityAuthorizationFailure.Unavailable -> LoginState.Unavailable
+
+        failure is LoginServiceException && failure.failure == LoginFailure.Unavailable ->
+            LoginState.Unavailable
+
         retained != null -> LoginState.RestorationError
+
         else -> LoginState.Error
     }
 
@@ -204,6 +222,10 @@ class ExplicitLogin(
         }
 
         else -> latest?.loginState() ?: LoginState.StorageError
+    }
+
+    fun acknowledgeCancellation() {
+        mutableState.compareAndSet(LoginState.Cancelled, LoginState.Entry)
     }
 
     fun cancel() {

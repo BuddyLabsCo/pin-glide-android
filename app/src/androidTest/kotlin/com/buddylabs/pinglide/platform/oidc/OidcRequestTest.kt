@@ -5,8 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
@@ -19,6 +22,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.AuthorizationServiceDiscovery
 import net.openid.appauth.TokenRequest
@@ -29,7 +33,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,7 +112,7 @@ class OidcRequestTest {
             attempt.id,
             fixture.authorization.redirect("$OIDC_REDIRECT?state=${attempt.state}&code=%ZZ")
         )
-        fixture.assertFailure(attempt)
+        fixture.assertFailure(attempt, IdentityAuthorizationFailure.InvalidAuthentication)
         assertTrue(fixture.exchanges.isEmpty())
         fixture.retryAfter(attempt)
     }
@@ -115,10 +123,36 @@ class OidcRequestTest {
         val attempt = fixture.begin()
         fixture.nextToken = "e===.${fixture.token().substringAfter('.')}"
         assertEquals(attempt.id, fixture.authorization.redirect(attempt.callback()))
-        fixture.assertFailure(attempt)
+        fixture.assertFailure(attempt, IdentityAuthorizationFailure.InvalidAuthentication)
         assertEquals(1, fixture.exchanges.size)
         fixture.retryAfter(attempt)
         assertEquals(2, fixture.exchanges.size)
+    }
+
+    @Test
+    fun temporaryTokenExchangeFailuresReleaseAuthorizationAndAllowFreshRetry() = runTest {
+        val fixture = Fixture(this)
+        for (failure in ExchangeFailure.entries) {
+            val attempt = fixture.begin()
+            fixture.nextFailure = failure
+            assertEquals(attempt.id, fixture.authorization.redirect(attempt.callback()))
+            fixture.assertFailure(attempt, IdentityAuthorizationFailure.Unavailable)
+            fixture.retryAfter(attempt)
+        }
+    }
+
+    @Test
+    fun discoveryFailureIsUnavailableAndAllowsFreshAuthorization() = runTest {
+        val fixture = Fixture(this)
+        fixture.failDiscovery = true
+        fixture.assertDiscoveryUnavailableAndRetry(fixture.request())
+    }
+
+    @Test
+    fun challengeExpiryDuringDiscoveryIsUnavailableBeforeScheduledTimeout() = runTest {
+        val fixture = Fixture(this)
+        fixture.discoveryClockAdvanceMillis = 1000
+        fixture.assertDiscoveryUnavailableAndRetry(fixture.request(lifetimeMillis = 1000))
     }
 
     @Test
@@ -133,12 +167,12 @@ class OidcRequestTest {
             cancelled.requestCode,
             cancelled.activity
         )
-        fixture.assertFailure(cancelled, cancelled = true)
+        fixture.assertFailure(cancelled, reason = IdentityAuthorizationFailure.Cancelled)
         fixture.retryAfter(cancelled)
 
         val expired = fixture.begin(lifetimeMillis = 1000)
         advanceTimeBy(1000)
-        fixture.assertFailure(expired)
+        fixture.assertFailure(expired, IdentityAuthorizationFailure.Unavailable)
         fixture.retryAfter(expired)
     }
 
@@ -150,7 +184,11 @@ class OidcRequestTest {
 
         // Android can deliver the activity result to a recreated host before its first resume.
         fixture.authorization.browserReturned(attempt.id, attempt.requestCode, replacement)
-        fixture.assertFailure(attempt, cancelled = true, expectedHost = replacement)
+        fixture.assertFailure(
+            attempt,
+            reason = IdentityAuthorizationFailure.Cancelled,
+            expectedHost = replacement
+        )
         assertTrue(replacement.launches.isEmpty())
         assertTrue(fixture.exchanges.isEmpty())
         assertNull(fixture.authorization.redirect(attempt.callback()))
@@ -167,6 +205,8 @@ class OidcRequestTest {
         fixture.retryAfter(attempt)
     }
 
+    private enum class ExchangeFailure { Transport, RateLimited, ServiceUnavailable, ResponseRead }
+
     private class Fixture(private val scope: TestScope) {
         private val start = Instant.parse("2030-01-01T00:00:00Z")
         private val hosts = mutableListOf<String>()
@@ -175,6 +215,10 @@ class OidcRequestTest {
         var closedSessions = 0
             private set
         var nextToken: String? = null
+        var nextFailure: ExchangeFailure? = null
+        var failDiscovery = false
+        var discoveryClockAdvanceMillis = 0L
+        private var clockOffsetMillis = 0L
         private val client = OkHttpClient()
         private val transport = OidcTokenExchange(
             Call.Factory { request ->
@@ -183,30 +227,57 @@ class OidcRequestTest {
                 val body = JSONObject().put("token_type", "Bearer")
                     .put("id_token", nextToken ?: token()).toString()
                 nextToken = null
+                val failure = nextFailure.also { nextFailure = null }
                 object : Call by client.newCall(request) {
                     override fun enqueue(responseCallback: Callback) {
+                        if (failure == ExchangeFailure.Transport) {
+                            responseCallback.onFailure(this, IOException("Connection failed"))
+                            return
+                        }
+                        val status = when (failure) {
+                            ExchangeFailure.RateLimited -> 429
+                            ExchangeFailure.ServiceUnavailable -> 503
+                            else -> 200
+                        }
+                        val responseBody = if (failure == ExchangeFailure.ResponseRead) {
+                            TimeoutBody()
+                        } else {
+                            body.toResponseBody("application/json".toMediaType())
+                        }
                         responseCallback.onResponse(
                             this,
                             Response.Builder().request(request)
-                                .protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                                .body(body.toResponseBody("application/json".toMediaType())).build()
+                                .protocol(Protocol.HTTP_1_1).code(status).message("Fixture")
+                                .body(responseBody).build()
                         )
                     }
                 }
             }
         )
         val authorization = OidcAuthorization(
-            discover = {
-                AuthorizationServiceConfiguration(
-                    AuthorizationServiceDiscovery(
-                        JSONObject(
-                            """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
-                        "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
-                        "response_types_supported":["code"],"subject_types_supported":["public"],
-                        "id_token_signing_alg_values_supported":["RS256"]}"""
+            fetchDiscovery = { uri, callback ->
+                assertEquals("https://id.example/discovery", uri.toString())
+                clockOffsetMillis += discoveryClockAdvanceMillis
+                discoveryClockAdvanceMillis = 0
+                if (failDiscovery) {
+                    failDiscovery = false
+                    callback.onFetchConfigurationCompleted(
+                        null,
+                        AuthorizationException.GeneralErrors.NETWORK_ERROR
+                    )
+                } else {
+                    val configuration = AuthorizationServiceConfiguration(
+                        AuthorizationServiceDiscovery(
+                            JSONObject(
+                                """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
+                            "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
+                            "response_types_supported":["code"],"subject_types_supported":["public"],
+                            "id_token_signing_alg_values_supported":["RS256"]}"""
+                            )
                         )
                     )
-                )
+                    callback.onFetchConfigurationCompleted(configuration, null)
+                }
             },
             browser = { request ->
                 OidcBrowserSession(Intent(Intent.ACTION_VIEW, request.toUri())) { closedSessions++ }
@@ -220,10 +291,10 @@ class OidcRequestTest {
             dispatcher = StandardTestDispatcher(scope.testScheduler)
         )
 
-        fun begin(
+        fun request(
             purpose: IdentityPurpose = IdentityPurpose.ExplicitLogin,
             lifetimeMillis: Long = 300_000
-        ): Attempt {
+        ): Deferred<Result<String>> {
             val challenge = IdentityChallenge(
                 "service-context",
                 "client",
@@ -234,9 +305,17 @@ class OidcRequestTest {
                 purpose,
                 "bound-sender"
             )
-            val expectedHosts = hosts.size + 1
             val result = scope.async { runCatching { authorization.authorize(challenge) } }
             scope.runCurrent()
+            return result
+        }
+
+        fun begin(
+            purpose: IdentityPurpose = IdentityPurpose.ExplicitLogin,
+            lifetimeMillis: Long = 300_000
+        ): Attempt {
+            val expectedHosts = hosts.size + 1
+            val result = request(purpose, lifetimeMillis)
             assertEquals(expectedHosts, hosts.size)
             val activity = recordingActivity()
             val id = hosts.last()
@@ -257,15 +336,25 @@ class OidcRequestTest {
             assertEquals(token(), attempt.result.await().getOrThrow())
         }
 
+        suspend fun assertDiscoveryUnavailableAndRetry(request: Deferred<Result<String>>) {
+            assertTrue(request.isCompleted)
+            assertEquals(0L, scope.testScheduler.currentTime)
+            val failure = request.await().exceptionOrNull() as IdentityAuthorizationException
+            assertEquals(IdentityAuthorizationFailure.Unavailable, failure.reason)
+            assertTrue(hosts.isEmpty())
+            assertTrue(exchanges.isEmpty())
+            succeed(begin())
+        }
+
         suspend fun assertFailure(
             attempt: Attempt,
-            cancelled: Boolean = false,
+            reason: IdentityAuthorizationFailure,
             expectedHost: RecordingActivity = attempt.activity
         ) {
             scope.runCurrent()
             assertTrue(attempt.result.isCompleted)
             val failure = attempt.result.await().exceptionOrNull() as IdentityAuthorizationException
-            assertEquals(cancelled, failure.cancelled)
+            assertEquals(reason, failure.reason)
             assertTrue(expectedHost.finished)
         }
 
@@ -289,7 +378,19 @@ class OidcRequestTest {
             return "eyJhbGciOiJSUzI1NiJ9.$payload.c2lnbmF0dXJl"
         }
 
-        private fun now(): Instant = start.plusMillis(scope.testScheduler.currentTime)
+        private fun now(): Instant =
+            start.plusMillis(scope.testScheduler.currentTime + clockOffsetMillis)
+    }
+
+    private class TimeoutBody : ResponseBody() {
+        private val timedOut = object : ForwardingSource(Buffer()) {
+            override fun read(sink: Buffer, byteCount: Long): Long =
+                throw SocketTimeoutException("Timed out reading response body")
+        }.buffer()
+
+        override fun contentType() = "application/json".toMediaType()
+        override fun contentLength() = -1L
+        override fun source() = timedOut
     }
 
     private class Attempt(

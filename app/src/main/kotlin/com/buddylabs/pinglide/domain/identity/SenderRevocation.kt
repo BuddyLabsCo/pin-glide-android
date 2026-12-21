@@ -121,7 +121,13 @@ class SenderRevocation(
         } catch (failure: IdentityAuthorizationException) {
             proofFailed(
                 selection,
-                if (failure.cancelled) OwnerProofNotice.Cancelled else OwnerProofNotice.Failed
+                if (failure.reason ==
+                    IdentityAuthorizationFailure.Cancelled
+                ) {
+                    OwnerProofNotice.Cancelled
+                } else {
+                    OwnerProofNotice.Failed
+                }
             )
         } catch (_: Exception) {
             failed(selection)

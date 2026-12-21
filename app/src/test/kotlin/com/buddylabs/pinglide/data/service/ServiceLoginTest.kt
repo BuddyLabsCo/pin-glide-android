@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginFailure
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
@@ -109,10 +110,13 @@ class ServiceLoginTest {
                         assertEquals("retained", it.senderId)
                         assertEquals("restore-context", it.contextId)
                         assertEquals(purpose, it.purpose)
-                        throw IdentityAuthorizationException(cancelled = true)
+                        throw IdentityAuthorizationException(IdentityAuthorizationFailure.Cancelled)
                     }
                 }.exceptionOrNull()
-                assertTrue((failure as IdentityAuthorizationException).cancelled)
+                assertTrue(
+                    (failure as IdentityAuthorizationException).reason ==
+                        IdentityAuthorizationFailure.Cancelled
+                )
             }
             assertEquals(2, server.requestCount)
         }

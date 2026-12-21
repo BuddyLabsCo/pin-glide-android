@@ -110,8 +110,15 @@ fun interface LoginService {
 
 class IdentityStorageException : Exception("Protected identity is unavailable")
 
-class IdentityAuthorizationException(val cancelled: Boolean = false) :
-    Exception("Identity authorization did not complete")
+enum class IdentityAuthorizationFailure {
+    InvalidAuthentication,
+    Cancelled,
+    Unavailable
+}
+
+class IdentityAuthorizationException(
+    val reason: IdentityAuthorizationFailure = IdentityAuthorizationFailure.InvalidAuthentication
+) : Exception("Identity authorization did not complete")
 
 enum class LoginFailure {
     Unavailable,

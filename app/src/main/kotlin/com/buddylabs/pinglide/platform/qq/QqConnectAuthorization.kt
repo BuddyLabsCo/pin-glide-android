@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
 import com.buddylabs.pinglide.domain.identity.QqAuthorization
 import com.tencent.tauth.IUiListener
 import com.tencent.tauth.UiError
@@ -54,7 +55,15 @@ class QqConnectAuthorization(private val context: Context) : QqAuthorization {
         pending = null
         if (request.continuation.isActive) {
             if (code.isNullOrBlank()) {
-                request.continuation.resumeWithException(IdentityAuthorizationException(cancelled))
+                request.continuation.resumeWithException(
+                    IdentityAuthorizationException(
+                        if (cancelled) {
+                            IdentityAuthorizationFailure.Cancelled
+                        } else {
+                            IdentityAuthorizationFailure.InvalidAuthentication
+                        }
+                    )
+                )
             } else {
                 request.continuation.resume(code)
             }
