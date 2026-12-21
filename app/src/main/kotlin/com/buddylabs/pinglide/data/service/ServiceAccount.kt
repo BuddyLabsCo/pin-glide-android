@@ -15,7 +15,7 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
     override suspend fun profile(identity: SenderIdentity): String? {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
-            accessTokenProvider = { identity.upload.token }
+            accessTokenProvider = { identity.management.token }
         }
         val response = api.getSelfAccountWithHttpInfo()
         if (response is ClientError) requireCurrentSenderAccess(response.statusCode, response.body)

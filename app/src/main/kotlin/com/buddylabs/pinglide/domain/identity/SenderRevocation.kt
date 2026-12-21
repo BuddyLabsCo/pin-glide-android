@@ -12,7 +12,11 @@ import kotlinx.coroutines.withTimeout
 enum class RevocationReply { Revoked, CurrentSenderRevoked, WrongAccount, ProofFailed, Unconfirmed }
 
 fun interface SenderRevocationService {
-    suspend fun revoke(identity: SenderIdentity, senderId: String, code: String): RevocationReply
+    suspend fun revoke(
+        identity: SenderIdentity,
+        senderId: String,
+        proof: OwnerProof
+    ): RevocationReply
 }
 
 enum class RevocationStep {
@@ -44,7 +48,7 @@ class SenderRevocation(
     private val mutableState = MutableStateFlow<SenderRevocationState?>(null)
     val state = mutableState.asStateFlow()
     private var request: Job? = null
-    private var proofCode: String? = null
+    private var proof: OwnerProof? = null
 
     init {
         scope.launch {
@@ -98,6 +102,7 @@ class SenderRevocation(
             val code = authorization.authorize()
             if (!isCurrent(selection)) return
             require(code.isNotBlank() && code.length <= 512)
+            val ownerProof = OwnerProof(contextId = "", idToken = code)
             val current = store.read()
             check(current.generation == snapshot.generation)
             check(current.identity?.management?.token == identity.management.token)
@@ -105,9 +110,11 @@ class SenderRevocation(
             check(!renewal.isRegistrationClosed(identity))
             synchronized(this) {
                 if (!transition(selection, RevocationStep.Submitting)) return
-                proofCode = code
+                proof = ownerProof
             }
-            val reply = withTimeout(30_000) { service.revoke(identity, selection.senderId, code) }
+            val reply = withTimeout(30_000) {
+                service.revoke(identity, selection.senderId, ownerProof)
+            }
             acceptReply(selection, identity, reply)
         } catch (_: TimeoutCancellationException) {
             failed(selection)
@@ -126,13 +133,13 @@ class SenderRevocation(
     @Synchronized
     fun retry(expected: SenderRevocationState) {
         if (state.value !== expected || expected.step != RevocationStep.Unconfirmed) return
-        val code = proofCode ?: return
+        val ownerProof = proof ?: return
         if (!transition(expected.selection, RevocationStep.Retrying)) return
         renewal.retrySelfRevocation(expected.selection)
-        request = scope.launch { retryAndSubmit(expected.selection, code) }
+        request = scope.launch { retryAndSubmit(expected.selection, ownerProof) }
     }
 
-    private suspend fun retryAndSubmit(selection: SenderSelection, code: String) {
+    private suspend fun retryAndSubmit(selection: SenderSelection, ownerProof: OwnerProof) {
         try {
             val read = withTimeout(30_000) { inventory.reload(selection) }
             if (!isCurrent(selection)) return
@@ -151,7 +158,9 @@ class SenderRevocation(
                 complete(selection, identity)
             } else {
                 val reply =
-                    withTimeout(30_000) { service.revoke(identity, selection.senderId, code) }
+                    withTimeout(30_000) {
+                        service.revoke(identity, selection.senderId, ownerProof)
+                    }
                 acceptReply(selection, identity, reply)
             }
         } catch (_: TimeoutCancellationException) {
@@ -212,7 +221,7 @@ class SenderRevocation(
         } else {
             synchronized(this) {
                 if (!transition(selection, RevocationStep.Revoked)) return
-                proofCode = null
+                proof = null
                 inventory.refresh()
             }
         }
@@ -231,7 +240,7 @@ class SenderRevocation(
     @Synchronized
     private fun proofFailed(selection: SenderSelection, notice: OwnerProofNotice) {
         if (!isCurrent(selection)) return
-        proofCode = null
+        proof = null
         mutableState.value = SenderRevocationState(selection, RevocationStep.Proof, notice)
     }
 
@@ -268,7 +277,7 @@ class SenderRevocation(
     private fun clear() {
         state.value?.selection?.let(renewal::finishSelfRevocation)
         mutableState.value = null
-        proofCode = null
+        proof = null
         request?.cancel()
         request = null
         inventory.clearSelection()

@@ -47,6 +47,8 @@ data class IdentitySnapshot(
 @Serializable
 data class SenderContext(val accountId: String, val senderId: String)
 
+data class OwnerProof(val contextId: String, val idToken: String)
+
 interface IdentityStore {
     suspend fun read(): IdentitySnapshot
 

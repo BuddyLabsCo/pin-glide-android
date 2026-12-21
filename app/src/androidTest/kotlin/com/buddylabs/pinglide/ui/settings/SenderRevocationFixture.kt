@@ -17,6 +17,7 @@ import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
+import com.buddylabs.pinglide.domain.identity.OwnerProof
 import com.buddylabs.pinglide.domain.identity.QqAuthorization
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RevocationReply
@@ -78,8 +79,8 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInvent
         inventory,
         renewal,
         authorization,
-        { owner, senderId, code ->
-            service.revoke(owner, senderId, code).also {
+        { owner, senderId, proof ->
+            service.revoke(owner, senderId, OwnerProof(proof.contextId, proof.idToken)).also {
                 if (it == RevocationReply.Revoked) revokedSenderId = senderId
             }
         },
