@@ -1,5 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccountService
+import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalOperation
@@ -34,12 +36,10 @@ class ServiceIdentityAuthorizationTest {
     fun profileAndAuthorizationUseManagementCredential() = runBlocking {
         val headers = CopyOnWriteArrayList<String>()
         val service = ServiceAccount("https://example.invalid", recordingClient(headers))
-        val authorization = CurrentSenderAuthorizationService(
-            "https://example.invalid",
-            recordingClient(headers)
-        )
+        val account: AccountService = service
+        val authorization: CurrentSenderAuthorizationCheck = service
 
-        assertEquals("username", service.profile(identity))
+        assertEquals("username", account.profile(identity))
         authorization.check(identity)
         assertEquals(listOf("Bearer management", "Bearer management"), headers)
     }

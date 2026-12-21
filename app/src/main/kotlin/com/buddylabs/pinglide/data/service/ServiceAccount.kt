@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
+import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.generated.http.api.IdentityApi
@@ -13,7 +14,12 @@ import kotlinx.serialization.SerializationException
 import okhttp3.Call
 
 class ServiceAccount(private val baseUrl: String, private val client: Call.Factory) :
-    AccountService {
+    AccountService,
+    CurrentSenderAuthorizationCheck {
+    override suspend fun check(identity: SenderIdentity) {
+        profile(identity)
+    }
+
     override suspend fun profile(identity: SenderIdentity): String? {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {

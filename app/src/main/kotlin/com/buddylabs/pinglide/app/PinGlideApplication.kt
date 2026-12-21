@@ -4,7 +4,6 @@ import android.app.Application
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.CredentialRenewalService
-import com.buddylabs.pinglide.data.service.CurrentSenderAuthorizationService
 import com.buddylabs.pinglide.data.service.OwnPairingService
 import com.buddylabs.pinglide.data.service.PairingSessionService
 import com.buddylabs.pinglide.data.service.ServiceAccount
@@ -108,11 +107,13 @@ class PinGlideApplication : Application() {
     internal suspend fun sendHomeTestMessage(pairingId: String) =
         pairingTestMessage.sendFromHome(pairingId, pairingService)
 
+    private val serviceAccount by lazy { ServiceAccount(BuildConfig.SERVICE_URL, identityClient) }
+
     val accountSession by lazy {
         AccountSession(
             identityStore,
             credentialRenewal,
-            ServiceAccount(BuildConfig.SERVICE_URL, identityClient),
+            serviceAccount,
             processScope
         )
     }
@@ -141,7 +142,7 @@ class PinGlideApplication : Application() {
     private val currentSenderAuthorization by lazy {
         CurrentSenderAuthorization(
             credentialRenewal,
-            CurrentSenderAuthorizationService(BuildConfig.SERVICE_URL, identityClient)
+            serviceAccount
         )
     }
 

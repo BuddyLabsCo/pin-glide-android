@@ -110,20 +110,7 @@ class SenderRevocation(
             require(challenge.fresh && challenge.contextId.isNotBlank())
             val idToken = authorization.authorize(challenge)
             require(idToken.isNotBlank() && idToken.length <= 65_536)
-            val ownerProof = OwnerProof(challenge.contextId, idToken)
-            checkChallengeAuthority(selection, snapshot, identity)
-            synchronized(this) {
-                if (!isCurrent(selection)) return
-                if (state.value?.step != RevocationStep.Retrying &&
-                    !transition(selection, RevocationStep.Submitting)
-                ) {
-                    return
-                }
-            }
-            val reply = withTimeout(30_000) {
-                service.revoke(identity, selection.senderId, ownerProof)
-            }
-            acceptReply(selection, identity, reply)
+            submitAuthenticated(selection, snapshot, OwnerProof(challenge.contextId, idToken))
         } catch (_: TimeoutCancellationException) {
             failed(selection)
         } catch (cancelled: CancellationException) {
@@ -136,6 +123,41 @@ class SenderRevocation(
         } catch (_: Exception) {
             failed(selection)
         }
+    }
+
+    private suspend fun submitAuthenticated(
+        selection: SenderSelection,
+        authorized: IdentitySnapshot,
+        proof: OwnerProof
+    ) {
+        val read = withTimeout(30_000) { inventory.awaitCurrentRead(selection) }
+            ?: error("Sender inventory unavailable")
+        val current = store.read()
+        val absent = checkNotNull(read.senders).none { it.senderId == selection.senderId }
+        val identity = if (absent) {
+            checkNotNull(current.identity)
+        } else {
+            check(current.generation == authorized.generation)
+            checkNotNull(authorized.identity)
+        }
+        checkOwner(selection, current, identity)
+        synchronized(this) {
+            if (!isCurrent(selection)) return
+            check(inventory.isCurrentRead(selection, read, current))
+            if (!absent && state.value?.step != RevocationStep.Retrying &&
+                !transition(selection, RevocationStep.Submitting)
+            ) {
+                return
+            }
+        }
+        if (absent) {
+            complete(selection, identity)
+            return
+        }
+        val reply = withTimeout(30_000) {
+            service.revoke(identity, selection.senderId, proof)
+        }
+        acceptReply(selection, identity, reply)
     }
 
     private suspend fun checkChallengeAuthority(
