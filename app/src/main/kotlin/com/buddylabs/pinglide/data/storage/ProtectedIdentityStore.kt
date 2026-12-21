@@ -40,13 +40,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
-class ProtectedIdentityStore(context: Context) :
-    IdentityStore,
+class ProtectedIdentityStore internal constructor(
+    directory: File,
+    private val protection: SnapshotProtection
+) : IdentityStore,
     LogoutStore,
     PairingStore {
-    private val file = File(context.noBackupFilesDir, "identity.snapshot")
-    private val logoutMarker = File(context.noBackupFilesDir, "identity.logged-out")
-    private val protection = SnapshotProtection()
+    constructor(context: Context) : this(context.noBackupFilesDir, SnapshotProtection())
+
+    private val file = File(directory, "identity.snapshot")
+    private val logoutMarker = File(directory, "identity.logged-out")
     private val writer = writers.computeIfAbsent(file.canonicalPath) { Mutex() }
     private val json = Json {
         ignoreUnknownKeys = true
@@ -125,16 +128,16 @@ class ProtectedIdentityStore(context: Context) :
         writer.withLock {
             storageOperation {
                 val (document, authority, alias) = load()
-                val current = pairings(document, authority)
                 if (authority.generation != expected.authority.generation ||
                     authority.identity == null || authority.refreshState.closesRegistration ||
                     authority.refreshState != expected.authority.refreshState ||
                     authority.identity.accountId != expected.authority.identity?.accountId ||
-                    authority.identity.senderId != expected.authority.identity.senderId ||
-                    current.revision != expected.revision
+                    authority.identity.senderId != expected.authority.identity.senderId
                 ) {
                     return@storageOperation false
                 }
+                val current = pairings(document, authority)
+                if (current.revision != expected.revision) return@storageOperation false
                 persist(
                     pairingDocument(document, current, transform(current), listed, advanceRevision),
                     alias,
@@ -148,16 +151,6 @@ class ProtectedIdentityStore(context: Context) :
         val items = document["pairings"]?.jsonArray?.map { entry ->
             json.readPairing(document, entry.jsonObject, protection)
         }.orEmpty()
-        if (items.isNotEmpty()) {
-            require(
-                document["pairingsAccountId"]?.jsonPrimitive?.content ==
-                    authority.identity?.accountId
-            )
-            require(
-                document["pairingsSenderId"]?.jsonPrimitive?.content == authority.identity?.senderId
-            )
-            require(items.map { it.pairingId }.distinct().size == items.size)
-        }
         return PairingSnapshot(
             authority,
             document["pairingsRevision"]?.jsonPrimitive?.long ?: 0,
@@ -221,6 +214,28 @@ class ProtectedIdentityStore(context: Context) :
         }
     }
 
+    override suspend fun clearAfterAccountSwitch(
+        expectedGeneration: Long,
+        attempt: LoginAttempt
+    ): Boolean = withContext(Dispatchers.IO) {
+        writer.withLock {
+            storageOperation {
+                val (_, original, _) = load()
+                if (original.generation != expectedGeneration || original.identity == null ||
+                    original.refreshState.closesRegistration
+                ) {
+                    return@storageOperation false
+                }
+                val next = IdentitySnapshot(
+                    generation = Math.addExact(original.generation, 1),
+                    refreshState = RefreshState.LoggedOut,
+                    closedSenderIds = original.closedSenderIds
+                )
+                persist(registrationDocument(next), null, attempt)
+            }
+        }
+    }
+
     override suspend fun updateRenewal(
         expected: IdentitySnapshot,
         replacement: IdentitySnapshot,
@@ -243,7 +258,9 @@ class ProtectedIdentityStore(context: Context) :
                     return@storageOperation persist(
                         registrationDocument(replacement),
                         alias,
-                        attempt
+                        attempt,
+                        registrationRevoked =
+                            replacement.refreshState == RefreshState.RegistrationRevoked
                     )
                 }
                 check(!original.refreshState.closesRegistration)
@@ -276,13 +293,7 @@ class ProtectedIdentityStore(context: Context) :
                         "refreshState" to json.encodeToJsonElement(replacement.refreshState)
                     )
                 )
-                persist(
-                    next,
-                    alias,
-                    attempt,
-                    registrationRevoked =
-                        replacement.refreshState == RefreshState.RegistrationRevoked
-                )
+                persist(next, alias, attempt)
             }
         }
     }
@@ -298,6 +309,9 @@ class ProtectedIdentityStore(context: Context) :
                 if (original.generation != expectedGeneration) return@storageOperation false
                 check(!original.refreshState.closesRegistration)
                 check(identity.senderId !in original.closedSenderIds)
+                if (original.restoration != null && !original.retainsSender(identity)) {
+                    return@storageOperation false
+                }
                 val previous = original.identity
                 if (previous == null) {
                     check(
@@ -438,17 +452,21 @@ class ProtectedIdentityStore(context: Context) :
         registrationRevoked: Boolean
     ): Boolean {
         val pending = File(file.parentFile, "identity.snapshot.new")
-        FileOutputStream(pending).use { stream ->
-            stream.write(bytes)
-            stream.fd.sync()
-        }
-        return attempt.commit(registrationRevoked) {
-            Files.move(
-                pending.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING
-            )
+        try {
+            FileOutputStream(pending).use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            return attempt.commit(registrationRevoked) {
+                Files.move(
+                    pending.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } finally {
+            Files.deleteIfExists(pending.toPath())
         }
     }
 

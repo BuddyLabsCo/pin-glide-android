@@ -72,41 +72,48 @@ class ExplicitLogin(
     }
 
     suspend fun login(registerNew: Boolean = false) {
-        if (state.value !in
+        if (logoutState.value != LogoutState.Ready || state.value !in
             listOf(LoginState.Entry, LoginState.Error, LoginState.RestorationError)
         ) {
             return
         }
-        val current = LoginAttempt()
+        val (current, expectedSession) = renewal.beginLoginAttempt()
         attempt = current
-        val expectedSession = renewal.sessionGeneration
-        val retained = snapshot.restoration?.takeUnless { registerNew }
+        val retained = snapshot.restoration
         mutableState.value = LoginState.Loading
         try {
+            require(!registerNew || retained == null)
             val name = senderName()
+            check(isCurrent(current, expectedSession))
             check(store.read().generation == snapshot.generation)
             val identity = service.login(name, senderId = retained?.senderId) { challenge ->
-                check(attempt === current && renewal.sessionGeneration == expectedSession)
+                check(isCurrent(current, expectedSession))
                 check(store.read().generation == snapshot.generation)
                 authorization.authorize(challenge).also {
-                    check(attempt === current && renewal.sessionGeneration == expectedSession)
+                    check(isCurrent(current, expectedSession))
                     check(store.read().generation == snapshot.generation)
                 }
             }
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()
-            if (attempt === current) {
+            if (isCurrent(current, expectedSession)) {
                 mutableState.value =
                     if (current.accepted) LoginState.FirstDevice else LoginState.Entry
             }
             throw cancelled
         } catch (failure: Exception) {
-            if (attempt === current) {
+            if (isCurrent(current, expectedSession)) {
                 mutableState.value = loginFailure(failure, retained)
             }
+        } finally {
+            renewal.loginAttempts.finish(current)
         }
     }
+
+    private fun isCurrent(current: LoginAttempt, expectedSession: Long): Boolean =
+        attempt === current && renewal.loginAttempts.isCurrent(current) &&
+            renewal.sessionGeneration == expectedSession
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
@@ -125,11 +132,11 @@ class ExplicitLogin(
         retained: SenderContext?,
         expectedSession: Long
     ) {
-        if (attempt !== current || renewal.sessionGeneration != expectedSession) return
+        if (!isCurrent(current, expectedSession)) return
         identity.validate(clock.instant(), requireFresh = true)
         require(
-            retained == null || retained.accountId != identity.accountId ||
-                retained.senderId == identity.senderId
+            retained == null ||
+                (retained.accountId == identity.accountId && retained.senderId == identity.senderId)
         )
         require(identity.senderId !in snapshot.closedSenderIds)
         try {
@@ -137,16 +144,22 @@ class ExplicitLogin(
         } finally {
             if (current.accepted) {
                 withContext(NonCancellable) {
-                    if (renewal.resumeSession(expectedSession)) renewal.recover()
+                    if (renewal.resumeSession(expectedSession, current)) {
+                        renewal.recover()
+                        if (attempt === current && renewal.loginAttempts.isCurrent(current) &&
+                            renewal.isSessionCurrent(expectedSession + 1)
+                        ) {
+                            mutableState.value = LoginState.FirstDevice
+                        }
+                    }
                 }
             }
         }
-        if (attempt === current) mutableState.value = LoginState.FirstDevice
     }
 
     fun cancel() {
         val current = attempt
-        current?.cancel()
+        current?.let(renewal.loginAttempts::finish)
         mutableState.value =
             if (current?.accepted == true) LoginState.FirstDevice else LoginState.Entry
         attempt = null

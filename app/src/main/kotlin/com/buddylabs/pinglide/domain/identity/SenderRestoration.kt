@@ -2,8 +2,10 @@ package com.buddylabs.pinglide.domain.identity
 
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, Restored }
 
@@ -21,11 +23,11 @@ class SenderRestoration(
 
     suspend fun restore() {
         if (state.value == RestorationState.Loading) return
-        val current = LoginAttempt()
+        val (current, expectedSession) = renewal.beginLoginAttempt()
         attempt = current
         mutableState.value = RestorationState.Loading
         try {
-            finish(current, restore(current))
+            finish(current, restore(current, expectedSession))
         } catch (cancelled: CancellationException) {
             finish(current, RestorationState.Cancelled)
             throw cancelled
@@ -48,14 +50,13 @@ class SenderRestoration(
         } catch (_: Exception) {
             finish(current, RestorationState.Error)
         } finally {
-            current.cancel()
+            renewal.loginAttempts.finish(current)
         }
     }
 
-    private suspend fun restore(current: LoginAttempt): RestorationState {
+    private suspend fun restore(current: LoginAttempt, expectedSession: Long): RestorationState {
         val original = restorationSnapshot() ?: return RestorationState.Idle
-        val expectedSession = renewal.sessionGeneration
-        if (attempt !== current) return RestorationState.Cancelled
+        if (!isCurrent(original, current, expectedSession)) return RestorationState.Idle
         val saved = checkNotNull(original.identity)
         val name = deviceName()
         require(
@@ -83,9 +84,15 @@ class SenderRestoration(
         identity.validate(clock.instant(), requireFresh = true)
         if (identity.accountId != saved.accountId) return RestorationState.AccountMismatch
         require(identity.senderId == saved.senderId)
-        check(store.accept(original.generation, identity, current))
-        if (!renewal.isSessionCurrent(expectedSession)) return RestorationState.Idle
-        renewal.recover()
+        try {
+            check(store.accept(original.generation, identity, current))
+        } finally {
+            if (current.accepted) {
+                withContext(NonCancellable) {
+                    if (renewal.resumeSession(expectedSession, current)) renewal.recover()
+                }
+            }
+        }
         return RestorationState.Restored
     }
 
@@ -94,9 +101,14 @@ class SenderRestoration(
         current: LoginAttempt,
         session: Long
     ): Boolean {
-        if (attempt !== current || !renewal.isSessionCurrent(session)) return false
+        if (attempt !== current || !renewal.loginAttempts.isCurrent(current) ||
+            !renewal.isSessionCurrent(session)
+        ) {
+            return false
+        }
         val latest = store.read()
-        return attempt === current && latest.generation == expected.generation &&
+        return attempt === current && renewal.loginAttempts.isCurrent(current) &&
+            renewal.isSessionCurrent(session) && latest.generation == expected.generation &&
             latest.identity?.accountId == expected.identity?.accountId &&
             latest.identity?.senderId == expected.identity?.senderId &&
             !latest.refreshState.closesRegistration
@@ -120,7 +132,8 @@ class SenderRestoration(
     fun cancel() {
         val current = attempt ?: return
         current.cancel()
-        finish(current, RestorationState.Cancelled)
+        if (state.value != RestorationState.Restored) finish(current, RestorationState.Cancelled)
+        renewal.loginAttempts.finish(current)
         attempt = null
     }
 
@@ -139,6 +152,7 @@ class SenderRestoration(
     private fun finish(current: LoginAttempt, result: RestorationState) {
         if (attempt === current) {
             mutableState.value = when {
+                !renewal.loginAttempts.isCurrent(current) -> RestorationState.Idle
                 current.registrationRevoked -> RestorationState.Idle
                 current.accepted -> RestorationState.Restored
                 else -> result

@@ -24,7 +24,8 @@ class CredentialRenewal(
     private val gate = Mutex()
     private var flight: Deferred<IdentitySnapshot>? = null
     private var logoutFlight: Deferred<RefreshCredential?>? = null
-    private var closureCommit = LoginAttempt()
+    private val authorityCommits = CommitAttempts()
+    internal val loginAttempts = CommitAttempts()
 
     @Volatile
     private var loggedOut = false
@@ -42,7 +43,8 @@ class CredentialRenewal(
     @Synchronized
     fun logout(store: LogoutStore): Deferred<RefreshCredential?> {
         logoutFlight?.takeUnless { it.isCompleted }?.let { return it }
-        closureCommit.cancel()
+        authorityCommits.cancel()
+        loginAttempts.cancel()
         loggedOut = true
         closures.clear()
         sessionGeneration++
@@ -63,16 +65,28 @@ class CredentialRenewal(
     }
 
     @Synchronized
-    fun resumeSession(expectedSession: Long): Boolean {
+    fun resumeSession(expectedSession: Long, attempt: LoginAttempt? = null): Boolean {
         if (sessionGeneration != expectedSession) return false
+        if (attempt != null && !loginAttempts.isCurrent(attempt)) return false
+        if (attempt == null) loginAttempts.cancel()
+        authorityCommits.cancel()
         sessionGeneration++
         onAuthorityReset()
-        closureCommit = LoginAttempt()
+        flight = null
         loggedOut = false
         logoutFlight = null
         publish(AuthorizationState.Checking)
         return true
     }
+
+    @Synchronized
+    internal fun beginLoginAttempt() = loginAttempts.begin() to sessionGeneration
+
+    @Synchronized
+    private fun authorityCommit() = authorityCommits.begin().also { if (loggedOut) it.cancel() }
+
+    private suspend fun updateAuthority(expected: IdentitySnapshot, replacement: IdentitySnapshot) =
+        store.updateRenewal(expected, replacement, authorityCommit())
 
     fun finishLogout(operation: Deferred<RefreshCredential?>) {
         if (logoutFlight === operation) logoutFlight = null
@@ -125,7 +139,7 @@ class CredentialRenewal(
                 requireAuthority(current)
                 require(failure == RefreshState.LoginRequired)
                 val replacement = current.copy(refreshState = failure)
-                val saved = store.updateRenewal(current, replacement)
+                val saved = updateAuthority(current, replacement)
                 requireAuthority(if (saved) replacement else store.read())
             }
         }
@@ -207,17 +221,7 @@ class CredentialRenewal(
         logoutFlight?.await()
         if (logoutState.value == LogoutState.Failed) throw IdentityStorageException()
         return gate.withLock {
-            val current = readAuthority()
-            if (current.refreshState == RefreshState.LoggedOut) {
-                publish(AuthorizationState.LoginRequired)
-                return@withLock current
-            }
-            if (!current.refreshState.closesRegistration) throw IdentityStorageException()
-            val next = current.copy(
-                generation = Math.addExact(current.generation, 1),
-                refreshState = RefreshState.Active
-            )
-            if (!store.updateRenewal(current, next)) throw IdentityStorageException()
+            val next = store.prepareRegistration(readAuthority())
             publish(AuthorizationState.LoginRequired)
             next
         }
@@ -240,6 +244,8 @@ class CredentialRenewal(
         session: Long = sessionGeneration
     ) {
         if (!isSessionCurrent(session) || !destination.closesRegistration) return
+        loginAttempts.cancel()
+        authorityCommits.cancel()
         closures.retain(identity, destination, terminalSnapshot, session)
         onAuthorityReset()
     }
@@ -255,7 +261,7 @@ class CredentialRenewal(
                     generation = Math.addExact(current.generation, 1),
                     refreshState = RefreshState.RegistrationClosed
                 )
-                if (!store.updateRenewal(current, next)) throw IdentityStorageException()
+                if (!updateAuthority(current, next)) throw IdentityStorageException()
                 publish(AuthorizationState.RegistrationClosed)
                 next
             }
@@ -286,7 +292,7 @@ class CredentialRenewal(
             closedSenderIds = current.closedSenderIds + expected.senderId
         )
         retainRevocation(expected, destination, next)
-        val saved = store.updateRenewal(current, next, closureCommit)
+        val saved = updateAuthority(current, next)
         if (loggedOut) return
         if (!saved) {
             requireAuthority(store.read())
@@ -390,7 +396,7 @@ class CredentialRenewal(
         val pending = original.copy(renewal = operation)
         val saved = gate.withLock {
             requireAuthority(store.read())
-            store.updateRenewal(original, pending)
+            updateAuthority(original, pending)
         }
         if (!saved) return store.read()
         return send(pending)
@@ -426,7 +432,7 @@ class CredentialRenewal(
             gate.withLock {
                 requireAuthority(store.read())
                 onAuthorityReset()
-                if (store.updateRenewal(pending, accepted)) accepted else store.read()
+                if (updateAuthority(pending, accepted)) accepted else store.read()
             }
         } catch (failure: RenewalServiceException) {
             requireSession(session)
@@ -479,7 +485,7 @@ class CredentialRenewal(
     ): IdentitySnapshot = gate.withLock {
         requireAuthority(store.read())
         val replacement = original.copy(refreshState = refreshState)
-        if (store.updateRenewal(original, replacement)) replacement else store.read()
+        if (updateAuthority(original, replacement)) replacement else store.read()
     }
 
     @Synchronized

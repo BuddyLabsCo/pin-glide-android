@@ -210,6 +210,11 @@ class LogoutConfirmationTest {
             store = object : LogoutStore {
                 override suspend fun logout(): RefreshCredential? =
                     error("Unexpected storage logout")
+
+                override suspend fun clearAfterAccountSwitch(
+                    expectedGeneration: Long,
+                    attempt: LoginAttempt
+                ): Boolean = error("Unexpected account switch")
             },
             renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope),
             service = object : AccountService {

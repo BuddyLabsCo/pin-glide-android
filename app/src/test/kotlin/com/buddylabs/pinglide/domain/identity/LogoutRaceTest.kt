@@ -307,6 +307,71 @@ class LogoutRaceTest {
         assertEquals(listOf("pairing-key"), store.pairingKeys)
     }
 
+    @Test
+    fun logoutInvalidatesLoginAlreadyWaitingToCommit() = withSession {
+        renewal.logout(store).await()
+        val login = login(identity).also { it.beginRegistration() }
+        val pending = Pause()
+        store.writePause = pending
+        val request = scope.async(start = CoroutineStart.UNDISPATCHED) { login.login() }
+        pending.entered.await()
+        val logout = Pause()
+        store.logoutPause = logout
+        val local = renewal.logout(store)
+        logout.entered.await()
+        pending.resume.complete(Unit)
+        request.await()
+        logout.resume.complete(Unit)
+        local.await()
+
+        assertEquals(0, store.loginCommits)
+        assertTrue(login.state.value != LoginState.FirstDevice)
+        assertLoggedOut()
+    }
+
+    @Test
+    fun newerLoginInvalidatesOlderAttemptBeforeEitherCommits() = withSession {
+        renewal.logout(store).await()
+        val first = login(identity).also { it.beginRegistration() }
+        val second = login(identity).also { it.beginRegistration() }
+        val pending = Pause()
+        store.writePause = pending
+        val request = scope.async(start = CoroutineStart.UNDISPATCHED) { first.login() }
+        pending.entered.await()
+        second.login()
+        pending.resume.complete(Unit)
+        request.await()
+
+        assertEquals(1, store.loginCommits)
+        assertEquals(LoginState.FirstDevice, second.state.value)
+        assertTrue(first.state.value != LoginState.FirstDevice)
+    }
+
+    @Test
+    fun logoutCancelsRenewalWaitingToCommit() = withSession {
+        val pending = Pause()
+        renew = RenewalService { _, operation ->
+            store.writePause = pending
+            val replacement = SenderIdentity(
+                identity.accountId,
+                identity.senderId,
+                identity.management,
+                identity.upload,
+                RefreshCredential("new-refresh", identity.refresh.expiresAt)
+            )
+            RenewalReply(operation.operationId, operation.attempt.toLong(), replacement)
+        }
+        val request = scope.async {
+            runCatching { renewal.authorize(CredentialAccess.Management, rejectedGeneration = 1) }
+        }
+        pending.entered.await()
+        val local = renewal.logout(store)
+        pending.resume.complete(Unit)
+        assertEquals("refresh", local.await()?.token)
+        request.await()
+        assertLoggedOut()
+    }
+
     private fun withSession(test: suspend Session.() -> Unit) = runBlocking {
         withTimeout(5_000) {
             val session = Session(CoroutineScope(coroutineContext + Job()))
@@ -328,17 +393,18 @@ class LogoutRaceTest {
             RefreshCredential("refresh", now.plusSeconds(86_400).toString())
         )
         val store = MemoryStore(IdentitySnapshot(generation = 1, identity = identity))
+        var renew = RenewalService { _, _ -> error("Unexpected renewal") }
         val renewal = CredentialRenewal(
             store,
-            RenewalService { _, _ -> error("Unexpected renewal") },
+            RenewalService { credential, operation -> renew.renew(credential, operation) },
             scope,
             Clock.fixed(now, ZoneOffset.UTC)
         )
 
-        fun login() = ExplicitLogin(
+        fun login(reply: SenderIdentity? = null) = ExplicitLogin(
             store,
             ChallengeAuthorization { error("Unexpected authorization") },
-            LoginService { _, _, _ -> error("Unexpected login") },
+            LoginService { _, _, _ -> reply ?: error("Unexpected login") },
             renewal,
             { "Phone" },
             Clock.fixed(now, ZoneOffset.UTC)
@@ -377,6 +443,7 @@ class LogoutRaceTest {
         var failLogout = false
         var failReads = 0
         var pairingKeys = listOf("pairing-key")
+        var loginCommits = 0
 
         override suspend fun read(): IdentitySnapshot {
             if (failReads > 0) {
@@ -384,16 +451,12 @@ class LogoutRaceTest {
                 throw IdentityStorageException()
             }
             val current = snapshot
-            val paused = readPause
-            readPause = null
-            paused?.await()
+            readPause?.also { readPause = null }?.await()
             return current
         }
 
         override suspend fun logout(): RefreshCredential? {
-            val paused = logoutPause
-            logoutPause = null
-            paused?.await()
+            logoutPause?.also { logoutPause = null }?.await()
             if (failLogout) throw IdentityStorageException()
             if (snapshot.refreshState.closesRegistration) return null
             val credential = snapshot.identity?.refresh
@@ -401,15 +464,18 @@ class LogoutRaceTest {
             return credential
         }
 
+        override suspend fun clearAfterAccountSwitch(
+            expectedGeneration: Long,
+            attempt: LoginAttempt
+        ): Boolean = error("Unexpected account switch")
+
         override suspend fun updateRenewal(
             expected: IdentitySnapshot,
             replacement: IdentitySnapshot,
             attempt: LoginAttempt
         ): Boolean {
             if (snapshot != expected) return false
-            val paused = writePause
-            writePause = null
-            paused?.await()
+            writePause?.also { writePause = null }?.await()
             return attempt.commit {
                 snapshot = replacement
                 if (replacement.refreshState.closesRegistration) pairingKeys = emptyList()
@@ -420,6 +486,14 @@ class LogoutRaceTest {
             expectedGeneration: Long,
             identity: SenderIdentity,
             attempt: LoginAttempt
-        ): Boolean = error("Unexpected login commit")
+        ): Boolean {
+            if (snapshot.generation != expectedGeneration) return false
+            return updateRenewal(
+                snapshot,
+                IdentitySnapshot(expectedGeneration + 1, identity),
+                attempt
+            )
+                .also { if (it) loginCommits++ }
+        }
     }
 }

@@ -79,6 +79,19 @@ interface IdentityStore {
     ): Boolean
 }
 
+internal suspend fun IdentityStore.prepareRegistration(
+    current: IdentitySnapshot
+): IdentitySnapshot {
+    if (current.refreshState == RefreshState.LoggedOut) return current
+    if (!current.refreshState.closesRegistration) throw IdentityStorageException()
+    val next = current.copy(
+        generation = Math.addExact(current.generation, 1),
+        refreshState = RefreshState.Active
+    )
+    if (!updateRenewal(current, next)) throw IdentityStorageException()
+    return next
+}
+
 fun interface QqAuthorization {
     suspend fun authorize(): String
 }
@@ -132,5 +145,30 @@ class LoginAttempt {
         accepted = true
         active = false
         return true
+    }
+}
+
+internal class CommitAttempts {
+    @Volatile
+    private var current: LoginAttempt? = null
+
+    @Synchronized
+    fun begin(): LoginAttempt {
+        cancel()
+        return LoginAttempt().also { current = it }
+    }
+
+    fun isCurrent(attempt: LoginAttempt): Boolean = current === attempt
+
+    @Synchronized
+    fun finish(attempt: LoginAttempt) {
+        attempt.cancel()
+        if (current === attempt) current = null
+    }
+
+    @Synchronized
+    fun cancel() {
+        current?.cancel()
+        current = null
     }
 }
