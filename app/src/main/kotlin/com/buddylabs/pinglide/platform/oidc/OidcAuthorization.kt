@@ -51,6 +51,7 @@ internal class OidcAuthorization(
     )
 
     private var pending: Pending? = null
+    private var nextBrowserRequestCode = UUID.randomUUID().hashCode() and Int.MAX_VALUE
 
     override suspend fun authorize(challenge: IdentityChallenge): String = withContext(dispatcher) {
         if (pending != null) throw IdentityAuthorizationException()
@@ -59,7 +60,8 @@ internal class OidcAuthorization(
         } catch (_: Exception) {
             throw IdentityAuthorizationException()
         }
-        val current = Pending(transaction)
+        val current = Pending(transaction, nextBrowserRequestCode)
+        nextBrowserRequestCode = (nextBrowserRequestCode + 1) and Int.MAX_VALUE
         pending = current
         try {
             val remaining = Duration.between(now(), transaction.expiresAt).toMillis()
@@ -102,26 +104,31 @@ internal class OidcAuthorization(
         }
     }
 
+    @Suppress("DEPRECATION")
     fun browserResumed(id: String?, activity: Activity) {
         val current = pending?.takeIf { it.id == id && !it.code.isCompleted }
         if (current == null) {
             activity.finish()
             return
         }
-        // A replacement host reattaches to the existing browser request after recreation.
-        val resuming = current.activity?.get() === activity
         current.activity = WeakReference(activity)
-        val intent = current.browserIntent
+        val intent = current.browserIntent ?: return
         current.browserIntent = null
-        if (intent == null && resuming) {
-            current.code.completeExceptionally(IdentityAuthorizationException(cancelled = true))
-        } else if (intent != null) {
-            try {
-                activity.startActivity(intent)
-            } catch (_: RuntimeException) {
-                current.code.completeExceptionally(IdentityAuthorizationException())
-            }
+        try {
+            // Android delivers the browser result even if the original host was destroyed.
+            activity.startActivityForResult(intent, current.browserRequestCode)
+        } catch (_: RuntimeException) {
+            current.code.completeExceptionally(IdentityAuthorizationException())
         }
+    }
+
+    fun browserReturned(id: String?, requestCode: Int, activity: Activity) {
+        val current = pending?.takeIf {
+            it.id == id && it.browserRequestCode == requestCode &&
+                it.activity != null && !it.code.isCompleted
+        } ?: return
+        current.activity = WeakReference(activity)
+        current.code.completeExceptionally(IdentityAuthorizationException(cancelled = true))
     }
 
     fun browserClosed(id: String?, activity: Activity) {
@@ -143,7 +150,7 @@ internal class OidcAuthorization(
         return current.id
     }
 
-    private class Pending(val transaction: OidcTransaction) {
+    private class Pending(val transaction: OidcTransaction, val browserRequestCode: Int) {
         val id = UUID.randomUUID().toString()
         val code = CompletableDeferred<String>()
         var browserIntent: Intent? = null

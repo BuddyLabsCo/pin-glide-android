@@ -27,6 +27,16 @@ class OidcBrowserActivity : Activity() {
         )
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        (application as PinGlideApplication).authorization.browserReturned(
+            intent.getStringExtra(BROWSER_REQUEST),
+            requestCode,
+            this
+        )
+    }
+
     override fun onDestroy() {
         if (isFinishing) {
             (application as PinGlideApplication).authorization.browserClosed(

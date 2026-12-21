@@ -63,7 +63,7 @@ class OidcRequestTest {
         assertFalse(attempt.result.isCompleted)
         assertEquals(1, attempt.activity.launches.size)
         assertTrue(replacement.launches.isEmpty())
-        fixture.succeed(attempt, code = "code+value")
+        fixture.succeed(attempt, code = "code+value", returningActivity = replacement)
         assertTrue(replacement.finished)
         assertEquals(1, fixture.closedSessions)
 
@@ -126,6 +126,13 @@ class OidcRequestTest {
         val fixture = Fixture(this)
         val cancelled = fixture.begin()
         fixture.authorization.browserResumed(cancelled.id, cancelled.activity)
+        runCurrent()
+        assertFalse(cancelled.result.isCompleted)
+        fixture.authorization.browserReturned(
+            cancelled.id,
+            cancelled.requestCode,
+            cancelled.activity
+        )
         fixture.assertFailure(cancelled, cancelled = true)
         fixture.retryAfter(cancelled)
 
@@ -133,6 +140,22 @@ class OidcRequestTest {
         advanceTimeBy(1000)
         fixture.assertFailure(expired)
         fixture.retryAfter(expired)
+    }
+
+    @Test
+    fun dismissalBeforeReplacementHostResumesCancelsImmediatelyAndAllowsRetry() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin()
+        val replacement = recordingActivity()
+
+        // Android can deliver the activity result to a recreated host before its first resume.
+        fixture.authorization.browserReturned(attempt.id, attempt.requestCode, replacement)
+        fixture.assertFailure(attempt, cancelled = true, expectedHost = replacement)
+        assertTrue(replacement.launches.isEmpty())
+        assertTrue(fixture.exchanges.isEmpty())
+        assertNull(fixture.authorization.redirect(attempt.callback()))
+        fixture.authorization.browserResumed(attempt.id, replacement)
+        fixture.retryAfter(attempt)
     }
 
     @Test
@@ -218,28 +241,40 @@ class OidcRequestTest {
             val activity = recordingActivity()
             val id = hosts.last()
             authorization.browserResumed(id, activity)
-            return Attempt(id, checkNotNull(activity.launches.single().data), activity, result)
+            val launch = activity.launches.single()
+            return Attempt(id, checkNotNull(launch.first.data), launch.second, activity, result)
         }
 
-        suspend fun succeed(attempt: Attempt, code: String = "code") {
+        suspend fun succeed(
+            attempt: Attempt,
+            code: String = "code",
+            returningActivity: RecordingActivity = attempt.activity
+        ) {
             assertEquals(attempt.id, authorization.redirect(attempt.callback(code)))
+            authorization.browserReturned(attempt.id, attempt.requestCode, returningActivity)
             scope.runCurrent()
             assertTrue(attempt.result.isCompleted)
             assertEquals(token(), attempt.result.await().getOrThrow())
         }
 
-        suspend fun assertFailure(attempt: Attempt, cancelled: Boolean = false) {
+        suspend fun assertFailure(
+            attempt: Attempt,
+            cancelled: Boolean = false,
+            expectedHost: RecordingActivity = attempt.activity
+        ) {
             scope.runCurrent()
             assertTrue(attempt.result.isCompleted)
             val failure = attempt.result.await().exceptionOrNull() as IdentityAuthorizationException
             assertEquals(cancelled, failure.cancelled)
-            assertTrue(attempt.activity.finished)
+            assertTrue(expectedHost.finished)
         }
 
         suspend fun retryAfter(previous: Attempt) {
             val retry = begin(IdentityPurpose.SenderRestoration)
             assertNotEquals(previous.state, retry.state)
             assertNull(authorization.redirect(previous.callback()))
+            authorization.browserReturned(retry.id, previous.requestCode, retry.activity)
+            scope.runCurrent()
             assertFalse(retry.result.isCompleted)
             succeed(retry)
         }
@@ -260,6 +295,7 @@ class OidcRequestTest {
     private class Attempt(
         val id: String,
         val url: Uri,
+        val requestCode: Int,
         val activity: RecordingActivity,
         val result: Deferred<Result<String>>
     ) {
@@ -268,10 +304,12 @@ class OidcRequestTest {
     }
 
     private class RecordingActivity : Activity() {
-        val launches = mutableListOf<Intent>()
+        val launches = mutableListOf<Pair<Intent, Int>>()
         var finished = false
-        override fun startActivity(intent: Intent) {
-            launches += intent
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun startActivityForResult(intent: Intent, requestCode: Int) {
+            launches += intent to requestCode
         }
         override fun finish() {
             finished = true

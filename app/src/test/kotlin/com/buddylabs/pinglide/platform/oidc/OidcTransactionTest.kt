@@ -123,7 +123,9 @@ class OidcTransactionTest {
             assertThrows(IdentityAuthorizationException::class.java) {
                 transaction.acceptToken(idToken, now)
             }
-            assertNull(transaction.consumeCallback(redirect(transaction), now))
+            assertThrows(IdentityAuthorizationException::class.java) {
+                transaction.acceptToken(token("nonce"), now)
+            }
         }
     }
 
