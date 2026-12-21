@@ -59,6 +59,11 @@ class SmsForwardingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
+        // Every foreground-service start must publish a notification, even if its intake is stale.
+        if (!enterForeground()) {
+            finishIfIdle()
+            return START_NOT_STICKY
+        }
         val forwarding = (application as PinGlideApplication).smsForwarding
         val session = intent?.getLongExtra(INTAKE_SESSION, -1L) ?: -1L
         if (intent == null || forwarding.intakeSession() != session ||
@@ -73,7 +78,7 @@ class SmsForwardingService : Service() {
             @Suppress("DEPRECATION")
             intent.getParcelableArrayListExtra<Bundle>(MESSAGES)
         }
-        if (stopping || messages.isNullOrEmpty() || !enterForeground()) {
+        if (stopping || messages.isNullOrEmpty()) {
             finishIfIdle()
             return START_NOT_STICKY
         }

@@ -40,7 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class PinGlideApplication : Application() {
+open class PinGlideApplication : Application() {
     val qqAuthorization by lazy { QqConnectAuthorization(this) }
     private val identityStore by lazy { ProtectedIdentityStore(this) }
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -82,7 +82,7 @@ class PinGlideApplication : Application() {
         MessageDeliveryService(BuildConfig.SERVICE_URL, identityClient)
     }
 
-    val smsForwarding by lazy {
+    open val smsForwarding by lazy {
         SmsForwarding(
             identityStore,
             credentialRenewal,

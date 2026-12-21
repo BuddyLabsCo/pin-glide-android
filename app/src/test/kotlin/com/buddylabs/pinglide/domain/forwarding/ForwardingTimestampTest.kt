@@ -12,10 +12,6 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -102,7 +98,7 @@ class ForwardingTimestampTest {
                 assertEquals(2, items.size)
                 for ((index, item) in items.withIndex()) {
                     val envelope = item.jsonObject
-                    val payload = decrypt(
+                    val payload = decryptDelivery(
                         DeliveryCiphertext(
                             envelope.getValue("nonce").jsonPrimitive.content,
                             envelope.getValue("ciphertext").jsonPrimitive.content
@@ -387,7 +383,7 @@ class ForwardingTimestampTest {
 
     private fun decrypt(item: DeliveryItem, store: MessageStore): JsonObject {
         val key = checkNotNull(store.items.single { it.pairingId == item.pairingId }.key)
-        return decrypt(item.encrypted, key)
+        return decryptDelivery(item.encrypted, key)
     }
 
     private fun deliveryResults(
@@ -400,20 +396,6 @@ class ForwardingTimestampTest {
             IndexedDeliveryResult(index.toLong(), item.receiverId, result)
         }
     )
-
-    private fun decrypt(encrypted: DeliveryCiphertext, key: ByteArray): JsonObject {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            SecretKeySpec(key, "AES"),
-            GCMParameterSpec(128, Base64.getDecoder().decode(encrypted.nonce))
-        )
-        return Json.parseToJsonElement(
-            cipher.doFinal(
-                Base64.getDecoder().decode(encrypted.ciphertext)
-            ).toString(Charsets.UTF_8)
-        ).jsonObject
-    }
 
     private class MessageClock(var current: Instant) : Clock() {
         override fun instant(): Instant = current

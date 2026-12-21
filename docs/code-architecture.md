@@ -33,6 +33,7 @@ app/
 |   `-- res/                                  # Localized strings, theme, icon and backup rules.
 |-- src/debug/                                # Development seed/credential injection; excluded from release.
 |-- src/test/kotlin/com/buddylabs/pinglide/     # Domain, wire mapping, crypto and old-format migration tests.
+|-- src/testShared/kotlin/com/buddylabs/pinglide/ # Test-only fixtures shared by JVM and emulator tests.
 `-- src/androidTest/kotlin/com/buddylabs/pinglide/ # Compose, permissions, Keystore and emulator integration.
 config/
 |-- codegen/service-contracts.json             # Service repository, fixed release tag and asset filenames.

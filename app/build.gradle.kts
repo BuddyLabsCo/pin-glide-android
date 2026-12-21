@@ -89,7 +89,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.buddylabs.pinglide.app.PinGlideTestRunner"
     }
 
     signingConfigs {
@@ -124,6 +124,9 @@ android {
         compose = true
         buildConfig = true
     }
+
+    sourceSets["test"].kotlin.directories.add("src/testShared/kotlin")
+    sourceSets["androidTest"].kotlin.directories.add("src/testShared/kotlin")
 
     sourceSets["main"].kotlin {
         directories.add(

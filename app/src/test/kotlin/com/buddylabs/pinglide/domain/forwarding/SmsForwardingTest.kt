@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -19,7 +20,14 @@ import org.junit.Test
 
 class SmsForwardingTest {
     @Test
-    fun overlappingBroadcastsHaveIndependentMessagesAndSelectOnlyUsableEnabledTargets() = runTest {
+    fun overlappingBroadcastsHaveIndependentMessagesAndSelectOnlyUsableEnabledTargets() =
+        assertOverlappingBroadcasts("Synthetic first message", "Synthetic second message")
+
+    @Test
+    fun identicalOverlappingBroadcastsAreNotDeduplicated() =
+        assertOverlappingBroadcasts("Synthetic repeated message", "Synthetic repeated message")
+
+    private fun assertOverlappingBroadcasts(firstBody: String, secondBody: String) = runTest {
         val fixture = Fixture(this)
         val store = fixture.store
         store.items = listOf(
@@ -47,9 +55,10 @@ class SmsForwardingTest {
             { true }
         )
         val session = checkNotNull(forwarding.intakeSession())
-        val first = async { forwarding.forward("Synthetic first message", null, session) }
+        val receivedAt = 1_794_492_009_123L
+        val first = async { forwarding.forward(firstBody, receivedAt, session) }
         firstUpload.await()
-        forwarding.forward("Synthetic second message", null, session)
+        forwarding.forward(secondBody, receivedAt, session)
         release.complete(Unit)
         first.await()
 
@@ -58,6 +67,20 @@ class SmsForwardingTest {
         assertNotEquals(
             submissions[0].second.encrypted.nonce,
             submissions[1].second.encrypted.nonce
+        )
+        val payloads = submissions.map { (_, item) ->
+            val key = checkNotNull(store.items.single { it.pairingId == item.pairingId }.key)
+            decryptDelivery(item.encrypted, key)
+        }
+        assertEquals(
+            listOf(firstBody, secondBody),
+            payloads.map {
+                it.getValue("smsText").jsonPrimitive.content
+            }
+        )
+        assertEquals(
+            List(2) { "2026-11-12T14:00:09.123Z" },
+            payloads.map { it.getValue("receivedAt").jsonPrimitive.content }
         )
         assertEquals(listOf(4L, 2L, 2L), store.items.map { it.encryptions })
         assertFalse(store.items[1].enabled)
