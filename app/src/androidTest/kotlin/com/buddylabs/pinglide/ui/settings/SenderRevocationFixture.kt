@@ -15,6 +15,7 @@ import com.buddylabs.pinglide.domain.identity.AccountSenders
 import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
@@ -94,7 +95,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInvent
                 "https://id.example",
                 expiry,
                 "nonce",
-                fresh = true
+                purpose = IdentityPurpose.OwnerAuthentication
             )
         }
     )

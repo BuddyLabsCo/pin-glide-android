@@ -19,6 +19,49 @@ import org.junit.Test
 
 class LogoutRaceTest {
     @Test
+    fun sameSenderLoginAndRestorationCarryTheirInitiatingPurpose() = withSession {
+        val seen = mutableListOf<Pair<IdentityPurpose, String?>>()
+        val authorization = ChallengeAuthorization {
+            seen += it.purpose to it.senderId
+            throw IdentityAuthorizationException(cancelled = true)
+        }
+        val service = LoginService { _, senderId, purpose, authorize ->
+            authorize(
+                IdentityChallenge(
+                    "context",
+                    "client",
+                    "https://id.example/discovery",
+                    "https://id.example",
+                    now.plusSeconds(300).toString(),
+                    "nonce",
+                    purpose,
+                    senderId
+                )
+            )
+            error("Cancelled browser cannot complete login")
+        }
+        store.snapshot = store.snapshot.copy(refreshState = RefreshState.LoginRequired)
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val restoration =
+            SenderRestoration(store, authorization, service, renewal, { "Phone" }, clock)
+        restoration.restore()
+        assertEquals(RestorationState.Cancelled, restoration.state.value)
+
+        renewal.logout(store).await()
+        val login = ExplicitLogin(store, authorization, service, renewal, { "Phone" }, clock)
+        login.beginRegistration()
+        login.login()
+        assertEquals(LoginState.Entry, login.state.value)
+        assertEquals(
+            listOf(
+                IdentityPurpose.SenderRestoration to "sender",
+                IdentityPurpose.ExplicitLogin to "sender"
+            ),
+            seen
+        )
+    }
+
+    @Test
     fun ownerChallengePrecedesIdTokenAuthorizationAndSubmission() = withSession {
         val events = mutableListOf<String>()
         val inventory = AccountSenders(
@@ -32,6 +75,7 @@ class LogoutRaceTest {
             inventory,
             renewal,
             ChallengeAuthorization {
+                assertEquals(IdentityPurpose.OwnerAuthentication, it.purpose)
                 events += "authorize:${it.contextId}"
                 "signed-id-token"
             },
@@ -49,7 +93,7 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    fresh = true
+                    purpose = IdentityPurpose.OwnerAuthentication
                 )
             }
         )
@@ -93,7 +137,7 @@ class LogoutRaceTest {
                     "https://id.example",
                     "2030-01-01T00:05:00Z",
                     "nonce",
-                    fresh = true
+                    purpose = IdentityPurpose.OwnerAuthentication
                 )
             }
         )
@@ -338,7 +382,7 @@ class LogoutRaceTest {
         fun login() = ExplicitLogin(
             store,
             ChallengeAuthorization { error("Unexpected authorization") },
-            LoginService { _, _, _ -> error("Unexpected login") },
+            LoginService { _, _, _, _ -> error("Unexpected login") },
             renewal,
             { "Phone" },
             Clock.fixed(now, ZoneOffset.UTC)

@@ -10,6 +10,7 @@ import com.buddylabs.pinglide.data.service.ServiceAccount
 import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
 import com.buddylabs.pinglide.data.service.TestDeliveryService
+import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
@@ -18,11 +19,9 @@ import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
 import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AccountSenders
 import com.buddylabs.pinglide.domain.identity.AccountSession
-import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorization
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
-import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
@@ -33,6 +32,7 @@ import com.buddylabs.pinglide.platform.crypto.PairingCryptography
 import com.buddylabs.pinglide.platform.crypto.PairingQrReader
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
+import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 import com.buddylabs.pinglide.platform.qq.QqConnectAuthorization
 import java.util.concurrent.TimeUnit
@@ -51,8 +51,9 @@ class PinGlideApplication : Application() {
         ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient)
     }
 
-    // The browser authorization implementation is supplied by the OIDC transaction bridge (#235).
-    private val authorization = ChallengeAuthorization { throw IdentityAuthorizationException() }
+    internal val authorization by lazy {
+        OidcAuthorization(this, identityCalls(serviceHttpClient(debug = false)))
+    }
     val credentialRenewal by lazy {
         CredentialRenewal(
             identityStore,

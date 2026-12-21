@@ -125,7 +125,7 @@ class HomeLoginScreenTest {
         val restoration = SenderRestoration(
             store = LoginRequiredStore,
             authorization = { "qq-code-${++authorizations}" },
-            service = { _, _, authorize ->
+            service = { _, _, _, authorize ->
                 authorize(restorationChallenge())
                 LoginRequiredStore.identity("other-account")
             },
@@ -195,7 +195,7 @@ class HomeLoginScreenTest {
                     authorizationCancelled.complete(Unit)
                 }
             },
-            service = { _, _, authorize ->
+            service = { _, _, _, authorize ->
                 authorize(restorationChallenge())
                 error("Authorization is still pending")
             },
@@ -369,5 +369,6 @@ private fun restorationChallenge() = com.buddylabs.pinglide.domain.identity.Iden
     "https://id.example/discovery",
     "https://id.example",
     "2099-01-01T00:00:00Z",
-    "nonce"
+    "nonce",
+    com.buddylabs.pinglide.domain.identity.IdentityPurpose.SenderRestoration
 )

@@ -107,7 +107,10 @@ class SenderRevocation(
             }
             val identity = checkNotNull(snapshot.identity)
             checkChallengeAuthority(selection, snapshot, identity)
-            require(challenge.fresh && challenge.contextId.isNotBlank())
+            require(
+                challenge.purpose == IdentityPurpose.OwnerAuthentication &&
+                    challenge.contextId.isNotBlank()
+            )
             val idToken = authorization.authorize(challenge)
             require(idToken.isNotBlank() && idToken.length <= 65_536)
             submitAuthenticated(selection, snapshot, OwnerProof(challenge.contextId, idToken))

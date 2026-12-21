@@ -85,7 +85,11 @@ class ExplicitLogin(
         try {
             val name = senderName()
             check(store.read().generation == snapshot.generation)
-            val identity = service.login(name, senderId = retained?.senderId) { challenge ->
+            val identity = service.login(
+                name,
+                retained?.senderId,
+                IdentityPurpose.ExplicitLogin
+            ) { challenge ->
                 check(attempt === current && renewal.sessionGeneration == expectedSession)
                 check(store.read().generation == snapshot.generation)
                 authorization.authorize(challenge).also {

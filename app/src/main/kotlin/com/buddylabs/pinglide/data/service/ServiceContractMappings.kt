@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
@@ -15,7 +16,10 @@ import com.buddylabs.pinglide.generated.http.model.RefreshBundle
 import java.time.DateTimeException
 import java.time.Instant
 
-internal fun LoginChallenge.toIdentityChallenge(fresh: Boolean = false): IdentityChallenge {
+internal fun LoginChallenge.toIdentityChallenge(
+    purpose: IdentityPurpose,
+    senderId: String? = null
+): IdentityChallenge {
     if (clientId.isBlank() || contextId.isBlank() || contextId.length > 128 || nonce.isBlank() ||
         discoveryUrl.scheme != "https" || discoveryUrl.host.isNullOrBlank() ||
         issuer.scheme != "https" || issuer.host.isNullOrBlank()
@@ -34,7 +38,8 @@ internal fun LoginChallenge.toIdentityChallenge(fresh: Boolean = false): Identit
         issuer.toString(),
         expiresAt,
         nonce,
-        fresh
+        purpose,
+        senderId
     )
 }
 

@@ -63,7 +63,7 @@ class SenderRestoration(
                 name.codePointCount(0, name.length) <= 64
         )
         val identity = try {
-            service.login(name, saved.senderId) { challenge ->
+            service.login(name, saved.senderId, IdentityPurpose.SenderRestoration) { challenge ->
                 check(isCurrent(original, current, expectedSession))
                 authorization.authorize(challenge).also {
                     check(isCurrent(original, current, expectedSession))
