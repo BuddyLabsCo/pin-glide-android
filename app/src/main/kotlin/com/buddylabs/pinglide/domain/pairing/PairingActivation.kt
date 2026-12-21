@@ -69,8 +69,8 @@ class PairingActivation(
         }
     }
 
-    suspend fun resume(pairingId: String): String = try {
-        resumeCurrent(pairingId)
+    suspend fun resume(pairingId: String, afterLogin: Boolean = false): String = try {
+        resumeCurrent(pairingId, afterLogin)
     } catch (failure: PairingEntryException) {
         if (failure.problem == PairingEntryProblem.Closed) throw failure
         unconfirmed()
@@ -84,10 +84,35 @@ class PairingActivation(
         unconfirmed()
     }
 
-    private suspend fun resumeCurrent(pairingId: String): String {
+    suspend fun reconcileInterrupted(
+        initial: PairingSnapshot,
+        interrupted: PairingSession?
+    ): String? {
+        if (interrupted != null && (initial.items + initial.provisional).any {
+                it.pairingId == interrupted.pairingId && it.receiverId == interrupted.receiverId
+            }
+        ) {
+            try {
+                return resume(checkNotNull(interrupted.pairingId), afterLogin = true)
+            } catch (failure: PairingEntryException) {
+                if (failure.problem != PairingEntryProblem.Closed) throw failure
+            }
+        } else {
+            pairings.synchronize()
+        }
+        val current = requireOwner(initial)
+        if (pairings.state.value.failed || !pairings.state.value.listed ||
+            pairings.state.value.generation != current.authority.generation
+        ) {
+            unconfirmed()
+        }
+        return null
+    }
+
+    private suspend fun resumeCurrent(pairingId: String, afterLogin: Boolean): String {
         val initial = store.readPairings()
         val pending = initial.provisional.find { it.pairingId == pairingId && it.keyUsable }
-        val closed = pending != null && inspectRetained(initial, pending)
+        val closed = pending != null && inspectRetained(initial, pending, afterLogin)
         requireOwner(initial)
         pairings.synchronize()
         val current = requireOwner(initial)
@@ -106,40 +131,40 @@ class PairingActivation(
         unconfirmed()
     }
 
-    private suspend fun inspectRetained(initial: PairingSnapshot, pending: OwnPairing): Boolean =
-        try {
-            withTimeout(10_000) {
-                renewal.withAccess(CredentialAccess.Management) { identity ->
-                    requireOwner(initial)
-                    try {
-                        val current = service.watch(
-                            identity.management.token,
-                            checkNotNull(pending.provisionalSessionId)
-                        ).firstOrNull() ?: unavailable()
-                        validateRetained(current, pending, identity.senderId)
-                        if (!isActive(current) && current.receiverConfirmed &&
-                            !current.senderConfirmed
-                        ) {
-                            report(initial, current)
-                        }
-                    } catch (failure: PairingServiceException) {
-                        if (failure.failure == PairingFailure.LoginRequired) {
-                            renewal.rejectAccess(identity, RefreshState.LoginRequired)
-                        }
-                        throw failure
+    private suspend fun inspectRetained(
+        initial: PairingSnapshot,
+        pending: OwnPairing,
+        afterLogin: Boolean
+    ): Boolean = try {
+        withTimeout(10_000) {
+            renewal.withAccess(CredentialAccess.Management) { identity ->
+                requireOwner(initial)
+                try {
+                    val current = service.watch(
+                        identity.management.token,
+                        checkNotNull(pending.provisionalSessionId)
+                    ).firstOrNull() ?: unavailable()
+                    validateRetained(current, pending, identity.senderId)
+                    // Retained keys are for reconciliation only; confirmation belongs to the live exchange.
+                    afterLogin && current.state == "awaiting_confirmation" &&
+                        (!current.senderConfirmed || !current.receiverConfirmed)
+                } catch (failure: PairingServiceException) {
+                    if (failure.failure == PairingFailure.LoginRequired) {
+                        renewal.rejectAccess(identity, RefreshState.LoginRequired)
                     }
+                    throw failure
                 }
             }
-            false
-        } catch (_: TimeoutCancellationException) {
-            false
-        } catch (failure: PairingEntryException) {
-            failure.problem == PairingEntryProblem.Closed
-        } catch (_: PairingServiceException) {
-            false
-        } catch (_: AccessExpiredException) {
-            false
         }
+    } catch (_: TimeoutCancellationException) {
+        false
+    } catch (failure: PairingEntryException) {
+        failure.problem == PairingEntryProblem.Closed
+    } catch (_: PairingServiceException) {
+        false
+    } catch (_: AccessExpiredException) {
+        false
+    }
 
     private fun validateRetained(current: PairingSession, pending: OwnPairing, senderId: String) {
         if (current.sessionId != pending.provisionalSessionId ||
@@ -242,6 +267,7 @@ class PairingActivation(
             }
             stage(PairingStage.Confirm)
             val current = requireOwner(initial)
+            requireAuthorizationSession()
             val pending = OwnPairing(
                 session.pairingId ?: unavailable(),
                 session.receiverId,
@@ -256,7 +282,7 @@ class PairingActivation(
             } finally {
                 confirmation.fill(0)
             }
-            return isActive(report(initial, session))
+            return isActive(report(initial, session, authorizationSession))
         }
 
         override fun close() {
@@ -264,28 +290,32 @@ class PairingActivation(
         }
     }
 
-    private suspend fun report(initial: PairingSnapshot, session: PairingSession): PairingSession =
-        renewal.withAccess(CredentialAccess.Management) { identity ->
-            val current = requireOwner(initial)
-            val pending = current.provisional.find {
-                it.provisionalSessionId == session.sessionId && it.pairingId == session.pairingId &&
-                    it.receiverId == session.receiverId && it.keyUsable
-            } ?: unconfirmed()
-            val original = initial.provisional.find { it.pairingId == pending.pairingId }
-            if (original != null && !checkNotNull(pending.key).contentEquals(original.key)) {
-                unconfirmed()
-            }
-            try {
-                service.complete(identity.management.token, session.sessionId).also {
-                    validate(it, session)
-                }
-            } catch (failure: PairingServiceException) {
-                if (failure.failure == PairingFailure.LoginRequired) {
-                    renewal.rejectAccess(identity, RefreshState.LoginRequired)
-                }
-                throw failure
-            }
+    private suspend fun report(
+        initial: PairingSnapshot,
+        session: PairingSession,
+        authorizationSession: Long
+    ): PairingSession = renewal.withAccess(CredentialAccess.Management) { identity ->
+        val current = requireOwner(initial)
+        if (!renewal.isSessionCurrent(authorizationSession)) unconfirmed()
+        val pending = current.provisional.find {
+            it.provisionalSessionId == session.sessionId && it.pairingId == session.pairingId &&
+                it.receiverId == session.receiverId && it.keyUsable
+        } ?: unconfirmed()
+        val original = initial.provisional.find { it.pairingId == pending.pairingId }
+        if (original != null && !checkNotNull(pending.key).contentEquals(original.key)) {
+            unconfirmed()
         }
+        try {
+            service.complete(identity.management.token, session.sessionId).also {
+                validate(it, session)
+            }
+        } catch (failure: PairingServiceException) {
+            if (failure.failure == PairingFailure.LoginRequired) {
+                renewal.rejectAccess(identity, RefreshState.LoginRequired)
+            }
+            throw failure
+        }
+    }
 
     private suspend fun requireOwner(initial: PairingSnapshot): PairingSnapshot {
         val current = store.readPairings()

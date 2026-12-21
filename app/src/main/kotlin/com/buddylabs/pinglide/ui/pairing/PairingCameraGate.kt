@@ -17,6 +17,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,27 +70,37 @@ fun PairingCameraGate(
         }
     }
     CameraSettingsRecovery(model, home, snackbar, blockedRequestId) { blockedRequestId = null }
-    Box(Modifier.fillMaxSize()) {
-        content {
-            if (permissionRequestId != null) return@content
-            if (home.targets.size >= 5) {
-                Toast.makeText(context, R.string.pairing_capacity, Toast.LENGTH_LONG).show()
-            } else {
-                val requestId = model.requestCamera(host, home)
-                when {
-                    context.checkSelfPermission(Manifest.permission.CAMERA) ==
-                        PackageManager.PERMISSION_GRANTED ->
-                        model.cameraGranted(requestId, home)
+    val onScan: () -> Unit = scan@{
+        if (permissionRequestId != null) return@scan
+        if (home.targets.size >= 5) {
+            Toast.makeText(context, R.string.pairing_capacity, Toast.LENGTH_LONG).show()
+        } else {
+            val requestId = model.requestCamera(host, home)
+            when {
+                context.checkSelfPermission(Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED ->
+                    model.cameraGranted(requestId, home)
 
-                    permissions.cameraRequestBlocked -> blockedRequestId = requestId
+                permissions.cameraRequestBlocked -> blockedRequestId = requestId
 
-                    else -> {
-                        permissionRequestId = requestId
-                        request.launch(Manifest.permission.CAMERA)
-                    }
+                else -> {
+                    permissionRequestId = requestId
+                    request.launch(Manifest.permission.CAMERA)
                 }
             }
         }
+    }
+    val entry by model.state.collectAsState()
+    LaunchedEffect(
+        entry.restoredScanGeneration,
+        home.generation,
+        home.authorization,
+        home.refreshing
+    ) {
+        if (!home.refreshing && model.consumeRestoredScan(home)) onScan()
+    }
+    Box(Modifier.fillMaxSize()) {
+        content(onScan)
         SnackbarHost(
             snackbar,
             Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp)

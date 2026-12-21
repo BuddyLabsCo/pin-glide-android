@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.ui.home
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,12 +26,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.pairing.HomeReadiness
 import com.buddylabs.pinglide.domain.pairing.HomeState
+import com.buddylabs.pinglide.ui.components.BrandIcon
 
 private val warningBadges = mapOf(
     HomeReadiness.LoginRequired to R.string.home_login_badge,
@@ -264,3 +271,42 @@ private fun heroStrings(state: HomeState, readiness: HomeReadiness): Pair<Int, I
             R.string.home_ready_title to R.string.home_ready_copy
         }
     }
+
+@Composable
+internal fun HomeHeader(headingFocus: FocusRequester, onSettings: () -> Unit, compact: Boolean) {
+    Row(
+        modifier = Modifier.padding(vertical = if (compact) 0.dp else 8.dp).heightIn(min = 64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        BrandIcon(Modifier.size(36.dp))
+        Column(
+            Modifier.weight(1f).focusRequester(headingFocus).focusable()
+                .semantics(mergeDescendants = true) { heading() }
+        ) {
+            Text(
+                stringResource(R.string.app_name),
+                fontSize = 20.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight(740),
+                letterSpacing = (-0.7).sp
+            )
+            Text(
+                stringResource(R.string.brand_wordmark),
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight(650),
+                letterSpacing = 0.88.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onSettings) {
+            Icon(
+                painterResource(R.drawable.ic_settings_filled),
+                stringResource(R.string.settings_title),
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

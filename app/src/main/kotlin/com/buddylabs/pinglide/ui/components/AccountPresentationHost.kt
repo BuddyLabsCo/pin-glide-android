@@ -34,7 +34,7 @@ internal fun AccountPresentationHost(
         }
     }
     LaunchedEffect(restoration) {
-        if (restoration in setOf(RestorationState.Error, RestorationState.AccountMismatch)) {
+        if (restoration in setOf(RestorationState.Error, RestorationState.CannotRestore)) {
             session.clearPresentation()
         }
     }

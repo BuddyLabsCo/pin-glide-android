@@ -93,7 +93,7 @@ internal fun PairingResultScreen(
             )
             Button(
                 onClick = {
-                    if (unconfirmed) model.foreground() else model.freshScan()
+                    if (unconfirmed) model.recheck() else model.freshScan()
                 },
                 enabled = !state.pending,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)

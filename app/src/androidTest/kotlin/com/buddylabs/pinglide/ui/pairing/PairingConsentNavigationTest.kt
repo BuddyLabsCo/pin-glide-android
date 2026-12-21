@@ -478,7 +478,7 @@ private object FirstDeviceSetup : SetupProgress {
     override fun complete() = error("Cancel must not complete onboarding")
 }
 
-private object HomeSetup : SetupProgress by FirstDeviceSetup {
+internal object HomeSetup : SetupProgress by FirstDeviceSetup {
     override val state = SetupState(completed = true)
     override fun complete() = Unit
 }

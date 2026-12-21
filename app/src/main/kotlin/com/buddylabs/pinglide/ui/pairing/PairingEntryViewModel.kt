@@ -3,6 +3,7 @@ package com.buddylabs.pinglide.ui.pairing
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
@@ -70,6 +71,16 @@ class PairingEntryViewModel(
         run { entry.start(host) }
     }
 
+    fun consumeRestoredScan(home: HomeState): Boolean {
+        if (home.authorization != AuthorizationState.Ready ||
+            state.value.restoredScanGeneration != home.generation
+        ) {
+            return false
+        }
+        entry.leave()
+        return true
+    }
+
     fun scan(text: String, defaultAlias: String) = run { entry.scan(text, defaultAlias) }
 
     fun editAlias(alias: String) = entry.editAlias(alias)
@@ -93,11 +104,20 @@ class PairingEntryViewModel(
         abandon()
     }
 
+    fun pauseForLogin() {
+        cancelPending()
+        entry.pauseForLogin()
+    }
+
     fun abandon() {
+        cancelPending()
+        entry.leave()
+    }
+
+    private fun cancelPending() {
         testMessage.leave()
         operation?.cancel()
         cancelCameraRequest()
-        entry.leave()
     }
 
     fun freshScan() {
@@ -120,6 +140,8 @@ class PairingEntryViewModel(
         run { entry.foreground() }
     }
 
+    fun recheck() = run { entry.foreground(retryRestoration = true) }
+
     fun cameraFailed() = entry.cameraFailed()
 
     fun dismissNotice() = entry.dismissNotice()
@@ -130,7 +152,7 @@ class PairingEntryViewModel(
             try {
                 action()
             } catch (_: IdentityStorageException) {
-                entry.leave()
+                if (state.value.awaitingRestoration) entry.recoveryFailed() else entry.leave()
             }
         }
     }

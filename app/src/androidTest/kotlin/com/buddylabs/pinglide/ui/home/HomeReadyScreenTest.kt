@@ -266,7 +266,7 @@ class HomeReadyScreenTest {
         )
         renderHome(AppLanguage.English, smsGranted = false, homeState = { state.value })
 
-        compose.onNode(hasText("Sign in again with QQ") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Sign in again") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("Device list temporarily unavailable").assertDoesNotExist()
 
         compose.runOnIdle {

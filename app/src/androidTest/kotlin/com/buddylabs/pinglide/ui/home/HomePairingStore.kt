@@ -6,6 +6,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
+import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.domain.pairing.OwnPairing
@@ -120,7 +121,23 @@ internal class HomePairingStore(
         expectedGeneration: Long,
         identity: SenderIdentity,
         attempt: LoginAttempt
-    ): Boolean = error("Unexpected login")
+    ): Boolean {
+        val current = authority
+        if (current.generation != expectedGeneration ||
+            current.identity?.accountId != identity.accountId ||
+            current.identity.senderId != identity.senderId
+        ) {
+            return false
+        }
+        return attempt.commit {
+            authority = current.copy(
+                generation = current.generation + 1,
+                identity = identity,
+                refreshState = RefreshState.Active,
+                renewal = null
+            )
+        }
+    }
 
     override suspend fun updateRenewal(
         expected: IdentitySnapshot,
@@ -128,3 +145,42 @@ internal class HomePairingStore(
         attempt: LoginAttempt
     ): Boolean = authority == expected && attempt.commit { authority = replacement }
 }
+
+internal object LoginRequiredStore : IdentityStore {
+    override suspend fun read(): IdentitySnapshot = IdentitySnapshot(
+        identity = identity("account"),
+        refreshState = RefreshState.LoginRequired
+    )
+
+    fun identity(accountId: String) = SenderIdentity(
+        accountId,
+        "sender",
+        ManagementCredential("management", EXPIRY),
+        UploadCredential("upload", EXPIRY),
+        RefreshCredential("refresh", EXPIRY)
+    )
+
+    override suspend fun updateRenewal(
+        expected: IdentitySnapshot,
+        replacement: IdentitySnapshot,
+        attempt: LoginAttempt
+    ): Boolean = error("Unsuccessful restoration must not update credentials")
+
+    override suspend fun accept(
+        expectedGeneration: Long,
+        identity: SenderIdentity,
+        attempt: LoginAttempt
+    ): Boolean = error("Unsuccessful restoration must not replace the Sender")
+
+    private const val EXPIRY = "2099-01-01T00:00:00Z"
+}
+
+internal fun restorationChallenge() = com.buddylabs.pinglide.domain.identity.IdentityChallenge(
+    "context",
+    "client",
+    "https://id.example/discovery",
+    "https://id.example",
+    "2099-01-01T00:00:00Z",
+    "nonce",
+    com.buddylabs.pinglide.domain.identity.IdentityPurpose.SenderRestoration
+)

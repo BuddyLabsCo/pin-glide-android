@@ -45,8 +45,12 @@
     <string name="pairing_unconfirmed">The pairing result could not be confirmed. Check again when connected.</string>
     <string name="pairing_recheck">Check again</string>
     <string name="pairing_later">Pair later</string>
-    <string name="pairing_login_status">Sign-in expired</string>
+    <string name="pairing_login_eyebrow">Sign-in expired</string>
     <string name="pairing_login_title">Sign in again</string>
     <string name="pairing_login_copy">Pairing has not been established. Sign in again, then scan a new QR code.</string>
     <string name="pairing_login_action">Sign in again</string>
+    <string name="pairing_login_uncertain_copy">Sign in again to check the current Pairing result.</string>
+    <string name="pairing_recovery_title">Continue Pairing</string>
+    <string name="pairing_recovery_checking">Checking paired devices.</string>
+    <string name="pairing_recovery_retry">Unable to check paired devices. Please try again.</string>
 </resources>

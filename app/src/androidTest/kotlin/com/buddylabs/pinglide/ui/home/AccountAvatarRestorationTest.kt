@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -16,7 +18,6 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -25,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
-import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
@@ -44,7 +44,14 @@ import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
+import com.buddylabs.pinglide.domain.pairing.OwnPairings
+import com.buddylabs.pinglide.domain.pairing.PairingActivation
+import com.buddylabs.pinglide.domain.pairing.PairingEntry
+import com.buddylabs.pinglide.domain.pairing.PairingSession
+import com.buddylabs.pinglide.domain.pairing.PairingSessionService
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.domain.settings.SetupProgress
+import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.platform.oidc.OIDC_REDIRECT
 import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.oidc.OidcBrowserSession
@@ -54,8 +61,11 @@ import com.buddylabs.pinglide.ui.components.AccountPresentationHost
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
 import com.buddylabs.pinglide.ui.components.assertLargeAccountShadow
+import com.buddylabs.pinglide.ui.components.assertSingleNativeToast
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
-import com.buddylabs.pinglide.ui.navigation.PairingLoginRecovery
+import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
+import com.buddylabs.pinglide.ui.pairing.HomeSetup
+import com.buddylabs.pinglide.ui.pairing.PairingEntryViewModel
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Locale
@@ -93,9 +103,9 @@ class AccountAvatarRestorationTest {
             assertServicePicture("pairing-recovery-known.png")
             click(R.string.pairing_login_action)
             assertServicePicture("home-restoration-known-loading.png")
-            click(R.string.setup_cancel)
+            cancelBrowser()
             assertServicePicture("home-restoration-cancelled.png")
-            click(R.string.home_login_action)
+            click(R.string.pairing_login_action)
             assertServicePicture("home-restoration-retry-loading.png")
 
             compose.runOnIdle { browser.reject("temporarily_unavailable") }
@@ -122,8 +132,7 @@ class AccountAvatarRestorationTest {
             assertNull(account.state.value.presentation)
             click(R.string.home_login_action)
             assertGeneric("home-restoration-rejected-retry.png")
-            compose.onNodeWithContentDescription("返回").performClick()
-            awaitState(home, RestorationState.Idle)
+            cancelBrowser()
             assertGeneric("pairing-recovery-rejected.png")
         }
     }
@@ -133,7 +142,7 @@ class AccountAvatarRestorationTest {
         assertDefaultPortrait("pairing-recovery-default.png")
         click(R.string.pairing_login_action)
         assertDefaultPortrait("home-restoration-default-loading.png")
-        click(R.string.setup_cancel)
+        cancelBrowser()
         assertDefaultPortrait("home-restoration-default-cancelled.png")
     }
 
@@ -144,16 +153,33 @@ class AccountAvatarRestorationTest {
             compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
             compose.setContent {
                 val state by fixture.home.loginRestoration.collectAsState()
-                LocalizedContent(AppLanguage.SimplifiedChinese) {
-                    PinGlideTheme {
-                        AccountPresentationHost(fixture.account, LoginState.FirstDevice, state) {
-                            PairingLoginRecovery(fixture.home, onBackground = {})
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides compose.activity
+                ) {
+                    LocalizedContent(AppLanguage.SimplifiedChinese) {
+                        PinGlideTheme {
+                            AccountPresentationHost(
+                                fixture.account,
+                                LoginState.FirstDevice,
+                                state
+                            ) {
+                                AcceptedNavigation(
+                                    fixture.progress, true, { true }, LoginState.FirstDevice,
+                                    fixture.home, fixture.pairing, onRestoreSms = {},
+                                    onBackground = {}, onNewRegistration = {}, settings = {},
+                                    setup = { error("Unexpected setup") }
+                                )
+                            }
                         }
                     }
                 }
             }
+            compose.waitUntil(5_000) {
+                fixture.home.state.value.authorization == AuthorizationState.LoginRequired
+            }
             fixture.scenario()
         } finally {
+            fixture.pairing.viewModelScope.cancel()
             fixture.home.viewModelScope.cancel()
             fixture.scope.cancel()
         }
@@ -210,8 +236,48 @@ class AccountAvatarRestorationTest {
             renewal,
             { "Test Sender" }
         )
-        val app = compose.activity.application as PinGlideApplication
-        val home = HomeViewModel(app.ownPairings, restoration) { null }
+        val pairings = OwnPairings(store, { emptyList() }, renewal, scope)
+        val home = HomeViewModel(pairings, restoration) { null }
+        val progress = object : SetupProgress by HomeSetup {
+            override val state =
+                SetupState(started = true, smsCompleted = true, batteryAcknowledged = true)
+        }
+        private val sessions = object : PairingSessionService {
+            override suspend fun authorize(token: String, sessionId: String): PairingSession =
+                error("Unexpected Pairing")
+
+            override suspend fun cancel(token: String, sessionId: String) =
+                error("Unexpected Pairing")
+
+            override fun watch(token: String, sessionId: String) = error("Unexpected Pairing")
+        }
+        val pairing = PairingEntryViewModel(
+            { entryScope ->
+                PairingEntry(
+                    store,
+                    pairings,
+                    sessions,
+                    { error("Unexpected scan") },
+                    renewal,
+                    entryScope,
+                    activation = PairingActivation(
+                        store,
+                        pairings,
+                        sessions,
+                        { error("Unexpected handshake") },
+                        renewal
+                    )
+                )
+            },
+            { null }
+        )
+
+        fun cancelBrowser() {
+            compose.assertSingleNativeToast(localized(R.string.setup_account_cancelled)) {
+                compose.runOnIdle { browser.cancel() }
+            }
+            awaitState(home, RestorationState.Idle)
+        }
     }
 
     private class RestorationBrowser {
@@ -231,6 +297,11 @@ class AccountAvatarRestorationTest {
             val activity = RecordingOidcActivity()
             authorization.browserResumed(id, activity)
             current = id to activity
+        }
+
+        fun cancel() {
+            val (id, activity) = checkNotNull(current)
+            authorization.browserClosed(id, activity)
         }
 
         fun reject(error: String) {
@@ -287,7 +358,7 @@ class AccountAvatarRestorationTest {
             "Portrait center $center, expected $expected",
             abs((center - expected).value) <= 3f
         )
-        compose.onNodeWithText(localized(R.string.pairing_login_status)).assertIsDisplayed()
+        compose.onNodeWithText(localized(R.string.pairing_login_eyebrow)).assertIsDisplayed()
         val label = localized(R.string.pairing_login_action)
         val action = compose.onNodeWithText(label).assertIsDisplayed().assertHeightIsEqualTo(48.dp)
         compose.assertAccountActionIcon(

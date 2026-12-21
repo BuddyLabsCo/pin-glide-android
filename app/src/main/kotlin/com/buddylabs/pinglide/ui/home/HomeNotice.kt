@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +31,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
+import com.buddylabs.pinglide.domain.identity.RestorationState
+import com.buddylabs.pinglide.domain.pairing.HomeState
 import kotlinx.coroutines.delay
 
 internal val HomeAddTop = 12.dp
@@ -66,8 +71,27 @@ internal fun ColumnScope.HomeFooterNotice(
     showDuplicate: Boolean,
     showRemoval: Boolean,
     showAdd: Boolean,
-    viewportHeight: Dp
+    viewportHeight: Dp,
+    addTop: Dp,
+    restoration: RestorationState,
+    state: HomeState,
+    onDismissRestoration: () -> Unit
 ) {
+    if (restoration == RestorationState.Restored &&
+        state.authorization == AuthorizationState.Ready && !state.refreshing
+    ) {
+        LoginRestorationNotice(onDismissRestoration, Modifier.align(Alignment.CenterHorizontally))
+        Spacer(
+            Modifier.height(
+                if (showAdd) {
+                    minOf(84.dp, viewportHeight / 5) - addTop
+                } else {
+                    minOf(164.dp, viewportHeight / 3)
+                }
+            )
+        )
+        return
+    }
     val message = when {
         showDuplicate -> R.string.pairing_already_added
         showRemoval -> R.string.home_removed

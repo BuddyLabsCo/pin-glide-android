@@ -9,9 +9,9 @@ enum class RestorationState {
     Idle,
     Loading,
     Cancelled,
-    Unavailable,
     Error,
-    AccountMismatch,
+    Unavailable,
+    CannotRestore,
     Restored
 }
 
@@ -52,11 +52,12 @@ class SenderRestoration(
 
     private fun restorationFailure(failure: Exception): RestorationState = when (failure) {
         is AuthorizationException -> when (failure.outcome) {
-            AuthorizationState.RegistrationRevoked, AuthorizationState.RegistrationClosed,
+            AuthorizationState.RegistrationRevoked,
+            AuthorizationState.RegistrationClosed,
             AuthorizationState.LoggedOut -> RestorationState.Idle
 
-            AuthorizationState.TemporarilyUnavailable, AuthorizationState.StorageUnavailable ->
-                RestorationState.Unavailable
+            AuthorizationState.TemporarilyUnavailable,
+            AuthorizationState.StorageUnavailable -> RestorationState.Unavailable
 
             else -> RestorationState.Error
         }
@@ -67,14 +68,16 @@ class SenderRestoration(
             IdentityAuthorizationFailure.InvalidAuthentication -> RestorationState.Error
         }
 
-        is LoginServiceException -> if (failure.failure == LoginFailure.Unavailable) {
-            RestorationState.Unavailable
-        } else {
-            RestorationState.Error
-        }
+        is LoginServiceException -> failure.failure.restorationState()
 
         is IdentityStorageException -> RestorationState.Unavailable
 
+        else -> RestorationState.Error
+    }
+
+    private fun LoginFailure.restorationState(): RestorationState = when (this) {
+        LoginFailure.Unavailable -> RestorationState.Unavailable
+        LoginFailure.SenderUnavailable -> RestorationState.CannotRestore
         else -> RestorationState.Error
     }
 
@@ -94,11 +97,10 @@ class SenderRestoration(
                     check(isCurrent(original, current, expectedSession))
                 }
             }
-        } catch (failure: LoginServiceException) {
-            if (!failure.registrationRevoked) throw failure
-            if (!isCurrent(original, current, expectedSession)) {
-                return RestorationState.Idle
-            }
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            if (!isCurrent(original, current, expectedSession)) return RestorationState.Idle
+            if (failure !is LoginServiceException || !failure.registrationRevoked) throw failure
             renewal.rejectAccess(saved, RefreshState.RegistrationRevoked, expectedSession)
             return RestorationState.Idle
         }
@@ -106,9 +108,10 @@ class SenderRestoration(
             return RestorationState.Idle
         }
         identity.validate(clock.instant(), requireFresh = true)
-        if (identity.accountId != saved.accountId) return RestorationState.AccountMismatch
-        require(identity.senderId == saved.senderId)
-        check(store.accept(original.generation, identity, current))
+        if (identity.accountId to identity.senderId != saved.accountId to saved.senderId) {
+            return RestorationState.CannotRestore
+        }
+        if (!store.accept(original.generation, identity, current)) return RestorationState.Idle
         return RestorationState.Restored
     }
 
@@ -158,6 +161,10 @@ class SenderRestoration(
         cancel()
         attempt = null
         if (state.value != RestorationState.Restored) mutableState.value = RestorationState.Idle
+    }
+
+    fun acknowledgeCancellation() {
+        mutableState.compareAndSet(RestorationState.Cancelled, RestorationState.Idle)
     }
 
     fun dismissNotice() {
