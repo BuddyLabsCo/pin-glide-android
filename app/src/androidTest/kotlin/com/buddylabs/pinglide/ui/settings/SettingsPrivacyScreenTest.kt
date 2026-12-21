@@ -45,7 +45,7 @@ class SettingsPrivacyScreenTest {
                 "鹊信不会创建短信或 OTP 的转发历史，也不会把明文上传到鹊信服务。",
                 "短信正文",
                 "只在当前处理过程中存在于内存，完成或失败后释放。",
-                "配对密钥与模型凭据",
+                "配对密钥",
                 "由 Android Keystore 保护，不会写入日志、URL 或服务端请求。",
                 "服务端只路由密文",
                 "服务不会读取短信正文、OTP 或客户端加密密钥。",
@@ -80,7 +80,7 @@ class SettingsPrivacyScreenTest {
                     "to the Pin Glide service.",
                 "SMS content",
                 "Kept in memory only during processing and released on completion or failure.",
-                "Pairing keys and model credentials",
+                "Pairing keys",
                 "Protected by Android Keystore and kept out of logs, URLs and requests to the " +
                     "Pin Glide service.",
                 "The service routes ciphertext only",

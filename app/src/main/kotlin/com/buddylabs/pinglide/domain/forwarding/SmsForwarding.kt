@@ -18,9 +18,8 @@ class SmsForwarding(
     private val store: PairingStore,
     private val renewal: CredentialRenewal,
     private val service: DeliveryService,
-    private val encrypt: (ByteArray, String, String, Long?) -> DeliveryCiphertext,
-    private val permitted: () -> Boolean,
-    private val extraction: OtpExtraction
+    private val encrypt: (ByteArray, String, Long?) -> DeliveryCiphertext,
+    private val permitted: () -> Boolean
 ) {
     val intakeProcessId: String = UUID.randomUUID().toString()
 
@@ -50,7 +49,6 @@ class SmsForwarding(
             if (!renewal.isSessionCurrent(session)) return
             val targets = origin.items.filter { it.enabled && it.keyUsable }
             if (targets.isEmpty()) return
-            val otp = extraction.extract(smsText, session)
             if (!permitted() || !renewal.isSessionCurrent(session)) return
             renewal.withAccessSnapshot(CredentialAccess.Upload) { authorized ->
                 val identity = checkNotNull(authorized.identity)
@@ -58,7 +56,7 @@ class SmsForwarding(
                     identity.senderId == origin.authority.identity.senderId &&
                     renewal.isSessionCurrent(session)
                 ) {
-                    deliver(smsText, otp, receivedAt, targets, authorized, session)
+                    deliver(smsText, receivedAt, targets, authorized, session)
                 }
             }
         } catch (_: AuthorizationException) {
@@ -72,7 +70,6 @@ class SmsForwarding(
 
     private suspend fun deliver(
         smsText: String,
-        otp: String,
         receivedAt: Long?,
         targets: List<OwnPairing>,
         authorized: IdentitySnapshot,
@@ -92,7 +89,7 @@ class SmsForwarding(
                 target to DeliveryItem(
                     target.pairingId,
                     target.receiverId,
-                    encrypt(key, smsText, otp, receivedAt)
+                    encrypt(key, smsText, receivedAt)
                 )
             } catch (_: IdentityStorageException) {
                 null

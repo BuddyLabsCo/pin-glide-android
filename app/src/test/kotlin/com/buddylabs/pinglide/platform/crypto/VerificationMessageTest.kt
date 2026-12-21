@@ -18,18 +18,16 @@ class VerificationMessageTest {
     private val key = ByteArray(32) { it.toByte() }
 
     @Test
-    fun encryptedSmsPreservesOriginalTimestampWithAndWithoutOtp() {
-        for (otp in listOf("482913", "")) {
-            val payload = decrypt(encryptMessage(key, "Code 482913", otp, 1_794_492_009_123L))
+    fun encryptedSmsPreservesOriginalTextAndTimestampWithoutOtp() {
+        val payload = decrypt(encryptMessage(key, "Code 482913", 1_794_492_009_123L))
 
-            assertEquals("verification_message", payload.getValue("type").jsonPrimitive.content)
-            assertEquals("Code 482913", payload.getValue("smsText").jsonPrimitive.content)
-            assertEquals(otp, payload.getValue("otp").jsonPrimitive.content)
-            assertEquals(
-                "2026-11-12T14:00:09.123Z",
-                payload.getValue("receivedAt").jsonPrimitive.content
-            )
-        }
+        assertEquals("verification_message", payload.getValue("type").jsonPrimitive.content)
+        assertEquals("Code 482913", payload.getValue("smsText").jsonPrimitive.content)
+        assertEquals(setOf("type", "smsText", "receivedAt"), payload.keys)
+        assertEquals(
+            "2026-11-12T14:00:09.123Z",
+            payload.getValue("receivedAt").jsonPrimitive.content
+        )
     }
 
     @Test
@@ -42,13 +40,11 @@ class VerificationMessageTest {
             253_402_300_800_000L,
             Long.MAX_VALUE
         )) {
-            for (otp in listOf("482913", "")) {
-                val payload = decrypt(encryptMessage(key, "Code 482913", otp, timestamp))
+            val payload = decrypt(encryptMessage(key, "Code 482913", timestamp))
 
-                assertFalse(payload.containsKey("receivedAt"))
-                assertEquals("Code 482913", payload.getValue("smsText").jsonPrimitive.content)
-                assertEquals(otp, payload.getValue("otp").jsonPrimitive.content)
-            }
+            assertFalse(payload.containsKey("receivedAt"))
+            assertEquals("Code 482913", payload.getValue("smsText").jsonPrimitive.content)
+            assertEquals(setOf("type", "smsText"), payload.keys)
         }
     }
 
@@ -64,7 +60,7 @@ class VerificationMessageTest {
                     1_794_492_009_120L to "2026-11-12T14:00:09.120Z",
                     253_402_300_799_999L to "9999-12-31T23:59:59.999Z"
                 )) {
-                    val payload = decrypt(encryptMessage(key, "Message", "", timestamp))
+                    val payload = decrypt(encryptMessage(key, "Message", timestamp))
 
                     assertEquals(expected, payload.getValue("receivedAt").jsonPrimitive.content)
                 }
@@ -76,18 +72,10 @@ class VerificationMessageTest {
 
     @Test
     fun fixedTestMessageUsesTheSuppliedCreationTime() {
-        val payload = decrypt(encryptTestMessage(key, 1_794_492_009_123L))
-
-        assertEquals("verification_message", payload.getValue("type").jsonPrimitive.content)
-        assertEquals("482913", payload.getValue("otp").jsonPrimitive.content)
-        assertEquals(
-            "【鹊信】这是一条测试短信，验证码 482913。请勿用于真实登录。",
-            payload.getValue("smsText").jsonPrimitive.content
+        val expected = Json.parseToJsonElement(
+            """{"type":"verification_message","smsText":"【鹊信】这是一条测试短信，验证码 482913。请勿用于真实登录。","receivedAt":"2026-11-12T14:00:09.123Z"}"""
         )
-        assertEquals(
-            "2026-11-12T14:00:09.123Z",
-            payload.getValue("receivedAt").jsonPrimitive.content
-        )
+        assertEquals(expected, decrypt(encryptTestMessage(key, 1_794_492_009_123L)))
     }
 
     private fun decrypt(encrypted: DeliveryCiphertext): JsonObject {
