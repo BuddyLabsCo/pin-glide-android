@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.AuthCompletion
+import com.buddylabs.pinglide.domain.identity.AuthorizationPurpose
 import com.buddylabs.pinglide.domain.identity.LoginService
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
@@ -17,6 +18,7 @@ import java.time.Instant
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -35,29 +37,39 @@ private val oidcJson = Json {
 private val jsonMediaType = "application/json".toMediaType()
 
 private const val LOGIN_INIT_PATH = "/v2/auth/login/init"
+private const val OWNER_INIT_PATH = "/v2/auth/owner/init"
 private const val LOGIN_COMPLETE_PATH = "/v2/auth/login/complete"
 
 class ServiceOidcChallengeProvider(private val baseUrl: String, private val client: Call.Factory) :
     OidcChallengeProvider {
-    override suspend fun challenge(request: OwnerAuthorizationRequest): OidcServiceChallenge {
+    override suspend fun challenge(request: OwnerAuthorizationRequest): OidcServiceChallenge = try {
         if (baseUrl.isBlank()) throw LoginServiceException()
-        val body = LoginInitRequest(
-            purpose = request.purpose.name.replaceFirstChar { it.lowercase() },
-            contextBinding = request.contextBinding,
-            senderId = request.senderBinding
-        )
-        val response = execute(
-            client,
-            Request.Builder()
-                .url(baseUrl.trimEnd('/') + LOGIN_INIT_PATH)
-                .post(oidcJson.encodeToString(body).toRequestBody(jsonMediaType))
-                .build()
-        )
+        val ownerProof = request.purpose == AuthorizationPurpose.OwnerProof
+        val path = if (ownerProof) OWNER_INIT_PATH else LOGIN_INIT_PATH
+        val payload = if (ownerProof) {
+            val token = request.managementToken ?: throw LoginServiceException()
+            oidcJson.encodeToString(
+                OwnerInitRequest("revoke", request.contextBinding, request.senderBinding)
+            ) to token
+        } else {
+            oidcJson.encodeToString(
+                LoginInitRequest(
+                    purpose = request.purpose.name.replaceFirstChar { it.lowercase() },
+                    contextBinding = request.contextBinding,
+                    senderId = request.senderBinding
+                )
+            ) to null
+        }
+        val builder = Request.Builder()
+            .url(baseUrl.trimEnd('/') + path)
+            .post(payload.first.toRequestBody(jsonMediaType))
+        payload.second?.let { builder.header("Authorization", "Bearer $it") }
+        val response = execute(client, builder.build())
         response.use {
             val source = it.body.string()
             if (!it.isSuccessful) throw LoginServiceException()
             val challenge = oidcJson.decodeFromString<LoginInitResponse>(source)
-            return OidcServiceChallenge(
+            OidcServiceChallenge(
                 issuer = challenge.issuer,
                 clientId = challenge.clientId,
                 discoveryUrl = challenge.discoveryUrl,
@@ -68,6 +80,10 @@ class ServiceOidcChallengeProvider(private val baseUrl: String, private val clie
                 expiresAt = Instant.parse(challenge.expiresAt)
             )
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        throw LoginServiceException()
     }
 }
 
@@ -84,7 +100,7 @@ class ServiceOidcLoginService(private val baseUrl: String, private val client: C
         signedIdToken: String,
         deviceName: String,
         senderId: String?
-    ): SenderIdentity {
+    ): SenderIdentity = try {
         val context = contextId ?: throw LoginServiceException()
         val idToken = signedIdToken
         val response = execute(
@@ -111,6 +127,12 @@ class ServiceOidcLoginService(private val baseUrl: String, private val client: C
                 >(source)
             return bundle.toIdentity()
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: LoginServiceException) {
+        throw failure
+    } catch (_: Exception) {
+        throw LoginServiceException()
     }
 }
 
@@ -127,7 +149,7 @@ class ServiceOidcSenderRevocation(private val baseUrl: String, private val clien
         senderId: String,
         contextId: String?,
         signedIdToken: String
-    ): RevocationReply {
+    ): RevocationReply = try {
         val idToken = signedIdToken
         val response = execute(
             client,
@@ -145,26 +167,39 @@ class ServiceOidcSenderRevocation(private val baseUrl: String, private val clien
             val source = it.body.string()
             if (it.code == 204) return RevocationReply.Revoked
             val problem = serviceProblem(it.code, source)?.code
-            return when {
-                it.code == 409 && problem == "device_registration_revoked" &&
-                    senderId == identity.senderId -> RevocationReply.CurrentSenderRevoked
-
-                it.code == 403 && problem == "fresh_identity_required" ->
-                    RevocationReply.WrongAccount
-
-                (it.code == 401 && problem == "oidc_authorization_invalid") ||
-                    (it.code == 502 && problem == "identity_provider_error") ->
-                    RevocationReply.ProofFailed
-
-                else -> RevocationReply.Unconfirmed
-            }
+            return mapRevocationReply(it.code, problem, senderId == identity.senderId)
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RevocationReply.Unconfirmed
     }
 }
+
+private fun mapRevocationReply(status: Int, problem: String?, isSelf: Boolean): RevocationReply =
+    when {
+        isSelf && status == 409 && problem == "device_registration_revoked" ->
+            RevocationReply.CurrentSenderRevoked
+
+        status == 403 && problem == "fresh_identity_required" -> RevocationReply.WrongAccount
+
+        (status == 401 && problem == "oidc_authorization_invalid") ||
+            (status == 502 && problem == "identity_provider_error") ->
+            RevocationReply.ProofFailed
+
+        else -> RevocationReply.Unconfirmed
+    }
 
 @Serializable
 private data class LoginInitRequest(
     val purpose: String,
+    val contextBinding: String,
+    val senderId: String?
+)
+
+@Serializable
+private data class OwnerInitRequest(
+    val operation: String,
     val contextBinding: String,
     val senderId: String?
 )

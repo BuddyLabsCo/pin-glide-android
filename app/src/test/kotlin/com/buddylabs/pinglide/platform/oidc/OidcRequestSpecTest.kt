@@ -52,6 +52,14 @@ class OidcRequestSpecTest {
             OidcTransactionBoundary.pkceChallenge(spec.codeVerifier),
             spec.codeChallenge
         )
+        assertEquals(
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            OidcTransactionBoundary.pkceChallenge(
+                "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+            )
+        )
+        assertTrue(hasTrustedDiscoveryIssuer(challenge, challenge.issuer))
+        assertTrue(!hasTrustedDiscoveryIssuer(challenge, "https://other.example.test"))
         assertTrue(spec.codeVerifier.length in 43..128)
     }
 

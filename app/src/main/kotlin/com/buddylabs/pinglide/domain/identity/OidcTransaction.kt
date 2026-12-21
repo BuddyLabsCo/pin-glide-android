@@ -17,11 +17,13 @@ data class OwnerAuthorizationRequest(
     val purpose: AuthorizationPurpose = AuthorizationPurpose.Login,
     val contextBinding: String = UUID.randomUUID().toString(),
     val senderBinding: String? = null,
+    val managementToken: String? = null,
     val fresh: Boolean = false
 ) {
     init {
         require(contextBinding.isNotBlank())
         require(senderBinding == null || senderBinding.isNotBlank())
+        require(managementToken == null || managementToken.isNotBlank())
     }
 }
 

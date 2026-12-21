@@ -149,12 +149,11 @@ Authenticate GitHub CLI with read access to the service repository, locally thro
 and WSS models under `build/`; do not copy contracts or generated code into source.
 `npmCi` installs the locked generator dependencies automatically.
 
-For QQ login and Service access, set the public build inputs for the intended variant:
+For OIDC login and Service access, set the public build input for the intended variant:
 
 | Input | Dev | Prod |
 | --- | --- | --- |
 | Service origin | `PINGLIDE_DEV_SERVICE_URL` | `PINGLIDE_SERVICE_URL` |
-| Numeric QQ Connect App ID | `PINGLIDE_DEV_QQ_APP_ID` | `PINGLIDE_QQ_APP_ID` |
 
 Supply an HTTP(S) origin with a valid host and optional port. An optional root slash
 is normalized away; credentials, non-root paths, queries and fragments are rejected.
@@ -164,21 +163,12 @@ The production HTTP client also permits only TLS connections.
 Use only development credentials and test data with Dev HTTP. There is no runtime
 environment switch or fallback between variant inputs.
 
-Register QQ separately for each application ID and signing certificate. The callback
-scheme is derived from the corresponding App ID. These public values ship in the APK;
-never supply the QQ AppKey, provider tokens, signing passwords or GitHub credentials
-as either value. Unconfigured builds can compile and run setup but fail explicit login
-locally before opening QQ. Distribution requires both public inputs.
+The Service returns the trusted OIDC issuer, public client ID, discovery URL and
+registered callback during login initialization. These values are public and the APK
+contains no provider secret. Unconfigured builds can compile and run setup but fail
+explicit login locally before opening the system browser. Distribution requires the
+Service URL and signing inputs.
 
-The build downloads the official QQ Connect Android SDK 3.5.19 archive from Tencent's
-CDN and falls back to its storage origin if the transfer fails. It verifies the
-pinned SHA-256 before extracting the JAR into ignored `build/dependencies/qq/`.
-SDK preparation replaces its twelve static logging method bodies with no-ops,
-including callback URI diagnostics, before either variant compiles. It also makes
-`QQToken.saveSession` acknowledge without writing: the SDK's native login listener
-otherwise caches its callback before delivering the one-use code. Changed method
-signatures or counts fail preparation for review. This preserves ordinary debug
-behavior and keeps authorization content out of SDK logs and session files.
 
 ## Protected signing inputs
 
@@ -202,8 +192,8 @@ or `gradle.properties`. Keystore files and `keystore.properties` are ignored as 
 additional safeguard.
 
 In CI, use the selected protected development or production environment with approved
-secret access. Map the environment's public `PINGLIDE_SERVICE_URL` and
-`PINGLIDE_QQ_APP_ID` and signing secrets to the corresponding variant inputs above.
+secret access. Map the environment's public Service URL and signing secrets to the
+corresponding variant inputs above.
 Restore the keystore from the CI secure-file store into a private runner temporary directory,
 map the four variables above to the signing step, and remove the file when that
 step ends, including on failure. Keep GitHub download credentials scoped to the
@@ -236,7 +226,6 @@ Configure the GitHub Environment named `development`:
 | Environment variable | Value |
 | --- | --- |
 | `PINGLIDE_SERVICE_URL` | Development HTTP or HTTPS origin |
-| `PINGLIDE_QQ_APP_ID` | Numeric Dev QQ Connect App ID |
 | `PINGLIDE_SIGNING_CERT_SHA256` | Approved Dev certificate SHA-256 fingerprint (hex, optionally colon-separated) |
 
 | Environment secret | Value |
@@ -249,7 +238,7 @@ Configure the GitHub Environment named `development`:
 Obtain the certificate fingerprint from the independently approved Dev key using
 `keytool -list -v -keystore <dev-keystore> -alias <dev-alias>` (enter the password
 at the prompt). Do not derive the expected fingerprint from the APK being verified.
-Register Dev QQ Connect with this package and certificate. Protect the Environment
+Register the development OIDC application with the Service configuration. Protect the Environment
 with appropriate branch restrictions and reviewer approval: selected branch code
 will execute with the Dev signing inputs. Do not grant untrusted branches access.
 Remove all three distribution variables and all four signing secrets listed above
@@ -273,15 +262,14 @@ verified APK; no GitHub Release is created. This workflow does not enable
 production distribution.
 
 For an upgrade-compatible local Dev build, inject the same shared Dev key via the
-four `PINGLIDE_DEV_SIGNING_*` inputs above, alongside `PINGLIDE_DEV_SERVICE_URL`
-and `PINGLIDE_DEV_QQ_APP_ID`. Use the Dev distribution build command below and
+four `PINGLIDE_DEV_SIGNING_*` inputs above, alongside `PINGLIDE_DEV_SERVICE_URL`. Use the Dev distribution build command below and
 the independently approved Dev certificate fingerprint when verifying.
 
 ## Production publication
 
 Configure the protected GitHub Environment named `production` with the same
 variable and secret **names** as `development`, but with the production HTTPS
-Service origin, production QQ registration and independently approved production
+Service origin, production OIDC application and independently approved production
 signing key and certificate fingerprint. Do not reuse the Dev signer.
 Restrict this Environment and the `auto-release` branch to trusted maintainers,
 require reviewed changes to `main`, and keep automatic merging disabled for
@@ -308,7 +296,7 @@ removed when that step exits, including failures. The existing Release build
 requires HTTPS and the production network policy disables cleartext and uses
 TLS for HTTP and WebSockets. The shared APK verifier checks the candidate's
 signature and approved signer, version, package, manifest, non-debuggability,
-cleartext policy, QQ callback and page alignment.
+cleartext policy and page alignment.
 
 Immediately before candidate verification, the serialized job reserves the
 version with an annotated `v<versionName>` tag pointing to the authorized SHA.
@@ -322,7 +310,7 @@ as the immutable
 - `pin-glide-<versionName>.apk`
 - `pin-glide-<versionName>.apk.sha256` (SHA-256 digest in checksum-file format)
 - `release-candidate.json` (merge SHA, version name/code, package, approved signer,
-  QQ App ID, filename and digest; no signing credentials)
+  filename and digest; no signing credentials)
 
 Publication re-verifies the retained candidate identity, digest and APK, uses
 the reserved `v<versionName>` tag and creates a draft GitHub Release with the corresponding
@@ -341,7 +329,7 @@ asset, version/code, tag, draft or candidate is an error.
    rerun the failed job or original workflow. GitHub keeps the original run ID
    and authorized commit. The reservation also identifies the original artifact
    if another authorized run for the same commit is encountered. Keep the approved
-   production signer and QQ identity unchanged while recovery is pending.
+   production signer and OIDC configuration unchanged while recovery is pending.
 3. If the candidate exists, the job downloads it from that run, verifies its
    identity, digest and APK again and publishes those exact bytes. It skips
    Service contract download, assembly and signing. Successfully uploaded files
@@ -429,9 +417,7 @@ the intended fixed signing identity, never build caches or signing material.
 
 Verify either distribution APK using the shared verifier and the independently
 approved certificate fingerprint for that variant, supplied as the public
-`PINGLIDE_SIGNING_CERT_SHA256` environment variable. Keep the intended variant's
-numeric QQ App ID (`PINGLIDE_DEV_QQ_APP_ID` or `PINGLIDE_QQ_APP_ID`) configured
-when invoking the verifier:
+`PINGLIDE_SIGNING_CERT_SHA256` environment variable:
 
 ```powershell
 node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
@@ -440,7 +426,7 @@ node scripts/distribution/verify-apk.mjs release app/build/outputs/apk/release/a
 
 The verifier compares the APK with the source version, expected variant package,
 English and Chinese launcher names, debuggability, min/target SDK, manifest
-cleartext policy and QQ callback scheme, requires
+cleartext policy, requires
 exactly one approved signer and checks page alignment. For manual diagnostics,
 the corresponding Android SDK tools are:
 
@@ -484,7 +470,7 @@ A signed intermediate scaffold validates packaging capability only. The final
 product APK must be rebuilt with the completed implementation slices from #11 and
 the approved production key. A temporary validation key must never be used for
 distribution or treated as evidence of the production signing identity. Packaging
-does not establish QQ, SMS, Windows delivery, physical-device certification, Play
+does not establish OIDC, SMS, Windows delivery, physical-device certification, Play
 Store publication, deployment or remote CI success.
 
 ## Historical release verification (2026-11-09, before variant isolation)

@@ -50,7 +50,7 @@ class AppAuthOidcAuthorization(
         scheduleExpiry(transaction)
         return try {
             val configuration = fetchConfiguration(challenge)
-            check(configuration.discoveryDoc?.issuer == challenge.issuer)
+            check(hasTrustedDiscoveryIssuer(challenge, configuration.discoveryDoc?.issuer))
             val authorizationRequest = buildAuthorizationRequest(configuration, transaction)
             val result = awaitBrowser(transaction, authorizationRequest)
             if (result.cancelled) throw OwnerAuthorizationException(cancelled = true)
@@ -79,6 +79,9 @@ class AppAuthOidcAuthorization(
                 signedIdToken = token.idToken,
                 authorizationCode = code
             )
+        } catch (_: OidcAuthorizationExpiredException) {
+            boundary.cancel(transaction.id)
+            throw OwnerAuthorizationException()
         } catch (cancelled: CancellationException) {
             boundary.cancel(transaction.id)
             throw cancelled
@@ -222,6 +225,11 @@ internal data class OidcRequestSpec(
     val maxAge: String?
 )
 
+internal fun hasTrustedDiscoveryIssuer(
+    challenge: OidcServiceChallenge,
+    discoveredIssuer: String?
+): Boolean = discoveredIssuer == challenge.issuer
+
 internal fun oidcRequestSpec(transaction: OidcTransaction): OidcRequestSpec = OidcRequestSpec(
     clientId = transaction.challenge.clientId,
     redirectUri = transaction.challenge.redirectUri,
@@ -253,7 +261,7 @@ internal object OidcAuthorizationRegistry {
     fun expire(id: String) {
         val continuation = pending.remove(id) ?: return
         if (continuation.isActive) {
-            continuation.resumeWithException(OwnerAuthorizationException())
+            continuation.cancel(OidcAuthorizationExpiredException())
         }
     }
 
@@ -263,6 +271,8 @@ internal object OidcAuthorizationRegistry {
         if (continuation.isActive) continuation.resume(result)
     }
 }
+
+private class OidcAuthorizationExpiredException : CancellationException()
 
 class OidcAuthorizationReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

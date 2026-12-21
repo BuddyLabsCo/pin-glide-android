@@ -53,7 +53,6 @@ jobs:
         shell: bash
         env:
           PINGLIDE_DEV_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL }}
-          PINGLIDE_DEV_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
           KEYSTORE_BASE64: ${{ secrets.PINGLIDE_SIGNING_KEYSTORE_BASE64 }}
           PINGLIDE_DEV_SIGNING_STORE_PASSWORD: ${{ secrets.PINGLIDE_SIGNING_STORE_PASSWORD }}
           PINGLIDE_DEV_SIGNING_KEY_ALIAS: ${{ secrets.PINGLIDE_SIGNING_KEY_ALIAS }}
@@ -61,7 +60,6 @@ jobs:
         run: |
           : "${KEYSTORE_BASE64:?Missing signing keystore}"
           : "${PINGLIDE_DEV_SERVICE_URL:?Missing Service URL}"
-          : "${PINGLIDE_DEV_QQ_APP_ID:?Missing QQ App ID}"
           : "${PINGLIDE_DEV_SIGNING_STORE_PASSWORD:?Missing store password}"
           : "${PINGLIDE_DEV_SIGNING_KEY_ALIAS:?Missing key alias}"
           : "${PINGLIDE_DEV_SIGNING_KEY_PASSWORD:?Missing key password}"
@@ -79,7 +77,6 @@ jobs:
         id: verify
         env:
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
-          PINGLIDE_DEV_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
         run: |
           version=$(node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk)
           echo "version=$version" >> "$GITHUB_OUTPUT"
