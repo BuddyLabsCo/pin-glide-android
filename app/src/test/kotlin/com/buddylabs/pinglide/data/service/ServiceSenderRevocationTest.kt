@@ -113,11 +113,47 @@ class ServiceSenderRevocationTest {
         org.junit.Assert.assertTrue(requestBody.contains("\"idToken\":\"signed-id-token\""))
     }
 
+    @Test
+    fun emptyOwnerContextStartsOwnerChallengeBeforeRevocation() = runBlocking {
+        var calls = 0
+        val service = ServiceSenderRevocation(
+            "https://example.invalid",
+            Call.Factory { request ->
+                calls++
+                if (calls == 1) {
+                    responseCall(
+                        request,
+                        200,
+                        "",
+                        200,
+                        body = """{
+                            "clientId":"pin-glide",
+                            "contextId":"issued-context",
+                            "discoveryUrl":"https://id.example/.well-known/openid-configuration",
+                            "expiresAt":"2030-01-01T00:05:00Z",
+                            "issuer":"https://id.example",
+                            "nonce":"nonce"
+                        }"""
+                    )
+                } else {
+                    responseCall(request, 204, "", 204)
+                }
+            }
+        )
+
+        assertEquals(
+            RevocationReply.Revoked,
+            service.revoke(identity, "sender", OwnerProof("", "signed-id-token"))
+        )
+        assertEquals(2, calls)
+    }
+
     private fun responseCall(
         request: Request,
         status: Int,
         code: String,
-        problemStatus: Int
+        problemStatus: Int,
+        body: String? = null
     ): Call = object : Call by client.newCall(request) {
         override fun enqueue(responseCallback: Callback) {
             responseCallback.onResponse(
@@ -128,12 +164,14 @@ class ServiceSenderRevocationTest {
                     .code(status)
                     .message("Response")
                     .body(
-                        """{
+                        (
+                            body ?: """{
                                 "status":$problemStatus,"code":"$code",
                                 "detail":"Closed","requestId":"request",
                                 "title":"Closed","type":"/problems/$code"
                             }
-                        """.trimIndent().toResponseBody()
+                            """.trimIndent()
+                            ).toResponseBody()
                     )
                     .build()
             )

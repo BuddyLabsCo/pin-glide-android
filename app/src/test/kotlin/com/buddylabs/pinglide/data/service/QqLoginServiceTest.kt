@@ -46,14 +46,20 @@ class QqLoginServiceTest {
                     ).build()
             )
 
+            var challengeContext = ""
             val identity = QqLoginService(
                 server.url("/").toString(),
                 OkHttpClient()
-            ).login("signed-id-token", "Pixel", null)
+            ).login("Pixel", null) {
+                challengeContext = it.contextId
+                assertEquals("https://id.example", it.issuer)
+                "signed-id-token"
+            }
 
             assertEquals("account", identity.accountId)
             assertEquals("sender", identity.senderId)
             assertEquals("management", identity.management.token)
+            assertEquals("context", challengeContext)
             assertEquals("/v2/auth/login/init", server.takeRequest().target)
             val complete = server.takeRequest()
             assertEquals("/v2/auth/login/complete", complete.target)

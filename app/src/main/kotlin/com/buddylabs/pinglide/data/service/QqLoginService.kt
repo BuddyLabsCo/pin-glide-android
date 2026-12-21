@@ -13,7 +13,11 @@ import okhttp3.Call
 class QqLoginService(baseUrl: String, client: Call.Factory) : LoginService {
     private val api = IdentityApi(baseUrl, identityCalls(client))
 
-    override suspend fun login(code: String, deviceName: String, senderId: String?) = try {
+    override suspend fun login(
+        deviceName: String,
+        senderId: String?,
+        authorize: suspend (com.buddylabs.pinglide.domain.identity.IdentityChallenge) -> String
+    ) = try {
         val challenge = when (val response = api.postAuthLoginInitWithHttpInfo()) {
             is Success -> response.data ?: throw LoginServiceException()
 
@@ -25,10 +29,11 @@ class QqLoginService(baseUrl: String, client: Call.Factory) : LoginService {
 
             else -> throw LoginServiceException()
         }
-        challenge.toServiceLoginChallenge()
+        val serviceChallenge = challenge.toServiceLoginChallenge()
+        val idToken = authorize(serviceChallenge.toIdentityChallenge())
         when (
             val response = api.postAuthLoginCompleteWithHttpInfo(
-                LoginCompleteRequest(challenge.contextId, deviceName, code, senderId)
+                LoginCompleteRequest(challenge.contextId, deviceName, idToken, senderId)
             )
         ) {
             is Success -> response.data?.toSenderIdentity() ?: throw LoginServiceException()

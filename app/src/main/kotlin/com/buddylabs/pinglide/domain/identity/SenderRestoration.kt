@@ -13,7 +13,9 @@ class SenderRestoration(
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val challengeAuthorization: ChallengeAuthorization =
+        ChallengeAuthorization { authorization.authorize() }
 ) {
     private val mutableState = MutableStateFlow(RestorationState.Idle)
     val state = mutableState.asStateFlow()
@@ -62,19 +64,17 @@ class SenderRestoration(
             name.isNotBlank() && name == name.trim() &&
                 name.codePointCount(0, name.length) <= 64
         )
-        val code = authorization.authorize()
-        if (!isCurrent(original, current, expectedSession)) {
-            return RestorationState.Idle
-        }
-        require(code.isNotBlank())
         val identity = try {
-            service.login(code, name, saved.senderId)
+            service.login(name, saved.senderId) { challengeAuthorization.authorize(it) }
         } catch (failure: LoginServiceException) {
             if (!failure.registrationRevoked) throw failure
             if (!isCurrent(original, current, expectedSession)) {
                 return RestorationState.Idle
             }
             renewal.rejectAccess(saved, RefreshState.RegistrationRevoked, expectedSession)
+            return RestorationState.Idle
+        }
+        if (!isCurrent(original, current, expectedSession)) {
             return RestorationState.Idle
         }
         if (!isCurrent(original, current, expectedSession)) {

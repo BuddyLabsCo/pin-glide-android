@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalReply
@@ -34,6 +35,16 @@ internal fun LoginChallenge.toServiceLoginChallenge(): ServiceLoginChallenge {
         nonce
     )
 }
+
+internal fun ServiceLoginChallenge.toIdentityChallenge(fresh: Boolean = false) = IdentityChallenge(
+    contextId,
+    clientId,
+    discoveryUrl,
+    issuer,
+    expiresAt,
+    nonce,
+    fresh
+)
 
 private fun senderIdentity(
     accountId: String,

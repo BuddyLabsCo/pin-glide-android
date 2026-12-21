@@ -14,6 +14,20 @@ import okhttp3.Call
 
 class ServiceSenderRevocation(private val baseUrl: String, private val client: Call.Factory) :
     SenderRevocationService {
+    suspend fun challenge(
+        identity: SenderIdentity,
+        senderId: String
+    ): com.buddylabs.pinglide.domain.identity.IdentityChallenge {
+        check(baseUrl.isNotBlank())
+        val api = IdentityApi(baseUrl, identityCalls(client)).apply {
+            accessTokenProvider = { identity.management.token }
+        }
+        return ownerChallenge(
+            api,
+            senderId
+        ).toServiceLoginChallenge().toIdentityChallenge(fresh = true)
+    }
+
     override suspend fun revoke(
         identity: SenderIdentity,
         senderId: String,
@@ -41,14 +55,20 @@ class ServiceSenderRevocation(private val baseUrl: String, private val client: C
         )
     }
 
-    private suspend fun ownerContext(api: IdentityApi, senderId: String): String {
+    private suspend fun ownerContext(api: IdentityApi, senderId: String): String =
+        ownerChallenge(api, senderId).contextId
+
+    private suspend fun ownerChallenge(
+        api: IdentityApi,
+        senderId: String
+    ): com.buddylabs.pinglide.generated.http.model.LoginChallenge {
         val response = api.postAuthOwnerInitWithHttpInfo(
             OwnerInitRequest(senderId, OwnerInitRequest.Operation.revoke_device)
         )
         if (response is ClientError) {
             throw IllegalStateException("Owner authentication could not start")
         }
-        return (response as? Success)?.data?.contextId
+        return (response as? Success)?.data
             ?: throw IllegalStateException("Owner authentication could not start")
     }
 

@@ -25,7 +25,9 @@ class ExplicitLogin(
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val challengeAuthorization: ChallengeAuthorization =
+        ChallengeAuthorization { authorization.authorize() }
 ) {
     private val mutableState = MutableStateFlow(LoginState.Restoring)
     val state = mutableState.asStateFlow()
@@ -84,11 +86,10 @@ class ExplicitLogin(
         mutableState.value = LoginState.Loading
         try {
             val name = senderName()
-            val code = authorization.authorize()
-            if (attempt !== current) return
-            require(code.isNotBlank())
             check(store.read().generation == snapshot.generation)
-            val identity = service.login(code, name, senderId = retained?.senderId)
+            val identity = service.login(name, senderId = retained?.senderId) { challenge ->
+                challengeAuthorization.authorize(challenge)
+            }
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()

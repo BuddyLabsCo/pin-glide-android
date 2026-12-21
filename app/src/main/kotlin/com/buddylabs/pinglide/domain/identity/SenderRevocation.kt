@@ -31,6 +31,10 @@ enum class RevocationStep {
 
 enum class OwnerProofNotice { None, Cancelled, Failed, WrongAccount }
 
+fun interface OwnerChallengeProvider {
+    suspend fun challenge(identity: SenderIdentity, senderId: String): IdentityChallenge?
+}
+
 data class SenderRevocationState(
     val selection: SenderSelection,
     val step: RevocationStep = RevocationStep.Confirmation,
@@ -43,7 +47,10 @@ class SenderRevocation(
     private val renewal: CredentialRenewal,
     private val authorization: QqAuthorization,
     private val service: SenderRevocationService,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val ownerChallenges: OwnerChallengeProvider = OwnerChallengeProvider { _, _ -> null },
+    private val challengeAuthorization: ChallengeAuthorization =
+        ChallengeAuthorization { authorization.authorize() }
 ) {
     private val mutableState = MutableStateFlow<SenderRevocationState?>(null)
     val state = mutableState.asStateFlow()
@@ -99,10 +106,15 @@ class SenderRevocation(
             check(identity.accountId == selection.owner.accountId)
             check(identity.senderId == selection.owner.senderId)
             if (!isCurrent(selection)) return
-            val code = authorization.authorize()
+            val challenge = ownerChallenges.challenge(identity, selection.senderId)
+            val code = if (challenge == null) {
+                authorization.authorize()
+            } else {
+                challengeAuthorization.authorize(challenge)
+            }
             if (!isCurrent(selection)) return
             require(code.isNotBlank() && code.length <= 512)
-            val ownerProof = OwnerProof(contextId = "", idToken = code)
+            val ownerProof = OwnerProof(challenge?.contextId.orEmpty(), code)
             val current = store.read()
             check(current.generation == snapshot.generation)
             check(current.identity?.management?.token == identity.management.token)
