@@ -21,11 +21,13 @@ enum class LoginState {
 
 class ExplicitLogin(
     private val store: IdentityStore,
-    private val authorization: OwnerAuthorization,
+    private val authorization: QqAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val challengeAuthorization: ChallengeAuthorization =
+        ChallengeAuthorization { authorization.authorize() }
 ) {
     private val mutableState = MutableStateFlow(LoginState.Restoring)
     val state = mutableState.asStateFlow()
@@ -84,22 +86,12 @@ class ExplicitLogin(
         mutableState.value = LoginState.Loading
         try {
             val name = senderName()
-            val result = authorization.authorize(
-                OwnerAuthorizationRequest(
-                    purpose = AuthorizationPurpose.Login,
-                    contextBinding = current.contextBinding,
-                    senderBinding = retained?.senderId,
-                    fresh = registerNew
-                )
-            )
-            if (attempt !== current) return
-            require(result.proof().isNotBlank())
             check(store.read().generation == snapshot.generation)
-            val identity =
-                result.signedIdToken?.let {
-                    service.login(result.contextId, it, name, senderId = retained?.senderId)
-                }
-                    ?: service.login(result.proof(), name, senderId = retained?.senderId)
+            val identity = service.login(name, senderId = retained?.senderId) { challenge ->
+                challengeAuthorization.authorize(
+                    challenge.copy(fresh = challenge.fresh || registerNew)
+                )
+            }
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()
@@ -117,7 +109,7 @@ class ExplicitLogin(
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
-        failure is OwnerAuthorizationException && failure.cancelled -> LoginState.Entry
+        failure is QqAuthorizationException && failure.cancelled -> LoginState.Entry
         retained != null -> LoginState.RestorationError
         else -> LoginState.Error
     }

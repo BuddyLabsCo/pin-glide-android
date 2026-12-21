@@ -9,11 +9,13 @@ enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, 
 
 class SenderRestoration(
     private val store: IdentityStore,
-    private val authorization: OwnerAuthorization,
+    private val authorization: QqAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val challengeAuthorization: ChallengeAuthorization =
+        ChallengeAuthorization { authorization.authorize() }
 ) {
     private val mutableState = MutableStateFlow(RestorationState.Idle)
     val state = mutableState.asStateFlow()
@@ -40,7 +42,7 @@ class SenderRestoration(
                     RestorationState.Error
                 }
             )
-        } catch (failure: OwnerAuthorizationException) {
+        } catch (failure: QqAuthorizationException) {
             finish(
                 current,
                 if (failure.cancelled) RestorationState.Cancelled else RestorationState.Error
@@ -62,27 +64,19 @@ class SenderRestoration(
             name.isNotBlank() && name == name.trim() &&
                 name.codePointCount(0, name.length) <= 64
         )
-        val result = authorization.authorize(
-            OwnerAuthorizationRequest(
-                purpose = AuthorizationPurpose.Restoration,
-                contextBinding = current.contextBinding,
-                senderBinding = saved.senderId,
-                fresh = true
-            )
-        )
-        if (!isCurrent(original, current, expectedSession)) {
-            return RestorationState.Idle
-        }
-        require(result.proof().isNotBlank())
         val identity = try {
-            result.signedIdToken?.let { service.login(result.contextId, it, name, saved.senderId) }
-                ?: service.login(result.proof(), name, saved.senderId)
+            service.login(name, saved.senderId) {
+                challengeAuthorization.authorize(it.copy(fresh = true))
+            }
         } catch (failure: LoginServiceException) {
             if (!failure.registrationRevoked) throw failure
             if (!isCurrent(original, current, expectedSession)) {
                 return RestorationState.Idle
             }
             renewal.rejectAccess(saved, RefreshState.RegistrationRevoked, expectedSession)
+            return RestorationState.Idle
+        }
+        if (!isCurrent(original, current, expectedSession)) {
             return RestorationState.Idle
         }
         if (!isCurrent(original, current, expectedSession)) {

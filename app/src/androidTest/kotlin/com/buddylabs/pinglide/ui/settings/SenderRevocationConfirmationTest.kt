@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
-import com.buddylabs.pinglide.domain.identity.OwnerAuthorizationException
+import com.buddylabs.pinglide.domain.identity.OwnerProof
+import com.buddylabs.pinglide.domain.identity.QqAuthorizationException
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
@@ -150,7 +151,7 @@ class SenderRevocationConfirmationTest {
             compose.renderRevocationInventory(
                 scope,
                 AppLanguage.English,
-                authorization = { throw OwnerAuthorizationException(cancelled = true) }
+                authorization = { throw QqAuthorizationException(cancelled = true) }
             )
             val revoke = compose.onNodeWithContentDescription("Revoke Pixel 9")
             revoke.performScrollTo().performClick()
@@ -218,13 +219,13 @@ class SenderRevocationConfirmationTest {
     fun verificationRequestsFreshProofForOnlyTheSelectedSender() {
         val proof = CompletableDeferred<String>()
         var attempts = 0
-        val submissions = mutableListOf<Pair<String, String>>()
+        val submissions = mutableListOf<Pair<String, OwnerProof>>()
         compose.renderRevocationInventory(
             scope,
             AppLanguage.SimplifiedChinese,
             authorization = {
                 attempts++
-                if (attempts == 1) throw OwnerAuthorizationException(cancelled = true)
+                if (attempts == 1) throw QqAuthorizationException(cancelled = true)
                 proof.await()
             },
             service = { _, senderId, code ->
@@ -249,7 +250,9 @@ class SenderRevocationConfirmationTest {
         compose.onNodeWithText(
             "请使用当前登录的 QQ 账号验证。所选设备未被撤销，当前账号未改变。"
         ).assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf("pixel" to "fresh-proof"), submissions) }
+        compose.runOnIdle {
+            assertEquals(listOf("pixel" to OwnerProof("", "fresh-proof")), submissions)
+        }
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithText("Pixel 9").assertIsDisplayed()
     }
@@ -264,7 +267,7 @@ class SenderRevocationConfirmationTest {
             authorization = {
                 attempts++
                 if (attempts == 2) retry.await()
-                throw OwnerAuthorizationException()
+                throw QqAuthorizationException()
             }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
@@ -288,7 +291,7 @@ class SenderRevocationConfirmationTest {
     @Test
     fun serviceRejectedOwnerProofRequiresFreshAuthorizationOnExplicitRetry() {
         var attempts = 0
-        val submissions = mutableListOf<Pair<String, String>>()
+        val submissions = mutableListOf<Pair<String, OwnerProof>>()
         compose.renderRevocationInventory(
             scope,
             AppLanguage.SimplifiedChinese,
@@ -309,14 +312,20 @@ class SenderRevocationConfirmationTest {
         verify.assertIsEnabled()
         compose.runOnIdle {
             assertEquals(1, attempts)
-            assertEquals(listOf("pixel" to "proof-1"), submissions)
+            assertEquals(listOf("pixel" to OwnerProof("", "proof-1")), submissions)
         }
         verify.performClick()
         warning.assertIsDisplayed()
         verify.assertIsEnabled()
         compose.runOnIdle {
             assertEquals(2, attempts)
-            assertEquals(listOf("pixel" to "proof-1", "pixel" to "proof-2"), submissions)
+            assertEquals(
+                listOf(
+                    "pixel" to OwnerProof("", "proof-1"),
+                    "pixel" to OwnerProof("", "proof-2")
+                ),
+                submissions
+            )
         }
     }
 
@@ -369,12 +378,12 @@ class SenderRevocationConfirmationTest {
     fun failedAndWrongAccountProofKeepFeedbackAndActionsReachableAtDoubleFontScale() {
         compose.withSystemFontScale(2f) {
             var attempts = 0
-            val submissions = mutableListOf<Pair<String, String>>()
+            val submissions = mutableListOf<Pair<String, OwnerProof>>()
             compose.renderRevocationInventory(
                 scope,
                 AppLanguage.English,
                 authorization = {
-                    if (attempts++ == 0) throw OwnerAuthorizationException()
+                    if (attempts++ == 0) throw QqAuthorizationException()
                     "fresh-proof"
                 },
                 service = { _, senderId, code ->
@@ -397,7 +406,7 @@ class SenderRevocationConfirmationTest {
             )
             compose.runOnIdle {
                 assertEquals(2, attempts)
-                assertEquals(listOf("pixel" to "fresh-proof"), submissions)
+                assertEquals(listOf("pixel" to OwnerProof("", "fresh-proof")), submissions)
             }
             compose.onNodeWithText("Cancel").performScrollTo().performClick()
             compose.onNodeWithText("Pixel 9").performScrollTo().assertIsDisplayed()

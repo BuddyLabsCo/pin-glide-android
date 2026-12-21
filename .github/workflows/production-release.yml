@@ -73,6 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
+          PINGLIDE_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
         run: node scripts/release/production.mjs prepare
       - uses: ./.github/actions/download-service-contracts
         if: steps.prepare.outputs.plan == 'build'
@@ -86,6 +87,7 @@ jobs:
         env:
           PINGLIDE_PUBLISHED_RELEASE: ${{ steps.prepare.outputs.baseline }}
           PINGLIDE_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL }}
+          PINGLIDE_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
           KEYSTORE_BASE64: ${{ secrets.PINGLIDE_SIGNING_KEYSTORE_BASE64 }}
           PINGLIDE_SIGNING_STORE_PASSWORD: ${{ secrets.PINGLIDE_SIGNING_STORE_PASSWORD }}
           PINGLIDE_SIGNING_KEY_ALIAS: ${{ secrets.PINGLIDE_SIGNING_KEY_ALIAS }}
@@ -93,6 +95,7 @@ jobs:
         run: |
           : "${KEYSTORE_BASE64:?Missing production signing keystore}"
           : "${PINGLIDE_SERVICE_URL:?Missing production Service URL}"
+          : "${PINGLIDE_QQ_APP_ID:?Missing production QQ App ID}"
           : "${PINGLIDE_SIGNING_STORE_PASSWORD:?Missing production store password}"
           : "${PINGLIDE_SIGNING_KEY_ALIAS:?Missing production key alias}"
           : "${PINGLIDE_SIGNING_KEY_PASSWORD:?Missing production key password}"
@@ -110,6 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
+          PINGLIDE_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
         run: node scripts/release/production.mjs candidate
       - uses: actions/upload-artifact@v4
         if: steps.prepare.outputs.plan == 'build'
@@ -121,4 +125,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
+          PINGLIDE_QQ_APP_ID: ${{ vars.PINGLIDE_QQ_APP_ID }}
         run: node scripts/release/production.mjs publish

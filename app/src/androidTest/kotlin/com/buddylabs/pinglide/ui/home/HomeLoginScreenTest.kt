@@ -175,7 +175,7 @@ class HomeLoginScreenTest {
     }
 
     @Test
-    fun pendingRestorationShowsProgressAndCancelStopsOwnerAuthorization() {
+    fun pendingRestorationShowsProgressAndCancelStopsQqAuthorization() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = checkNotNull(context.applicationContext as? PinGlideApplication)
         val resources = context.resources
