@@ -7,7 +7,10 @@ import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalOperation
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.UploadCredential
+import java.net.InetAddress
+import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
@@ -20,7 +23,13 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.Buffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ServiceIdentityAuthorizationTest {
@@ -39,9 +48,68 @@ class ServiceIdentityAuthorizationTest {
         val account: AccountService = service
         val authorization: CurrentSenderAuthorizationCheck = service
 
-        assertEquals("username", account.profile(identity))
+        assertEquals("username", account.profile(identity).nickname)
         authorization.check(identity)
         assertEquals(listOf("Bearer management", "Bearer management"), headers)
+    }
+
+    @Test
+    fun profileFetchesHttpsPictureWithoutManagementCredentialAndKeepsNameOnFailure() = runBlocking {
+        MockWebServer().use { server ->
+            val certificate = HeldCertificate.Builder().addSubjectAlternativeName(
+                "127.0.0.1"
+            ).build()
+            val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+            server.useHttps(serverTls.sslSocketFactory())
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val trusted = HandshakeCertificates.Builder().addTrustedCertificate(
+                certificate.certificate
+            ).build()
+            val client = serviceHttpClient(debug = false).newBuilder()
+                .sslSocketFactory(trusted.sslSocketFactory(), trusted.trustManager).build()
+            val origin = server.url("/").newBuilder().host("127.0.0.1").build()
+            val pictureUrl = origin.resolve("/avatar.png")
+            val picture = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="
+            )
+            val service = ServiceAccount(origin.toString(), client, client)
+            for (available in listOf(true, false)) {
+                server.enqueue(
+                    MockResponse.Builder().code(200)
+                        .addHeader("Content-Type", "application/json")
+                        .body(
+                            """{"sub":"verified-subject","email":null,"email_verified":null,
+                                "preferred_username":"username","name":"Display Name",
+                                "picture":"$pictureUrl"}"""
+                        ).build()
+                )
+                server.enqueue(
+                    if (available) {
+                        MockResponse.Builder().code(200).addHeader("Content-Type", "image/png")
+                            .body(Buffer().write(picture)).build()
+                    } else {
+                        MockResponse.Builder().code(503).build()
+                    }
+                )
+                val profile = service.profile(identity)
+                assertEquals("username", profile.nickname)
+                if (available) {
+                    assertArrayEquals(
+                        picture,
+                        profile.picture
+                    )
+                } else {
+                    assertNull(profile.picture)
+                }
+                val getProfile = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/v2/self/account", getProfile.target)
+                assertEquals("Bearer management", getProfile.headers["Authorization"])
+                val getPicture = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/avatar.png", getPicture.target)
+                assertNotNull(getPicture.handshake)
+                assertNull(getPicture.headers["Authorization"])
+            }
+        }
     }
 
     @Test

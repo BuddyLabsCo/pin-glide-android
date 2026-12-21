@@ -19,10 +19,13 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -96,9 +99,11 @@ class SettingsScreenTest {
         compose.onNodeWithText(version).assertHasNoClickAction()
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("外观").assertHasNoClickAction()
-        compose.onNodeWithText("QQ 账号").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings-account-entry").performScrollTo().assertIsDisplayed()
+            .assertHasClickAction().assertTextEquals("账户")
         assertApprovedGroups()
-        listOf("QQ 账号", "语言", "设备访问管理", "隐私与数据").forEach { label ->
+        compose.onNodeWithTag("settings-account-entry").performClick()
+        listOf("语言", "设备访问管理", "隐私与数据").forEach { label ->
             compose.onNodeWithText(label).performScrollTo().performClick()
         }
         compose.onNodeWithText("电池优化").performScrollTo().performClick()
@@ -127,7 +132,9 @@ class SettingsScreenTest {
         val surface = ContextCompat.getColor(context, R.color.surface)
         val groups = listOf("账户" to 76, "显示" to 121, "后台运行" to 60, "安全" to 60, "关于" to 121)
         groups.forEach { (title, height) ->
-            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            compose.onNode(
+                hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+            ).performScrollTo().assertIsDisplayed()
             val group = compose.onNodeWithTag("settings-group:$title")
                 .performScrollTo().assertIsDisplayed()
             val bounds = group.getUnclippedBoundsInRoot()
@@ -147,7 +154,11 @@ class SettingsScreenTest {
                 )
             )
             if (height == 76) {
-                assertTrue("$title QQ badge", image.hasTint(15, 61, 38, 0xff0b7ac8.toInt()))
+                assertTrue(
+                    "$title avatar",
+                    image.getPixel(with(compose.density) { 38.dp.roundToPx() }, image.height / 2) !=
+                        container
+                )
                 assertTrue(
                     "$title theme-matched chevron",
                     image.hasTint(

@@ -48,7 +48,17 @@ class OidcTransactionTest {
             "$OIDC_REDIRECT?bad%ZZ=value&state=STATE&code=code",
             "$OIDC_REDIRECT?state=STATE&state=%ZZ&code=code",
             "$OIDC_REDIRECT?state=STATE",
-            "$OIDC_REDIRECT?state=STATE&code=code&error=access_denied"
+            "$OIDC_REDIRECT?state=STATE&code=code&error=access_denied",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&code=code",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&code=",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&error=access_denied",
+            "$OIDC_REDIRECT?state=STATE&state=other&error=temporarily_unavailable",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable#fragment",
+            "com.buddylabs.pinglide:/wrong?state=STATE&error=temporarily_unavailable",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&bad%ZZ=value",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&malformed",
+            "$OIDC_REDIRECT?state=STATE&error=temporarily_unavailable&error_description=a&error_description=b",
+            "$OIDC_REDIRECT?state=STATE&error=access_denied"
         )
         for (callback in invalidCallbacks) {
             val transaction = OidcTransaction(challenge)
@@ -57,6 +67,24 @@ class OidcTransactionTest {
             }
             assertEquals(IdentityAuthorizationFailure.InvalidAuthentication, failure.reason)
             assertNull(transaction.consumeCallback(redirect(transaction), now))
+        }
+    }
+
+    @Test
+    fun onlyMatchingValidProviderOutageCallbacksAreTemporaryAndConsumedOnce() {
+        for (error in listOf("temporarily_unavailable", "server_error")) {
+            val transaction = OidcTransaction(challenge)
+            assertNull(transaction.consumeCallback("$OIDC_REDIRECT?state=other&error=$error", now))
+            val callback = "$OIDC_REDIRECT?state=${transaction.state}&error=$error"
+            val failure = assertThrows(IdentityAuthorizationException::class.java) {
+                transaction.consumeCallback(callback, now)
+            }
+            assertEquals(IdentityAuthorizationFailure.Unavailable, failure.reason)
+            assertNull(transaction.consumeCallback(callback, now))
+            assertNull(transaction.consumeCallback(redirect(transaction), now))
+            val retry = OidcTransaction(challenge)
+            assertNull(retry.consumeCallback(callback, now))
+            assertEquals("code", retry.consumeCallback(redirect(retry), now))
         }
     }
 

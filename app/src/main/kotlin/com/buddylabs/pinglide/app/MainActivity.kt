@@ -19,6 +19,7 @@ import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
+import com.buddylabs.pinglide.ui.components.AccountPresentationHost
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
@@ -108,62 +109,65 @@ class MainActivity : ComponentActivity() {
                             (application as PinGlideApplication).checkCurrentSenderAuthorization()
                         }
                     }
-                    AcceptedNavigation(
-                        progress = progress,
-                        smsGranted = smsGranted,
-                        onCheckSms = ::checkSmsPermission,
-                        loginState = loginState,
-                        home = home,
-                        pairing = pairing,
-                        onRestoreSms = ::restoreSmsPermission,
-                        onBackground = { moveTaskToBack(true) },
-                        onNewRegistration = login::beginRegistration,
-                        testMessages = app.pairingTestMessage,
-                        settings = { onDismiss ->
-                            SettingsNavigation(
-                                language = language,
-                                onLanguage = {
-                                    languagePreferences.language = it
-                                    language = it
-                                },
-                                onBatterySettings = permissions::openBatterySettings,
-                                installedVersion = DeviceInfo(this).installedVersion(),
-                                account = app.accountSession,
-                                senders = app.accountSenders,
-                                revocation = app.senderRevocation,
-                                onLogout = {
-                                    app.accountSession.logout()
-                                    login.leaveAccount()
-                                    home.leaveLogin()
-                                    pairing.close()
-                                },
-                                onDismiss = onDismiss
-                            )
-                        }
-                    ) {
-                        SetupNavigation(
+                    val restoration by home.loginRestoration.collectAsState()
+                    AccountPresentationHost(app.accountSession, loginState, restoration) {
+                        AcceptedNavigation(
                             progress = progress,
                             smsGranted = smsGranted,
-                            smsRequestPending = smsRequestPending,
-                            onRequestSms = {
-                                if (!smsRequestPending) {
-                                    smsRequestPending = true
-                                    smsPermissionRequest.launch(Manifest.permission.RECEIVE_SMS)
-                                }
-                            },
                             onCheckSms = ::checkSmsPermission,
-                            onApplicationSettings = { permissions.openApplicationSettings() },
-                            onBatterySettings = permissions::openBatterySettings,
                             loginState = loginState,
-                            onLogin = login::signIn,
-                            logoutState = logoutState,
-                            onRetryLogout = app.accountSession::logout,
-                            onCancelLogin = login::cancel,
-                            onLoginCancellationShown = login::acknowledgeCancellation,
-                            onRetryIdentity = login::restore,
+                            home = home,
+                            pairing = pairing,
+                            onRestoreSms = ::restoreSmsPermission,
+                            onBackground = { moveTaskToBack(true) },
                             onNewRegistration = login::beginRegistration,
-                            onBackground = { moveTaskToBack(true) }
-                        )
+                            testMessages = app.pairingTestMessage,
+                            settings = { onDismiss ->
+                                SettingsNavigation(
+                                    language = language,
+                                    onLanguage = {
+                                        languagePreferences.language = it
+                                        language = it
+                                    },
+                                    onBatterySettings = permissions::openBatterySettings,
+                                    installedVersion = DeviceInfo(this).installedVersion(),
+                                    account = app.accountSession,
+                                    senders = app.accountSenders,
+                                    revocation = app.senderRevocation,
+                                    onLogout = {
+                                        app.accountSession.logout()
+                                        login.leaveAccount()
+                                        home.leaveLogin()
+                                        pairing.close()
+                                    },
+                                    onDismiss = onDismiss
+                                )
+                            }
+                        ) {
+                            SetupNavigation(
+                                progress = progress,
+                                smsGranted = smsGranted,
+                                smsRequestPending = smsRequestPending,
+                                onRequestSms = {
+                                    if (!smsRequestPending) {
+                                        smsRequestPending = true
+                                        smsPermissionRequest.launch(Manifest.permission.RECEIVE_SMS)
+                                    }
+                                },
+                                onCheckSms = ::checkSmsPermission,
+                                onApplicationSettings = { permissions.openApplicationSettings() },
+                                onBatterySettings = permissions::openBatterySettings,
+                                loginState = loginState,
+                                onLogin = login::signIn,
+                                logoutState = logoutState,
+                                onRetryLogout = app.accountSession::logout,
+                                onCancelLogin = login::cancel,
+                                onLoginCancellationShown = login::acknowledgeCancellation,
+                                onRetryIdentity = login::restore,
+                                onNewRegistration = login::beginRegistration,
+                                onBackground = { moveTaskToBack(true) }
+                            )
+                        }
                     }
                 }
             }

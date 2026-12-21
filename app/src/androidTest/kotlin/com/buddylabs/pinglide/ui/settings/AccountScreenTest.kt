@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.ui.settings
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -33,8 +35,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withCompactViewport
+import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,18 +61,25 @@ class AccountScreenTest {
     @Test
     fun profileShowsServiceNicknameAndKeepsLogoutConfirmation() {
         fixture.openAccount()
-        AccountLayoutAssertions(compose).assertApprovedLayout("正在获取账号资料…")
+        AccountLayoutAssertions(compose).assertApprovedLayout("正在获取账户资料…")
         compose.capturePendingAccountAndOpenThenCancelLogout()
         compose.runOnIdle { assertEquals(0, fixture.logoutCount) }
-        fixture.respond("示例昵称")
+        val approvedAvatar = ByteArrayOutputStream().use { output ->
+            BitmapFactory.decodeResource(
+                compose.activity.resources,
+                R.drawable.account_default_avatar
+            ).compress(Bitmap.CompressFormat.PNG, 100, output)
+            output.toByteArray()
+        }
+        fixture.respond("示例昵称", approvedAvatar)
         compose.onNodeWithText("示例昵称").assertIsDisplayed().assertHasNoClickAction()
-        compose.onNodeWithText("QQ 账号").assertIsDisplayed()
+        compose.onNodeWithText("账户").assertIsDisplayed()
         captureSettledUiEvidence(
             "settings-account.png",
             compose.onNode(isRoot() and hasAnyDescendant(hasText("示例昵称")))
         )
         AccountLayoutAssertions(compose).assertApprovedLayout("示例昵称")
-        assertEquals(11.sp, compose.textLayout("QQ 账号").layoutInput.style.fontSize)
+        assertEquals(11.sp, compose.textLayout("账户").layoutInput.style.fontSize)
         compose.onNodeWithText("退出登录").assertHasClickAction().performClick()
         compose.onNodeWithText("退出登录？").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
@@ -80,6 +91,80 @@ class AccountScreenTest {
                 hasAnyAncestor(hasAnyDescendant(hasText("退出登录？")))
         ).performClick()
         compose.runOnIdle { assertEquals(1, fixture.logoutCount) }
+    }
+
+    @Test
+    fun returningToAccountRefreshesAndFailureRetainsPresentation() {
+        fixture.openAccount(AppLanguage.English)
+        fixture.respond("Example nickname", solidPicture())
+        assertServicePicture()
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertServicePicture()
+        val entry = compose.onNodeWithTag("settings-account-entry")
+        entry.assertHasClickAction()
+        compose.onNodeWithText("Example nickname").assertIsDisplayed()
+        assertEquals(1, compose.textLayout("Example nickname").lineCount)
+        captureSettledUiEvidence("settings-account-cached-entry.png", entry)
+        entry.performClick()
+        compose.onNodeWithText("Loading account information…").assertIsDisplayed()
+        fixture.fail("Network error. Try again later.")
+        compose.onNodeWithText("Example nickname").assertIsDisplayed()
+        assertServicePicture()
+        compose.runOnIdle { assertEquals(2, fixture.readCount) }
+        captureSettledUiEvidence(
+            "settings-account-retained-error.png",
+            compose.onNodeWithText("Network error. Try again later.")
+        )
+    }
+
+    @Test
+    fun successfulSecondReadReplacesPictureAndNicknameInAccountAndSettings() {
+        fixture.openAccount(AppLanguage.English)
+        fixture.respond("Example nickname", solidPicture())
+        assertServicePicture()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithTag("settings-account-entry").performClick()
+        fixture.respond("Updated nickname", solidPicture(Color.CYAN))
+        assertServicePicture(Color.CYAN)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Updated nickname").assertIsDisplayed()
+        assertServicePicture(Color.CYAN)
+        compose.runOnIdle { assertEquals(2, fixture.readCount) }
+    }
+
+    private fun solidPicture(color: Int = Color.MAGENTA) = ByteArrayOutputStream().use { output ->
+        Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(color)
+            compress(Bitmap.CompressFormat.PNG, 100, output)
+        }
+        output.toByteArray()
+    }
+
+    private fun assertServicePicture(color: Int = Color.MAGENTA) {
+        val avatar = compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+            .assertIsDisplayed()
+        val bitmap = avatar.captureToImage().asAndroidBitmap()
+        assertEquals(color, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+        val bounds = avatar.getUnclippedBoundsInRoot()
+        assertDp("Avatar size", bounds.right - bounds.left, 46.dp)
+    }
+
+    @Test
+    fun absentNicknameAndPictureUseAccountFallback() =
+        verifyDefaultPortrait(null, "settings-account-missing-picture.png")
+
+    @Test
+    fun absentNicknameAndUnusablePictureUseAccountFallback() =
+        verifyDefaultPortrait(byteArrayOf(1, 2, 3), "settings-account-malformed-picture.png")
+
+    private fun verifyDefaultPortrait(picture: ByteArray?, evidence: String) {
+        fixture.openAccount(AppLanguage.English)
+        fixture.respond(null, picture)
+        compose.waitUntil(5_000) { compose.onNodeWithText("Account").isDisplayed() }
+        compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+            .assertIsDisplayed().assertApprovedAccountPortrait(compose.activity)
+        compose.onNodeWithText("Account").assertIsDisplayed()
+        captureSettledUiEvidence(evidence, compose.onNodeWithText("Account"))
     }
 
     @Test
@@ -102,6 +187,10 @@ class AccountScreenTest {
             fixture.openAccount(AppLanguage.English)
             val loadingLabel = "Loading account information…"
             compose.onNodeWithText(loadingLabel).assertIsDisplayed()
+            captureSettledUiEvidence(
+                "settings-account-loading-compact.png",
+                compose.onNodeWithText(loadingLabel)
+            )
             val loadingLayout = compose.textLayout(loadingLabel)
             assertEquals(2f, loadingLayout.layoutInput.density.fontScale)
             assertFalse(loadingLayout.hasVisualOverflow)
@@ -113,6 +202,10 @@ class AccountScreenTest {
             fixture.respond("Example nickname")
             compose.onNodeWithText("Example nickname").assertIsDisplayed()
             assertEquals(2f, compose.textLayout("Example nickname").layoutInput.density.fontScale)
+            captureSettledUiEvidence(
+                "settings-account-compact.png",
+                compose.onNodeWithText("Example nickname")
+            )
             val card = compose.onNodeWithTag("settings-account-profile").getUnclippedBoundsInRoot()
             assertDp("Actual dialog usable width", card.right - card.left, 204.dp)
             val back = compose.onNodeWithContentDescription("Back").assertIsDisplayed()
@@ -123,14 +216,16 @@ class AccountScreenTest {
             compose.onNodeWithText("Cancel").performClick()
             compose.runOnIdle { assertEquals(0, fixture.logoutCount) }
             back.assertIsDisplayed().performClick()
-            compose.onNodeWithText("QQ account").assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithTag(
+                "settings-account-entry"
+            ).assertIsDisplayed().assertHasClickAction()
         }
 }
 
 internal class AccountLayoutAssertions(
     private val compose: AndroidComposeTestRule<*, ComponentActivity>
 ) {
-    fun assertApprovedLayout(profileLabel: String = "QQ 账号") {
+    fun assertApprovedLayout(profileLabel: String = "账户") {
         val title = compose.onNodeWithText("设置").assertIsDisplayed().getUnclippedBoundsInRoot()
         val back = compose.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
         val profile = compose.onNodeWithTag("settings-account-profile").assertIsDisplayed()
@@ -164,11 +259,14 @@ internal class AccountLayoutAssertions(
             assertEquals(surface, image.getPixel(0, 0))
             assertEquals(container, image.getPixel(4, image.height / 2))
         }
-        val blue = 0xff0b7ac8.toInt()
-        assertTrue("Blue QQ badge", profile.hasColor(17, 24, 29, 47, blue))
-        assertTrue("First white Q", profile.hasColor(29, 38, 30, 46, Color.WHITE))
-        assertTrue("Second white Q", profile.hasColor(38, 47, 30, 46, Color.WHITE))
-        assertGlyph(profile, 28, 29, blue, Color.WHITE, AccountGlyph.Qq)
+        assertTrue(
+            "Avatar center has artwork",
+            !profile.hasColor(37, 39, 37, 39, container)
+        )
+        assertTrue(
+            "Avatar corner is clipped",
+            profile.hasColor(15, 16, 15, 16, container)
+        )
         val width = with(compose.density) { logout.width.toDp().value.toInt() }
         assertTrue("Logout glyph", logout.hasColor(14, 34, 20, 40, danger))
         assertTrue("Logout label", logout.hasColor(58, 120, 20, 40, danger))
@@ -190,7 +288,6 @@ internal class AccountLayoutAssertions(
             val mask = reference.trimIndent().lines()
             shifts.map { (offsetX, offsetY) ->
                 mask.indices.sumOf { row ->
-                    val weight = if (glyph == AccountGlyph.Qq && row in 13..14) 5 else 1
                     mask[row].indices.count { column ->
                         image.hasGlyphInk(
                             left + column + offsetX,
@@ -198,7 +295,7 @@ internal class AccountLayoutAssertions(
                             background,
                             tint
                         ) != (mask[row][column] == '#')
-                    } * weight
+                    }
                 }
             }
         }
@@ -226,49 +323,6 @@ internal class AccountLayoutAssertions(
         val tolerance: Int,
         val alternateMask: String
     ) {
-        Qq(
-            """
-            ....................
-            ....................
-            ....................
-            ....................
-            ....###......###....
-            ..######...######...
-            ..##..###..##..###..
-            .###...##.###...##..
-            .###...##.###...##..
-            .###...##.###...##..
-            .###..###.###..###..
-            ..######...######...
-            ...#####....#####...
-            ......###......###..
-            .......#........#...
-            ....................
-            ....................
-            ....................
-            """,
-            18,
-            """
-            ....................
-            ....................
-            ....................
-            ....................
-            ....###.....####....
-            ...#####...######...
-            ..##...##.##...##...
-            ..##...##.##...###..
-            ..##...##.##....##..
-            ..##...##.##...###..
-            ..##...##.##...##...
-            ...#####...######...
-            ....####....####....
-            .......##......##...
-            ....................
-            ....................
-            ....................
-            ....................
-            """
-        ),
         Logout(
             """
             ....................

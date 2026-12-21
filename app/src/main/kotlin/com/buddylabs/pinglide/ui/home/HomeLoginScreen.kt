@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,8 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.RestorationState
+import com.buddylabs.pinglide.ui.components.AccountAvatar
 import com.buddylabs.pinglide.ui.components.FeedbackPill
 import com.buddylabs.pinglide.ui.components.LoadingEmblem
+import com.buddylabs.pinglide.ui.components.LocalAccountState
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 import com.buddylabs.pinglide.ui.components.TEST_NOTICE_MILLIS
@@ -86,7 +89,7 @@ internal fun HomeLoginScreen(state: RestorationState, onRetry: () -> Unit, onBac
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HomeLoginEmblem(loading)
+            HomeLoginEmblem(state)
             HomeLoginText(
                 title,
                 stringResource(strings.second),
@@ -140,15 +143,11 @@ private fun HomeLoginHeader(onBack: () -> Unit, loading: Boolean) {
 }
 
 @Composable
-private fun HomeLoginEmblem(loading: Boolean) {
-    if (!loading) {
+private fun HomeLoginEmblem(state: RestorationState) {
+    val account = LocalAccountState.current
+    if (state != RestorationState.Loading) {
         RingedEmblem(RoundedCornerShape(44.dp)) {
-            Icon(
-                painterResource(R.drawable.ic_account_circle),
-                null,
-                Modifier.size(54.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+            AccountAvatar(54.dp, account.copy(established = false, presentation = null))
         }
         return
     }
@@ -157,21 +156,22 @@ private fun HomeLoginEmblem(loading: Boolean) {
         Modifier.size(222.dp).border(1.dp, colors.primary.copy(alpha = 0.22f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        LoadingEmblem(Modifier.size(196.dp)) {
+        if (!account.established) {
             Box(
-                Modifier.size(92.dp).background(
-                    colors.surfaceContainerHigh,
-                    RoundedCornerShape(28.dp)
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_account),
-                    null,
-                    Modifier.size(54.dp),
-                    tint = colors.onSurfaceVariant
+                Modifier.size(168.dp).background(
+                    Brush.linearGradient(
+                        listOf(colors.primaryContainer, colors.secondaryContainer)
+                    ),
+                    CircleShape
                 )
-            }
+            )
+        }
+        LoadingEmblem(Modifier.size(196.dp)) {
+            AccountAvatar(
+                if (account.established) 92.dp else 54.dp,
+                account,
+                RoundedCornerShape(28.dp)
+            )
         }
     }
 }

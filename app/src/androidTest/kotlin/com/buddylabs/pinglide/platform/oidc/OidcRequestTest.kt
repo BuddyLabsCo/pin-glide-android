@@ -1,6 +1,5 @@
 package com.buddylabs.pinglide.platform.oidc
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,8 +22,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import net.openid.appauth.AuthorizationException
-import net.openid.appauth.AuthorizationServiceConfiguration
-import net.openid.appauth.AuthorizationServiceDiscovery
 import net.openid.appauth.TokenRequest
 import okhttp3.Call
 import okhttp3.Callback
@@ -266,16 +263,7 @@ class OidcRequestTest {
                         AuthorizationException.GeneralErrors.NETWORK_ERROR
                     )
                 } else {
-                    val configuration = AuthorizationServiceConfiguration(
-                        AuthorizationServiceDiscovery(
-                            JSONObject(
-                                """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
-                            "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
-                            "response_types_supported":["code"],"subject_types_supported":["public"],
-                            "id_token_signing_alg_values_supported":["RS256"]}"""
-                            )
-                        )
-                    )
+                    val configuration = oidcFixtureConfiguration()
                     callback.onFetchConfigurationCompleted(configuration, null)
                 }
             },
@@ -327,7 +315,7 @@ class OidcRequestTest {
         suspend fun succeed(
             attempt: Attempt,
             code: String = "code",
-            returningActivity: RecordingActivity = attempt.activity
+            returningActivity: RecordingOidcActivity = attempt.activity
         ) {
             assertEquals(attempt.id, authorization.redirect(attempt.callback(code)))
             authorization.browserReturned(attempt.id, attempt.requestCode, returningActivity)
@@ -349,7 +337,7 @@ class OidcRequestTest {
         suspend fun assertFailure(
             attempt: Attempt,
             reason: IdentityAuthorizationFailure,
-            expectedHost: RecordingActivity = attempt.activity
+            expectedHost: RecordingOidcActivity = attempt.activity
         ) {
             scope.runCurrent()
             assertTrue(attempt.result.isCompleted)
@@ -397,32 +385,19 @@ class OidcRequestTest {
         val id: String,
         val url: Uri,
         val requestCode: Int,
-        val activity: RecordingActivity,
+        val activity: RecordingOidcActivity,
         val result: Deferred<Result<String>>
     ) {
         val state = checkNotNull(url.getQueryParameter("state"))
         fun callback(code: String = "code") = "$OIDC_REDIRECT?state=$state&code=${Uri.encode(code)}"
     }
 
-    private class RecordingActivity : Activity() {
-        val launches = mutableListOf<Pair<Intent, Int>>()
-        var finished = false
-
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun startActivityForResult(intent: Intent, requestCode: Int) {
-            launches += intent to requestCode
-        }
-        override fun finish() {
-            finished = true
-        }
-    }
-
     private companion object {
-        fun recordingActivity(): RecordingActivity {
-            lateinit var activity: RecordingActivity
+        fun recordingActivity(): RecordingOidcActivity {
+            lateinit var activity: RecordingOidcActivity
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 activity =
-                    RecordingActivity()
+                    RecordingOidcActivity()
             }
             return activity
         }

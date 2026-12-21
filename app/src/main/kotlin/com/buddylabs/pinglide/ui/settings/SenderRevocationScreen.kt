@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -55,7 +56,8 @@ import com.buddylabs.pinglide.domain.identity.OwnerProofNotice
 import com.buddylabs.pinglide.domain.identity.RevocationStep
 import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.identity.SenderRevocationState
-import com.buddylabs.pinglide.ui.components.BrandIcon
+import com.buddylabs.pinglide.ui.components.AccountAvatar
+import com.buddylabs.pinglide.ui.components.LocalAccountState
 import com.buddylabs.pinglide.ui.components.RevokedRegistrationMessage
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
@@ -304,8 +306,14 @@ private fun OwnerProofMessage(state: SenderRevocationState, headingModifier: Mod
         Modifier.fillMaxWidth().padding(top = 21.dp, bottom = 63.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        RingedEmblem(CircleShape) {
-            BrandIcon(Modifier.size(92.dp), RoundedCornerShape(28.dp))
+        val account = LocalAccountState.current
+        RingedEmblem(
+            CircleShape,
+            containerColor = Color.Transparent.takeIf {
+                account.established
+            }
+        ) {
+            AccountAvatar(if (account.established) 92.dp else 54.dp, account)
         }
         Row(
             Modifier.padding(top = 21.dp, bottom = 3.dp),

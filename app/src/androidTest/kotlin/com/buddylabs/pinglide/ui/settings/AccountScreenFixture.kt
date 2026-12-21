@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
@@ -38,7 +40,7 @@ internal class AccountScreenFixture(
     private val compose: AndroidComposeTestRule<*, ComponentActivity>
 ) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
-    private val responses = Channel<Result<String?>>(Channel.UNLIMITED)
+    private val responses = Channel<Result<AccountPresentation>>(Channel.UNLIMITED)
     private var failOnDisposal = false
     var logoutCount = 0
         private set
@@ -68,7 +70,7 @@ internal class AccountScreenFixture(
             },
             renewal,
             object : AccountService {
-                override suspend fun profile(identity: SenderIdentity): String? {
+                override suspend fun profile(identity: SenderIdentity): AccountPresentation {
                     readCount++
                     return responses.receive().getOrThrow()
                 }
@@ -107,13 +109,14 @@ internal class AccountScreenFixture(
             }
         }
         if (restoration == null) compose.setContent(content) else restoration.setContent(content)
-        val label = if (language == AppLanguage.English) "QQ account" else "QQ 账号"
-        compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.onNodeWithTag("settings-account-entry").performScrollTo().performClick()
     }
 
-    fun respond(nickname: String) {
-        check(responses.trySend(Result.success(nickname)).isSuccess)
-        compose.waitUntil(5_000) { compose.onNodeWithText(nickname).isDisplayed() }
+    fun respond(nickname: String?, picture: ByteArray? = null) {
+        check(responses.trySend(Result.success(AccountPresentation(nickname, picture))).isSuccess)
+        if (nickname != null) {
+            compose.waitUntil(5_000) { compose.onNodeWithText(nickname).isDisplayed() }
+        }
     }
 
     fun fail(message: String) {

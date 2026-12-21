@@ -190,7 +190,7 @@
     <string name="pairing_settings_unavailable">Unable to open settings. Open system settings manually to enable the camera.</string>
     <string name="settings_title">Settings</string>
     <string name="settings_account_group">Account</string>
-    <string name="settings_account">QQ account</string>
+    <string name="settings_account">Account</string>
     <string name="settings_display">Display</string>
     <string name="settings_language">Language</string>
     <string name="settings_app_language">App language</string>

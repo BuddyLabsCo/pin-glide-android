@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
@@ -8,19 +9,31 @@ import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.generated.http.api.IdentityApi
 import com.buddylabs.pinglide.generated.http.infrastructure.ClientError
 import com.buddylabs.pinglide.generated.http.infrastructure.Success
+import com.buddylabs.pinglide.generated.http.model.AccountProfile
 import com.buddylabs.pinglide.generated.http.model.LogoutRequest
 import java.io.IOException
 import kotlinx.serialization.SerializationException
 import okhttp3.Call
 
-class ServiceAccount(private val baseUrl: String, private val client: Call.Factory) :
-    AccountService,
+class ServiceAccount(
+    private val baseUrl: String,
+    private val client: Call.Factory,
+    private val pictureClient: Call.Factory = accountPictureClient
+) : AccountService,
     CurrentSenderAuthorizationCheck {
     override suspend fun check(identity: SenderIdentity) {
-        profile(identity)
+        readProfile(identity)
     }
 
-    override suspend fun profile(identity: SenderIdentity): String? {
+    override suspend fun profile(identity: SenderIdentity): AccountPresentation {
+        val profile = readProfile(identity)
+        return AccountPresentation(
+            profile.displayName(),
+            readAccountPicture(profile.picture, pictureClient)
+        )
+    }
+
+    private suspend fun readProfile(identity: SenderIdentity): AccountProfile {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
             accessTokenProvider = { identity.management.token }
@@ -39,7 +52,7 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
         ) {
             throw AuthorizationCheckException()
         }
-        return checkNotNull(response.data).displayName()
+        return checkNotNull(response.data)
     }
 
     override suspend fun logout(credential: RefreshCredential) {

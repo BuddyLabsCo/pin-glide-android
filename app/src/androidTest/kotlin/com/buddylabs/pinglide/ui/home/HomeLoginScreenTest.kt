@@ -209,6 +209,8 @@ class HomeLoginScreenTest {
                     hasText(title)
             )
             heading.assertIsDisplayed()
+            compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+                .assertWidthIsEqualTo(54.dp).assertHeightIsEqualTo(54.dp)
             compose.onNodeWithText(copy).assertIsDisplayed()
             val retry = compose.onNodeWithText(retryLabel).assertIsDisplayed()
             compose.assertAccountActionIcon(retry, retryLabel, context.getColor(R.color.on_primary))
