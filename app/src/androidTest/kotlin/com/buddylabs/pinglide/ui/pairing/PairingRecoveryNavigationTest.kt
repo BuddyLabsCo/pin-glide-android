@@ -15,9 +15,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationFailure
+import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
+import com.buddylabs.pinglide.domain.identity.OwnerProof
+import com.buddylabs.pinglide.domain.identity.RecoveryBinding
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -28,6 +34,8 @@ import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
 import com.buddylabs.pinglide.domain.pairing.PairingConnection
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
+import com.buddylabs.pinglide.domain.pairing.PairingEntryException
+import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import com.buddylabs.pinglide.domain.pairing.PairingEvent
 import com.buddylabs.pinglide.domain.pairing.PairingFailure
 import com.buddylabs.pinglide.domain.pairing.PairingHandshake
@@ -37,6 +45,8 @@ import com.buddylabs.pinglide.domain.pairing.PairingSession
 import com.buddylabs.pinglide.domain.pairing.PairingSessionService
 import com.buddylabs.pinglide.domain.pairing.PairingStore
 import com.buddylabs.pinglide.domain.pairing.Presence
+import com.buddylabs.pinglide.domain.pairing.ReceiverRecovery
+import com.buddylabs.pinglide.domain.pairing.ReceiverRecoveryService
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.domain.settings.SetupProgress
@@ -52,8 +62,10 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -123,9 +135,50 @@ class PairingRecoveryNavigationTest {
             compose.runOnIdle { assertEquals(1, fixture.confirmations) }
         }
 
+    @Test
+    fun successfulReceiverRecoveryOpensFreshScanner() = verifyRecovery(RecoveryResult.Success)
+
+    @Test
+    fun expiredReceiverRecoveryOffersRescan() = verifyRecovery(RecoveryResult.Expired)
+
+    @Test
+    fun mismatchedReceiverRecoveryOffersRescan() = verifyRecovery(RecoveryResult.Mismatch)
+
+    @Test
+    fun cancelledReceiverRecoveryOffersRescan() = verifyRecovery(RecoveryResult.Cancelled)
+
+    @Test
+    fun rejectedReceiverRecoveryOffersRescan() = verifyRecovery(RecoveryResult.Rejected)
+
+    private fun verifyRecovery(result: RecoveryResult) =
+        withFixture(Fixture(recoveryResult = result)) { fixture ->
+            compose.onNodeWithText("恢复接收设备").performClick()
+            compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
+            compose.runOnIdle { fixture.pairing.scan("recovery-session", "Office") }
+            compose.onNodeWithText("确认并验证账户").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(0, fixture.recoveryClaims) }
+            compose.onNodeWithText("确认并验证账户").performClick()
+            if (result != RecoveryResult.Success) {
+                compose.onNodeWithText("配对未完成").assertIsDisplayed()
+                compose.onNodeWithText("重新扫描").performClick()
+            }
+            compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
+            compose.runOnIdle {
+                val claims = when (result) {
+                    RecoveryResult.Success, RecoveryResult.Rejected -> 1
+                    else -> 0
+                }
+                assertEquals(claims, fixture.recoveryClaims)
+                val reports = if (result == RecoveryResult.Success) 1 else 0
+                assertEquals(reports, fixture.recoveryReports)
+            }
+        }
+
+    private enum class RecoveryResult { Success, Expired, Mismatch, Cancelled, Rejected }
+
     private fun startConsent(fixture: Fixture) {
-        compose.onNodeWithText(if (fixture.fullAfterRestoration) "添加设备" else "扫描二维码")
-            .performClick()
+        val addLabel = if (fixture.fullAfterRestoration) "添加设备" else "扫描二维码"
+        compose.onNodeWithText(addLabel).performClick()
         compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
         compose.runOnIdle { fixture.pairing.scan("session", "Office") }
         compose.onNodeWithText("确认配对").assertIsDisplayed()
@@ -167,7 +220,8 @@ class PairingRecoveryNavigationTest {
     private class Fixture(
         val fullAfterRestoration: Boolean = false,
         private var failReadAfterRestoration: Boolean = false,
-        private val activationCommitted: Boolean? = null
+        private val activationCommitted: Boolean? = null,
+        private val recoveryResult: RecoveryResult? = null
     ) {
         val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         private val now = Instant.now()
@@ -248,10 +302,68 @@ class PairingRecoveryNavigationTest {
                 }
             }
         }
-        private val sessions = object : PairingSessionService {
+        var recoveryClaims = 0
+            private set
+        var recoveryReports = 0
+            private set
+        private val sessions = object : PairingSessionService, ReceiverRecoveryService {
+            override suspend fun challenge(identity: SenderIdentity, binding: RecoveryBinding) =
+                IdentityChallenge(
+                    "owner-context", "client", "https://id.invalid/discovery", "https://id.invalid",
+                    if (recoveryResult == RecoveryResult.Expired) {
+                        Instant.EPOCH.toString()
+                    } else {
+                        initial.expiresAt.toString()
+                    },
+                    "nonce", IdentityPurpose.OwnerAuthentication, binding.senderId,
+                    if (recoveryResult == RecoveryResult.Mismatch) {
+                        binding.copy(receiverId = "other")
+                    } else {
+                        binding
+                    }
+                )
+
+            override suspend fun authorizeRecovery(
+                token: String,
+                sessionId: String,
+                proof: OwnerProof
+            ): PairingSession {
+                recoveryClaims++
+                if (recoveryResult == RecoveryResult.Rejected) {
+                    throw PairingEntryException(PairingEntryProblem.Unavailable)
+                }
+                return PairingSession(
+                    sessionId, "receiver", "sender", null, "recover_receiver",
+                    "awaiting_confirmation", initial.expiresAt, false, false
+                )
+            }
+
+            override suspend fun completeRecovery(
+                token: String,
+                sessionId: String,
+                keyAvailable: Boolean
+            ): PairingSession {
+                recoveryReports++
+                assertTrue(!keyAvailable)
+                return PairingSession(
+                    sessionId, "receiver", "sender", null, "recover_receiver",
+                    "credential_ready", initial.expiresAt, true, true
+                )
+            }
+
             override suspend fun authorize(token: String, sessionId: String) = initial
             override suspend fun cancel(token: String, sessionId: String) = Unit
             override fun watch(token: String, sessionId: String) = when {
+                recoveryResult != null -> flow {
+                    emit(
+                        PairingSession(
+                            sessionId, "receiver", "sender", null, "recover_receiver",
+                            "awaiting_confirmation", initial.expiresAt, false, false
+                        )
+                    )
+                    awaitCancellation()
+                }
+
                 confirmations == 0 -> emptyFlow()
 
                 activationCommitted == true -> flowOf(active)
@@ -296,7 +408,17 @@ class PairingRecoveryNavigationTest {
                             }
                         },
                         renewal
-                    )
+                    ),
+                    recovery = recoveryResult?.let {
+                        ReceiverRecovery(entryStore, sessions, sessions, renewal, {
+                            if (recoveryResult == RecoveryResult.Cancelled) {
+                                throw IdentityAuthorizationException(
+                                    IdentityAuthorizationFailure.Cancelled
+                                )
+                            }
+                            "signed-owner-token"
+                        })
+                    }
                 )
             },
             { null }

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import com.buddylabs.pinglide.domain.pairing.PairingEntryState
 import com.buddylabs.pinglide.domain.pairing.PairingHost
 import com.buddylabs.pinglide.ui.components.RingedEmblem
@@ -52,7 +53,15 @@ internal fun PairingFailureScreen(
     PairingResultLayout(
         title,
         bodyBottomPadding = 44.dp,
-        body = { PairingFailureContent(title, onboarding) },
+        body = {
+            PairingFailureContent(
+                title,
+                onboarding,
+                state.recoveringReceiver &&
+                    state.problem ==
+                    PairingEntryProblem.Unconfirmed
+            )
+        },
         actions = { PairingFailureActions(state.pending, onboarding, onRetry, onLeave) }
     )
 }
@@ -88,7 +97,7 @@ private fun PairingFailureActions(
 }
 
 @Composable
-private fun PairingFailureContent(title: String, onboarding: Boolean) {
+private fun PairingFailureContent(title: String, onboarding: Boolean, uncertainRecovery: Boolean) {
     val warning = colorResource(R.color.setup_on_warning)
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(title) { titleFocus.requestFocus() }
@@ -106,7 +115,9 @@ private fun PairingFailureContent(title: String, onboarding: Boolean) {
         Box(Modifier.size(18.dp, 2.dp).background(warning, RoundedCornerShape(1.dp)))
         Text(
             stringResource(
-                if (onboarding) {
+                if (uncertainRecovery) {
+                    R.string.pairing_unconfirmed_title
+                } else if (onboarding) {
                     R.string.pairing_failure_uncommitted
                 } else {
                     R.string.pairing_failure_inactive
@@ -133,7 +144,9 @@ private fun PairingFailureContent(title: String, onboarding: Boolean) {
     )
     Text(
         stringResource(
-            if (onboarding) {
+            if (uncertainRecovery) {
+                R.string.pairing_recovery_unconfirmed_copy
+            } else if (onboarding) {
                 R.string.pairing_failure_onboarding_copy
             } else {
                 R.string.pairing_failure_home_copy

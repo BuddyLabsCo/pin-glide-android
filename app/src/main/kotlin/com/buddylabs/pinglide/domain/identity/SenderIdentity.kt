@@ -57,7 +57,16 @@ class IdentityChallenge(
     val expiresAt: String,
     val nonce: String,
     val purpose: IdentityPurpose,
-    val senderId: String? = null
+    val senderId: String? = null,
+    val recovery: RecoveryBinding? = null
+)
+
+data class RecoveryBinding(
+    val accountId: String,
+    val senderId: String,
+    val receiverId: String,
+    val sessionId: String,
+    val generation: Long
 )
 
 fun interface ChallengeAuthorization {

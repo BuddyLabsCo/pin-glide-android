@@ -6,6 +6,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.OwnerChallengeProvider
 import com.buddylabs.pinglide.domain.identity.OwnerProof
+import com.buddylabs.pinglide.domain.identity.RecoveryBinding
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.SenderRevocationService
@@ -22,30 +23,14 @@ import okhttp3.Call
 class ServiceSenderRevocation(private val baseUrl: String, private val client: Call.Factory) :
     SenderRevocationService,
     OwnerChallengeProvider {
-    override suspend fun challenge(identity: SenderIdentity, senderId: String): IdentityChallenge {
-        if (baseUrl.isBlank()) throw AuthorizationCheckException()
-        val response = try {
-            api(identity).postAuthOwnerInitWithHttpInfo(
-                OwnerInitRequest(senderId, OwnerInitRequest.Operation.revoke_device)
-            )
-        } catch (_: IOException) {
-            throw AuthorizationCheckException()
-        } catch (_: SerializationException) {
-            throw AuthorizationCheckException()
-        } catch (_: URISyntaxException) {
-            throw AuthorizationCheckException()
-        } catch (_: IllegalArgumentException) {
-            throw AuthorizationCheckException()
-        }
-        if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
-        if (response !is Success || response.statusCode != 200) throw AuthorizationCheckException()
-        return try {
-            response.data?.toIdentityChallenge(IdentityPurpose.OwnerAuthentication, senderId)
-                ?: throw AuthorizationCheckException()
-        } catch (_: LoginServiceException) {
-            throw AuthorizationCheckException()
-        }
-    }
+    override suspend fun challenge(identity: SenderIdentity, senderId: String): IdentityChallenge =
+        requestOwnerChallenge(
+            baseUrl,
+            client,
+            identity,
+            OwnerInitRequest(senderId, OwnerInitRequest.Operation.revoke_device),
+            senderId
+        )
 
     override suspend fun revoke(
         identity: SenderIdentity,
@@ -87,5 +72,37 @@ class ServiceSenderRevocation(private val baseUrl: String, private val client: C
 
     private fun api(identity: SenderIdentity) = IdentityApi(baseUrl, identityCalls(client)).apply {
         accessTokenProvider = { identity.management.token }
+    }
+}
+
+internal suspend fun requestOwnerChallenge(
+    baseUrl: String,
+    client: Call.Factory,
+    identity: SenderIdentity,
+    request: OwnerInitRequest,
+    senderId: String,
+    recovery: RecoveryBinding? = null
+): IdentityChallenge {
+    if (baseUrl.isBlank()) throw AuthorizationCheckException()
+    val response = try {
+        IdentityApi(baseUrl, identityCalls(client)).apply {
+            accessTokenProvider = { identity.management.token }
+        }.postAuthOwnerInitWithHttpInfo(request)
+    } catch (_: IOException) {
+        throw AuthorizationCheckException()
+    } catch (_: SerializationException) {
+        throw AuthorizationCheckException()
+    } catch (_: URISyntaxException) {
+        throw AuthorizationCheckException()
+    } catch (_: IllegalArgumentException) {
+        throw AuthorizationCheckException()
+    }
+    if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
+    if (response !is Success || response.statusCode != 200) throw AuthorizationCheckException()
+    return try {
+        response.data?.toIdentityChallenge(IdentityPurpose.OwnerAuthentication, senderId, recovery)
+            ?: throw AuthorizationCheckException()
+    } catch (_: LoginServiceException) {
+        throw AuthorizationCheckException()
     }
 }

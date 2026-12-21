@@ -39,6 +39,11 @@ fun PairingScreen(state: PairingEntryState, model: PairingEntryViewModel, onLeav
         PairingExpiredScreen(state.host, model::freshScan, onLeave)
         return
     }
+    if (state.page == PairingEntryPage.Recovery) {
+        BackHandler { if (!state.pending) model.close() }
+        ReceiverRecoveryConfirmation(state, model::confirm, model::close)
+        return
+    }
     if (state.page == PairingEntryPage.Progress || state.page == PairingEntryPage.Success) {
         PairingResultScreen(state, model, onLeave)
         return

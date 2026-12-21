@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.PairingHost
+import com.buddylabs.pinglide.domain.pairing.pairingCapacityReached
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 
 @Composable
@@ -38,7 +39,7 @@ fun PairingCameraGate(
     model: PairingEntryViewModel,
     home: HomeState,
     host: PairingHost,
-    content: @Composable (() -> Unit) -> Unit
+    content: @Composable (() -> Unit, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -70,12 +71,12 @@ fun PairingCameraGate(
         }
     }
     CameraSettingsRecovery(model, home, snackbar, blockedRequestId) { blockedRequestId = null }
-    val onScan: () -> Unit = scan@{
+    val scan: (Boolean) -> Unit = scan@{ recoveringReceiver ->
         if (permissionRequestId != null) return@scan
-        if (home.targets.size >= 5) {
+        if (pairingCapacityReached(home.targets.size, recoveringReceiver)) {
             Toast.makeText(context, R.string.pairing_capacity, Toast.LENGTH_LONG).show()
         } else {
-            val requestId = model.requestCamera(host, home)
+            val requestId = model.requestCamera(host, home, recoveringReceiver)
             when {
                 context.checkSelfPermission(Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED ->
@@ -97,10 +98,10 @@ fun PairingCameraGate(
         home.authorization,
         home.refreshing
     ) {
-        if (!home.refreshing && model.consumeRestoredScan(home)) onScan()
+        if (!home.refreshing && model.consumeRestoredScan(home)) scan(entry.recoveringReceiver)
     }
     Box(Modifier.fillMaxSize()) {
-        content(onScan)
+        content({ scan(false) }, { scan(true) })
         SnackbarHost(
             snackbar,
             Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp)

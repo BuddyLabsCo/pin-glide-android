@@ -27,6 +27,7 @@ import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
+import com.buddylabs.pinglide.domain.pairing.ReceiverRecovery
 import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.crypto.PairingCryptography
 import com.buddylabs.pinglide.platform.crypto.PairingQrReader
@@ -193,8 +194,14 @@ class PinGlideApplication : Application() {
         PairingQrReader(),
         credentialRenewal,
         scope,
-        activation = pairingActivation
+        activation = pairingActivation,
+        recovery = receiverRecovery
     )
+
+    private val receiverRecovery by lazy {
+        val sessions = PairingSessionService(BuildConfig.SERVICE_URL, identityClient)
+        ReceiverRecovery(identityStore, sessions, sessions, credentialRenewal, authorization)
+    }
 
     private val pairingActivation by lazy {
         PairingActivation(

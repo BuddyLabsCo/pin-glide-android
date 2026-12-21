@@ -245,4 +245,8 @@
     <string name="senders_revoked">“%1$s” revoked</string>
     <string name="senders_revoked_description">This Sender’s old registration is closed and all its Pairings are removed. To use it again, sign in and pair again on that device.</string>
     <string name="senders_return">Return to device access management</string>
+    <string name="pairing_recover_receiver">Recover receiver</string>
+    <string name="pairing_recover_confirm_copy">Recovering access for receiver %1$s replaces its credential and interrupts its existing delivery connection. Confirm and verify your account.</string>
+    <string name="pairing_recover_confirm">Confirm and verify account</string>
+    <string name="pairing_recovery_unconfirmed_copy">Recovery could not be confirmed. Scan a new QR code or return home and refresh the device list.</string>
 </resources>

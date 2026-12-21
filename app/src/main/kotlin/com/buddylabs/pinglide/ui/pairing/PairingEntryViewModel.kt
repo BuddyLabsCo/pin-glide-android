@@ -28,6 +28,8 @@ class PairingEntryViewModel(
     private var requestedGeneration = 0L
     private var cameraRequestId = 0L
     private var requestedHost: PairingHost? = null
+    private var requestedRecovery = false
+    val supportsRecovery: Boolean get() = entry.supportsRecovery
     private var testAuthority: Pair<Pair<String, String>?, Long>? = null
 
     init {
@@ -46,7 +48,12 @@ class PairingEntryViewModel(
         }
     }
 
-    fun requestCamera(host: PairingHost, home: HomeState): Long {
+    fun requestCamera(
+        host: PairingHost,
+        home: HomeState,
+        recoveringReceiver: Boolean = false
+    ): Long {
+        requestedRecovery = recoveringReceiver
         cameraRequestId++
         requestedHost = host
         requestedOwner = home.owner
@@ -67,8 +74,9 @@ class PairingEntryViewModel(
     fun cameraGranted(requestId: Long, home: HomeState) {
         if (!isCameraRequestCurrent(requestId, home)) return
         val host = requestedHost ?: return
+        val recoveringReceiver = requestedRecovery
         cancelCameraRequest()
-        run { entry.start(host) }
+        run { entry.start(host, recoveringReceiver) }
     }
 
     fun consumeRestoredScan(home: HomeState): Boolean {
@@ -100,6 +108,7 @@ class PairingEntryViewModel(
     }
 
     fun close() {
+        if (state.value.page == PairingEntryPage.Recovery && state.value.pending) return
         if (state.value.page == PairingEntryPage.Progress && state.value.problem == null) return
         abandon()
     }

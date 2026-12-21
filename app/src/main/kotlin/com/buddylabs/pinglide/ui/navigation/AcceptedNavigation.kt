@@ -102,7 +102,7 @@ internal fun AcceptedNavigation(
     val cameraHost = if (onboarding) PairingHost.Onboarding else PairingHost.Home
     LoginLossNoticeHost(testMessages, state, entry, onboarding) {
         key(cameraHost) {
-            PairingCameraGate(pairing, state, cameraHost) { onScan ->
+            PairingCameraGate(pairing, state, cameraHost) { onScan, onRecover ->
                 when {
                     state.needsPairingLogin(onboarding, entry) ->
                         PairingRecoveryDestination(
@@ -119,7 +119,11 @@ internal fun AcceptedNavigation(
 
                     onboarding -> {
                         BackHandler(onBack = leaveEntry)
-                        FirstDeviceScreen(onLeave = leaveEntry, onScan = onScan)
+                        FirstDeviceScreen(
+                            onLeave = leaveEntry,
+                            onScan = onScan,
+                            onRecover = onRecover.takeIf { pairing.supportsRecovery }
+                        )
                     }
 
                     else -> {
@@ -134,6 +138,10 @@ internal fun AcceptedNavigation(
                                 home.beginPairing()
                                 onScan()
                             },
+                            onRecover = {
+                                home.beginPairing()
+                                onRecover()
+                            }.takeIf { pairing.supportsRecovery },
                             highlightedPairingId = entry.duplicatePairingId,
                             settings = settings
                         )
@@ -233,7 +241,7 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
 }
 
 private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
-    (onboarding && (needsLogin() || entry.awaitingRestoration)) ||
+    ((onboarding || entry.recoveringReceiver) && (needsLogin() || entry.awaitingRestoration)) ||
         (authorization == AuthorizationState.Ready && entry.awaitingRestoration)
 
 private fun PairingEntryState.isVisible(state: HomeState): Boolean =
@@ -284,6 +292,7 @@ private fun HomeDestination(
     onRestoreSms: () -> Unit,
     onAdd: () -> Unit,
     highlightedPairingId: String?,
+    onRecover: (() -> Unit)?,
     settings: @Composable (onDismiss: () -> Unit) -> Unit
 ) {
     val settingsOpen by home.settingsOpen.collectAsState()
@@ -303,6 +312,7 @@ private fun HomeDestination(
             onRestoreSms = onRestoreSms,
             onAdd = onAdd,
             highlightedPairingId = highlightedPairingId,
+            onRecover = onRecover,
             onSettings = { home.showSettings(true) }
         )
     }
