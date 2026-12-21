@@ -97,11 +97,14 @@ class SenderRevocation(
             step = RevocationStep.Verifying,
             notice = OwnerProofNotice.None
         )
-        request = scope.launch { verifyAndSubmit(current.selection) }
+        request = scope.launch {
+            verifyAndSubmit(current.selection, reload = current.notice != OwnerProofNotice.None)
+        }
     }
 
-    private suspend fun verifyAndSubmit(selection: SenderSelection) {
+    private suspend fun verifyAndSubmit(selection: SenderSelection, reload: Boolean) {
         try {
+            if (reload && !targetStillPresent(selection)) return
             val (snapshot, challenge) = withTimeout(30_000) {
                 renewal.withAccess(CredentialAccess.Management) { identity ->
                     val authority = store.read()
@@ -118,13 +121,15 @@ class SenderRevocation(
             )
             val expiresAt = Instant.parse(challenge.expiresAt)
             require(now().isBefore(expiresAt))
+            val readGeneration = inventory.readGeneration()
             val idToken = authorization.authorize(challenge)
             require(idToken.isNotBlank() && idToken.length <= 65_536)
             submitAuthenticated(
                 selection,
                 snapshot,
                 OwnerProof(challenge.contextId, idToken),
-                expiresAt
+                expiresAt,
+                readGeneration
             )
         } catch (_: TimeoutCancellationException) {
             failed(selection)
@@ -150,9 +155,10 @@ class SenderRevocation(
         selection: SenderSelection,
         authorized: IdentitySnapshot,
         proof: OwnerProof,
-        expiresAt: Instant
+        expiresAt: Instant,
+        readGeneration: Long
     ) {
-        val read = withTimeout(30_000) { inventory.awaitCurrentRead(selection) }
+        val read = withTimeout(30_000) { inventory.awaitCurrentRead(selection, readGeneration) }
             ?: error("Sender inventory unavailable")
         val current = store.read()
         val absent = checkNotNull(read.senders).none { it.senderId == selection.senderId }
@@ -215,36 +221,23 @@ class SenderRevocation(
         if (state.value !== expected || expected.step != RevocationStep.Unconfirmed) return
         if (!transition(expected.selection, RevocationStep.Retrying)) return
         renewal.retrySelfRevocation(expected.selection)
-        request = scope.launch { retryAndSubmit(expected.selection) }
+        request = scope.launch { verifyAndSubmit(expected.selection, reload = true) }
     }
 
-    private suspend fun retryAndSubmit(selection: SenderSelection) {
-        try {
-            val read = withTimeout(30_000) { inventory.reload(selection) }
-            if (!isCurrent(selection)) return
-            if (read == null) {
-                transition(selection, RevocationStep.Unconfirmed)
-                return
-            }
-            val snapshot = store.read()
-            val identity = checkNotNull(snapshot.identity)
-            check(snapshot.generation == read.owner?.generation)
-            check(identity.accountId == selection.owner.accountId)
-            check(identity.senderId == selection.owner.senderId)
-            check(inventory.reconciled(selection) === read)
-            if (!isCurrent(selection)) return
-            if (checkNotNull(read.senders).none { it.senderId == selection.senderId }) {
-                complete(selection, identity)
-            } else {
-                verifyAndSubmit(selection)
-            }
-        } catch (_: TimeoutCancellationException) {
-            transition(selection, RevocationStep.Unconfirmed)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            transition(selection, RevocationStep.Unconfirmed)
-        }
+    private suspend fun targetStillPresent(selection: SenderSelection): Boolean {
+        val read = withTimeout(30_000) { inventory.reload(selection) }
+            ?: error("Sender inventory unavailable")
+        if (!isCurrent(selection)) return false
+        val snapshot = store.read()
+        val identity = checkNotNull(snapshot.identity)
+        check(snapshot.generation == read.owner?.generation)
+        check(identity.accountId == selection.owner.accountId)
+        check(identity.senderId == selection.owner.senderId)
+        check(inventory.reconciled(selection) === read)
+        if (!isCurrent(selection)) return false
+        if (checkNotNull(read.senders).any { it.senderId == selection.senderId }) return true
+        complete(selection, identity)
+        return false
     }
 
     private suspend fun acceptReply(

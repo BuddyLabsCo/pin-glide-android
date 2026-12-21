@@ -191,7 +191,13 @@ class AccountSenders(
         }
     }
 
-    internal suspend fun awaitCurrentRead(selection: SenderSelection): SenderInventoryState? {
+    @Synchronized
+    internal fun readGeneration(): Long = generation
+
+    internal suspend fun awaitCurrentRead(
+        selection: SenderSelection,
+        afterGeneration: Long
+    ): SenderInventoryState? {
         while (true) {
             val authority = currentAuthority() ?: return null
             val observed = synchronized(this) {
@@ -204,7 +210,7 @@ class AccountSenders(
                 if (!backgrounded) {
                     if (current.failed) return null
                     matchingRead(selection, authority)?.takeIf {
-                        generation > selection.readGeneration
+                        generation > afterGeneration
                     }?.let { return it }
                     if (!current.loading) refresh()
                 }

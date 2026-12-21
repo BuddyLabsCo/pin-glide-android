@@ -63,6 +63,62 @@ class SenderRevocationTest {
     }
 
     @Test
+    fun absentTargetAfterRejectedProofReconcilesBeforeAnotherChallenge() = withFixture {
+        firstReply = RevocationReply.ProofFailed
+        start()
+        await(RevocationStep.Proof)
+        targetPresent = false
+        revocation.verify()
+        await(RevocationStep.Revoked)
+        assertEquals(listOf("context-1"), authorizationContexts)
+        assertEquals(listOf("context-1" to "token-context-1"), proofs)
+    }
+
+    @Test
+    fun targetRemovedDuringRetryWithoutBackgroundingIsNotSubmittedAgain() = withFixture {
+        start()
+        await(RevocationStep.Unconfirmed)
+        pauseRetryAuthorization = true
+        revocation.retry(checkNotNull(revocation.state.value))
+        retryAuthorizationStarted.await()
+        targetPresent = false
+        resumeRetryAuthorization.complete(Unit)
+        await(RevocationStep.Revoked)
+        assertEquals(listOf("context-1", "context-2"), authorizationContexts)
+        assertEquals(listOf("context-1" to "token-context-1"), proofs)
+    }
+
+    @Test
+    fun explicitVerifyReloadsAfterFailedInventoryAndSubmitsOnlyFreshProof() = withFixture {
+        failInventoryAfterAuthorization = true
+        start()
+        await(RevocationStep.Proof)
+        assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
+        assertEquals(emptyList<Pair<String, String>>(), proofs)
+
+        failInventoryAfterAuthorization = false
+        failInventory = false
+        firstReply = RevocationReply.Revoked
+        revocation.verify()
+        await(RevocationStep.Revoked)
+        assertEquals(listOf("context-1", "context-2"), authorizationContexts)
+        assertEquals(listOf("context-2" to "token-context-2"), proofs)
+    }
+
+    @Test
+    fun failedInventoryBeforeRetryingRejectedProofDoesNotStartAnotherChallenge() = withFixture {
+        firstReply = RevocationReply.ProofFailed
+        start()
+        await(RevocationStep.Proof)
+        failInventory = true
+        revocation.verify()
+        await(RevocationStep.Proof)
+        assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
+        assertEquals(listOf("context-1"), authorizationContexts)
+        assertEquals(listOf("context-1" to "token-context-1"), proofs)
+    }
+
+    @Test
     fun retryWithPresentTargetObtainsFreshChallengeAndToken() = withFixture {
         start()
         await(RevocationStep.Unconfirmed)

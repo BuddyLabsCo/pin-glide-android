@@ -109,9 +109,10 @@ class SenderRevocationSuccessTest {
             language,
             authorization = { "fresh-proof" },
             service = { _, senderId, _ ->
-                assertEquals("example-sender", senderId)
+                assertEquals("sender", senderId)
                 RevocationReply.Revoked
-            }
+            },
+            navigateFromHome = true
         )
         compose.onNodeWithContentDescription(if (english) "Revoke 小米 15" else "撤销小米 15")
             .performScrollTo().performClick()
@@ -128,7 +129,7 @@ class SenderRevocationSuccessTest {
         val snapshot = runBlocking { store.read() }
         assertEquals(RefreshState.RegistrationClosed, snapshot.refreshState)
         assertEquals(null, snapshot.identity)
-        assertEquals(setOf("example-sender"), snapshot.closedSenderIds)
+        assertEquals(setOf("sender"), snapshot.closedSenderIds)
         captureSettledUiEvidence(
             if (english) {
                 "sender-self-revoke-welcome-en-2x.png"
