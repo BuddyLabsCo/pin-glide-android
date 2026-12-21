@@ -1,6 +1,5 @@
 package com.buddylabs.pinglide.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,16 +35,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.AccountState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.ui.components.AccountAvatar
 
 @Composable
 internal fun SettingsScreen(
@@ -53,7 +54,8 @@ internal fun SettingsScreen(
     installedVersion: String,
     onBatterySettings: () -> Boolean,
     onNavigate: (SettingsDestination) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    account: AccountState = AccountState(established = true)
 ) {
     var focused by rememberSaveable { mutableStateOf(0) }
     var batteryError by rememberSaveable { mutableStateOf(false) }
@@ -70,7 +72,7 @@ internal fun SettingsScreen(
         rootLayout = true
     ) {
         SettingsGroup(stringResource(R.string.settings_account_group), account = true) {
-            SettingsAccountRow(focus(R.string.settings_account)) {
+            SettingsAccountRow(account, focus(R.string.settings_account)) {
                 focused = R.string.settings_account
                 onNavigate(SettingsDestination.Account)
             }
@@ -178,19 +180,21 @@ internal fun SettingsCard(
 }
 
 @Composable
-private fun SettingsAccountRow(modifier: Modifier, onClick: () -> Unit) {
+private fun SettingsAccountRow(account: AccountState, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .padding(15.dp),
+        modifier.fillMaxWidth().testTag("settings-account-entry")
+            .clickable(role = Role.Button, onClick = onClick).padding(15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        SettingsQqBadge()
+        AccountAvatar(Modifier.size(46.dp), account)
         Text(
-            stringResource(R.string.settings_account),
+            account.nickname ?: stringResource(R.string.settings_account),
             Modifier.weight(1f),
             fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Icon(
             painterResource(R.drawable.ic_chevron),
@@ -198,17 +202,6 @@ private fun SettingsAccountRow(modifier: Modifier, onClick: () -> Unit) {
             Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-internal fun SettingsQqBadge() {
-    Box(
-        Modifier.size(46.dp).background(Color(0xFF0B7AC8), RoundedCornerShape(15.dp))
-            .clearAndSetSemantics {},
-        contentAlignment = Alignment.Center
-    ) {
-        Text("QQ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 

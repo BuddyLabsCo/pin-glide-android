@@ -54,14 +54,15 @@ class PinGlideApplication : Application() {
     internal val authorization by lazy {
         OidcAuthorization(this, identityCalls(serviceHttpClient(debug = false)))
     }
-    val credentialRenewal by lazy {
+    val credentialRenewal: CredentialRenewal by lazy {
         CredentialRenewal(
             identityStore,
             CredentialRenewalService(
                 BuildConfig.SERVICE_URL,
                 identityClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
             ),
-            processScope
+            processScope,
+            onSessionResumed = { accountSession.refreshSession() }
         )
     }
 
@@ -110,7 +111,7 @@ class PinGlideApplication : Application() {
 
     private val serviceAccount by lazy { ServiceAccount(BuildConfig.SERVICE_URL, identityClient) }
 
-    val accountSession by lazy {
+    val accountSession: AccountSession by lazy {
         AccountSession(
             identityStore,
             credentialRenewal,
@@ -151,6 +152,7 @@ class PinGlideApplication : Application() {
         super.onCreate()
         processScope.launch {
             credentialRenewal.recover()
+            accountSession.refreshSession()
             pairingActivation.recover()
             ownPairings.synchronize()
             if (ownPairings.state.value.targets.any { it.keyUsable }) {

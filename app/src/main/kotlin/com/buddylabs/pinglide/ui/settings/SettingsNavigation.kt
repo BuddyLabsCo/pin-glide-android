@@ -128,6 +128,7 @@ private fun SettingsDestinationContent(
     onLogout: () -> Unit
 ) {
     val operation by revocation.state.collectAsState()
+    val accountState by account.state.collectAsState()
     if (destination == SettingsDestination.DeviceAccess && operation != null &&
         operation?.step != RevocationStep.Confirmation
     ) {
@@ -136,7 +137,14 @@ private fun SettingsDestinationContent(
     }
     when (destination) {
         SettingsDestination.Root ->
-            SettingsScreen(language, installedVersion, onBatterySettings, onNavigate, onBack)
+            SettingsScreen(
+                language,
+                installedVersion,
+                onBatterySettings,
+                onNavigate,
+                onBack,
+                accountState
+            )
 
         SettingsDestination.Privacy -> SettingsPage(
             stringResource(R.string.settings_title),

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -25,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
@@ -177,8 +179,7 @@ class LogoutConfirmationTest {
                 }
             }
         }
-        val label = if (language == AppLanguage.English) "QQ account" else "QQ 账号"
-        compose.onNodeWithText(label).performScrollTo().performClick()
+        compose.onNodeWithTag("settings-account-entry").performScrollTo().performClick()
         compose.onNodeWithText("示例昵称").assertIsDisplayed()
     }
 
@@ -218,7 +219,7 @@ class LogoutConfirmationTest {
             },
             renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope),
             service = object : AccountService {
-                override suspend fun profile(identity: SenderIdentity) = "示例昵称"
+                override suspend fun profile(identity: SenderIdentity) = AccountPresentation("示例昵称")
 
                 override suspend fun logout(credential: RefreshCredential) {
                     error("Unexpected service logout")

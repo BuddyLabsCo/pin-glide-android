@@ -59,7 +59,7 @@ class AccountFailureScreenTest {
     @Test
     fun failedProfileShowsOneAccessibleCapsuleAtApprovedPositionUntilTimeout() {
         fixture.openAccount()
-        compose.onNodeWithText("正在获取账号资料…").assertIsDisplayed()
+        compose.onNodeWithText("正在获取账户资料…").assertIsDisplayed()
         val nativeToasts = AtomicInteger()
         val packageName = compose.activity.packageName
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -83,7 +83,7 @@ class AccountFailureScreenTest {
             compose.mainClock.advanceTimeBy(1_100)
             compose.onNodeWithText(chineseError).assertDoesNotExist()
             assertEquals("No duplicate native Toast", 0, nativeToasts.get())
-            compose.onNodeWithText("QQ 账号").assertIsDisplayed()
+            compose.onNodeWithText("账户").assertIsDisplayed()
         } finally {
             automation.setOnAccessibilityEventListener(null)
         }
@@ -123,7 +123,7 @@ class AccountFailureScreenTest {
             compose.onNodeWithContentDescription(
                 "Back"
             ).performScrollTo().assertIsDisplayed().performClick()
-            compose.onNodeWithText("QQ account").performScrollTo().assertHasClickAction()
+            compose.onNodeWithTag("settings-account-entry").performScrollTo().assertHasClickAction()
         }
 
     @Test
@@ -149,7 +149,7 @@ class AccountFailureScreenTest {
             compose.onNodeWithContentDescription(
                 "Back"
             ).performScrollTo().assertIsDisplayed().performClick()
-            compose.onNodeWithText("QQ account").performScrollTo().assertHasClickAction()
+            compose.onNodeWithTag("settings-account-entry").performScrollTo().assertHasClickAction()
         }
 
     @Test
@@ -180,7 +180,7 @@ class AccountFailureScreenTest {
     fun retainedReadFailingDuringRestorationShowsNewNoticeOnce() {
         val restoration = StateRestorationTester(compose)
         fixture.openAccount(restoration = restoration)
-        compose.onNodeWithText("正在获取账号资料…").assertIsDisplayed()
+        compose.onNodeWithText("正在获取账户资料…").assertIsDisplayed()
         fixture.failDuringRestoration()
         restoration.emulateSavedInstanceStateRestore()
         compose.waitUntil(5_000) { compose.onNodeWithText(chineseError).isDisplayed() }
@@ -210,18 +210,18 @@ class AccountFailureScreenTest {
         compose.onNodeWithText(chineseError).assertDoesNotExist()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText(chineseError).assertDoesNotExist()
-        compose.onNodeWithText("QQ 账号").assertIsDisplayed()
+        compose.onNodeWithText("账户").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, fixture.readCount) }
         compose.onNodeWithContentDescription("返回").performClick()
-        compose.onNodeWithText("QQ 账号").performClick()
+        compose.onNodeWithTag("settings-account-entry").performClick()
         fixture.fail(chineseError)
         compose.runOnIdle { assertEquals(2, fixture.readCount) }
         compose.onNodeWithText(chineseError).assertIsDisplayed()
     }
 
     private fun assertApprovedFailureLayout() {
-        compose.onNodeWithText("正在获取账号资料…").assertDoesNotExist()
-        compose.onNodeWithText("QQ 账号").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("正在获取账户资料…").assertDoesNotExist()
+        compose.onNodeWithText("账户").assertIsDisplayed().assertHasNoClickAction()
         compose.onNodeWithText("退出登录").assertHasClickAction()
         AccountLayoutAssertions(compose).assertApprovedLayout()
         val notice = compose.onNodeWithText(chineseError).assertIsDisplayed()

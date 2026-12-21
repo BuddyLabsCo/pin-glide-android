@@ -49,8 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.RestorationState
-import com.buddylabs.pinglide.ui.components.QqEmblem
-import com.buddylabs.pinglide.ui.components.QqLoadingEmblem
+import com.buddylabs.pinglide.ui.components.AccountAvatar
+import com.buddylabs.pinglide.ui.components.LoadingEmblem
+import com.buddylabs.pinglide.ui.components.LocalAccountState
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
@@ -61,7 +62,6 @@ internal fun HomeLoginScreen(
     onCancel: () -> Unit,
     onBack: () -> Unit
 ) {
-    val loading = state == RestorationState.Loading
     val strings = when (state) {
         RestorationState.Loading -> R.string.home_login_loading to R.string.home_login_loading_copy
 
@@ -94,7 +94,7 @@ internal fun HomeLoginScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HomeLoginEmblem(loading)
+            HomeLoginEmblem(state)
             HomeLoginText(
                 title,
                 stringResource(strings.second),
@@ -154,9 +154,17 @@ private fun HomeLoginHeader(onBack: () -> Unit) {
 }
 
 @Composable
-private fun HomeLoginEmblem(loading: Boolean) {
-    if (!loading) {
-        RingedEmblem(RoundedCornerShape(44.dp)) { QqEmblem() }
+private fun HomeLoginEmblem(state: RestorationState) {
+    val account = LocalAccountState.current
+    if (state != RestorationState.Loading) {
+        val visibleAccount = if (state == RestorationState.Cancelled) {
+            account
+        } else {
+            account.copy(established = false, presentation = null)
+        }
+        RingedEmblem(RoundedCornerShape(44.dp)) {
+            AccountAvatar(Modifier.size(92.dp), visibleAccount)
+        }
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -170,7 +178,9 @@ private fun HomeLoginEmblem(loading: Boolean) {
                 CircleShape
             )
         )
-        QqLoadingEmblem(Modifier.offset(14.dp, 14.dp).size(196.dp))
+        LoadingEmblem(Modifier.offset(14.dp, 14.dp).size(196.dp)) {
+            AccountAvatar(Modifier.size(92.dp), account)
+        }
     }
 }
 

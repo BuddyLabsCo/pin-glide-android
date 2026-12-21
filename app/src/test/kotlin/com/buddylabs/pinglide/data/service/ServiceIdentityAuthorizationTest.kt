@@ -39,7 +39,7 @@ class ServiceIdentityAuthorizationTest {
         val account: AccountService = service
         val authorization: CurrentSenderAuthorizationCheck = service
 
-        assertEquals("username", account.profile(identity))
+        assertEquals("username", account.profile(identity).nickname)
         authorization.check(identity)
         assertEquals(listOf("Bearer management", "Bearer management"), headers)
     }

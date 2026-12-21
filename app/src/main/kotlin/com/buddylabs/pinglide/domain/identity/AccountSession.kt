@@ -3,8 +3,10 @@ package com.buddylabs.pinglide.domain.identity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 interface LogoutStore {
@@ -17,17 +19,22 @@ interface LogoutStore {
 enum class LogoutState { Ready, Pending, Failed }
 
 interface AccountService {
-    suspend fun profile(identity: SenderIdentity): String?
+    suspend fun profile(identity: SenderIdentity): AccountPresentation
 
     suspend fun logout(credential: RefreshCredential)
 }
 
+data class AccountPresentation(val nickname: String?, val picture: ByteArray? = null)
+
 data class AccountState(
     val loading: Boolean = true,
-    val nickname: String? = null,
+    val presentation: AccountPresentation? = null,
+    val established: Boolean = false,
     val failed: Boolean = false,
     val failureGeneration: Long? = null
-)
+) {
+    val nickname: String? get() = presentation?.nickname
+}
 
 class AccountSession(
     private val store: LogoutStore,
@@ -37,67 +44,114 @@ class AccountSession(
 ) {
     private val mutableState = MutableStateFlow(AccountState())
     val state = mutableState.asStateFlow()
+    private val backgroundFailure = Channel<Long>(Channel.CONFLATED)
+    val backgroundFailures = backgroundFailure.receiveAsFlow()
     private var profile: Job? = null
     private var generation = 0L
-    private var openedSession: Long? = null
+    private var cachedSession: Long? = null
+    private var cachedProfile: Pair<String, AccountPresentation>? = null
+    private var pageOpen = false
 
-    @Synchronized
-    fun open() {
-        val session = renewal.sessionGeneration
-        if (openedSession == session) return
-        close()
-        openedSession = session
-        val expected = generation
-        mutableState.value = AccountState()
-        profile = scope.launch {
-            val result = try {
-                renewal.withAccess(CredentialAccess.Management, ::readProfile)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: AuthorizationException) {
-                when (failure.outcome) {
-                    AuthorizationState.TemporarilyUnavailable,
-                    AuthorizationState.StorageUnavailable -> AccountState(
-                        loading = false,
-                        failed = true
+    init {
+        scope.launch {
+            renewal.state.collect {
+                if (renewal.state.value in setOf(
+                        AuthorizationState.LoggedOut,
+                        AuthorizationState.RegistrationRevoked,
+                        AuthorizationState.RegistrationClosed
                     )
-
-                    else -> return@launch
-                }
-            } catch (_: Exception) {
-                AccountState(loading = false, failed = true)
-            }
-            synchronized(this@AccountSession) {
-                if (generation == expected && renewal.isSessionCurrent(session)) {
-                    mutableState.value =
-                        result.copy(failureGeneration = expected.takeIf { result.failed })
+                ) {
+                    clearPresentation()
                 }
             }
         }
     }
 
-    private suspend fun readProfile(identity: SenderIdentity): AccountState = try {
-        AccountState(loading = false, nickname = service.profile(identity))
-    } catch (failure: Exception) {
-        when (failure) {
-            is CancellationException, is AccessExpiredException,
-            is CurrentSenderRevokedException -> throw failure
+    @Synchronized
+    fun refreshSession() {
+        if (renewal.state.value == AuthorizationState.Ready &&
+            cachedSession != renewal.sessionGeneration
+        ) {
+            refresh()
+        }
+    }
 
-            else -> AccountState(loading = false, failed = true)
+    @Synchronized
+    fun open() {
+        if (pageOpen && cachedSession == renewal.sessionGeneration) return
+        pageOpen = true
+        refresh()
+    }
+
+    private fun refresh() {
+        val session = renewal.sessionGeneration
+        profile?.cancel()
+        val expected = ++generation
+        if (cachedSession != session) mutableState.value = AccountState()
+        cachedSession = session
+        mutableState.value = mutableState.value.copy(
+            loading = true,
+            failed = false,
+            failureGeneration = null
+        )
+        profile = scope.launch {
+            val result = try {
+                renewal.withAccess(CredentialAccess.Management) { identity ->
+                    synchronized(this@AccountSession) {
+                        if (generation == expected && renewal.isSessionCurrent(session)) {
+                            cachedProfile = cachedProfile?.takeIf { it.first == identity.accountId }
+                            mutableState.value = mutableState.value.copy(
+                                established = true,
+                                presentation = cachedProfile?.second
+                            )
+                        }
+                    }
+                    identity.accountId to service.profile(identity)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            synchronized(this@AccountSession) {
+                if (generation == expected && renewal.isSessionCurrent(session) &&
+                    renewal.state.value !in setOf(
+                        AuthorizationState.RegistrationRevoked,
+                        AuthorizationState.RegistrationClosed
+                    )
+                ) {
+                    if (result != null) cachedProfile = result
+                    mutableState.value = mutableState.value.copy(
+                        loading = false,
+                        presentation = result?.second ?: mutableState.value.presentation,
+                        failed = result == null,
+                        failureGeneration = expected.takeIf { result == null }
+                    )
+                    if (result == null && !pageOpen) backgroundFailure.trySend(expected)
+                }
+            }
         }
     }
 
     @Synchronized
     fun close() {
-        openedSession = null
+        if (pageOpen) mutableState.value = mutableState.value.copy(failureGeneration = null)
+        pageOpen = false
+    }
+
+    @Synchronized
+    fun clearPresentation() {
         generation++
         profile?.cancel()
         profile = null
-        mutableState.value = AccountState()
+        cachedSession = null
+        cachedProfile = null
+        pageOpen = false
+        mutableState.value = AccountState(loading = false)
     }
 
     fun logout() {
-        close()
+        clearPresentation()
         val local = renewal.logout(store)
         scope.launch {
             try {

@@ -122,27 +122,15 @@ class SenderRevocationConfirmationTest {
         val viewport = root.getUnclippedBoundsInRoot()
         assertDp("Cancel bottom inset", viewport.bottom - cancelActionBounds.bottom, 24.dp)
         assertDp("Verify to Cancel gap", cancelActionBounds.top - verifyBounds.bottom, 8.dp)
-        val header = compose.onNodeWithText("验证 QQ 账号").getUnclippedBoundsInRoot()
-        val emblemCenter = ((header.top + header.bottom) / 2 + verifyBounds.top) / 2 - 70.dp
-        root.captureToImage()
-        val screenshot =
-            checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-        with(compose.density) {
-            val centerX = screenshot.width / 2
-            val centerY = (emblemCenter - viewport.top).roundToPx()
-            val tileEdges = (centerX - 60.dp.roundToPx()..centerX + 60.dp.roundToPx())
-                .filter { isBrandTile(screenshot.getPixel(it, centerY)) }
-            assertTrue("Centered brand tile is visible", tileEdges.isNotEmpty())
-            assertDp("Tile left", tileEdges.first().toDp(), centerX.toDp() - 46.dp)
-            assertDp("Tile right", (tileEdges.last() + 1).toDp(), centerX.toDp() + 46.dp)
-            val tilePixels = (centerY - 60.dp.roundToPx()..centerY + 60.dp.roundToPx())
-                .filter { isBrandTile(screenshot.getPixel(centerX, it)) }
-            assertTrue("Centered brand tile is visible", tilePixels.isNotEmpty())
-            assertDp("Tile top", tilePixels.first().toDp(), centerY.toDp() - 46.dp)
-            assertDp("Tile bottom", (tilePixels.last() + 1).toDp(), centerY.toDp() + 46.dp)
-            val bird = screenshot.getPixel(centerX, centerY)
-            assertTrue("Pin Glide bird is visible", Color.red(bird) < 80 && Color.blue(bird) > 150)
-        }
+        val avatar = compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertDp("Avatar width", avatar.right - avatar.left, 92.dp)
+        assertDp("Avatar height", avatar.bottom - avatar.top, 92.dp)
+        assertDp(
+            "Centered avatar",
+            (avatar.left + avatar.right) / 2,
+            (viewport.left + viewport.right) / 2
+        )
     }
 
     @Test
@@ -212,10 +200,6 @@ class SenderRevocationConfirmationTest {
             compose.onNodeWithText("Pixel 9").performScrollTo().assertIsDisplayed()
         }
     }
-
-    private fun isBrandTile(pixel: Int): Boolean = Color.red(pixel) in 235..241 &&
-        Color.green(pixel) in 248..254 &&
-        Color.blue(pixel) in 243..249
 
     @Test
     fun verificationRequestsFreshProofForOnlyTheSelectedSender() {

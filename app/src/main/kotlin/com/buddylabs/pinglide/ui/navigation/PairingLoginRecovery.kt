@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -23,7 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.RestorationState
-import com.buddylabs.pinglide.ui.components.QqEmblem
+import com.buddylabs.pinglide.ui.components.AccountAvatar
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 import com.buddylabs.pinglide.ui.home.HomeLoginScreen
 import com.buddylabs.pinglide.ui.home.HomeViewModel
@@ -41,7 +42,7 @@ internal fun PairingLoginRecovery(home: HomeViewModel, onBackground: () -> Unit)
             Modifier.weight(1f).imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            QqEmblem()
+            AccountAvatar(Modifier.size(92.dp))
             Text(
                 stringResource(R.string.pairing_login_title),
                 style = MaterialTheme.typography.headlineLarge,

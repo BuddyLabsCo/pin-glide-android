@@ -55,7 +55,7 @@ import com.buddylabs.pinglide.domain.identity.OwnerProofNotice
 import com.buddylabs.pinglide.domain.identity.RevocationStep
 import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.identity.SenderRevocationState
-import com.buddylabs.pinglide.ui.components.BrandIcon
+import com.buddylabs.pinglide.ui.components.AccountAvatar
 import com.buddylabs.pinglide.ui.components.RevokedRegistrationMessage
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
@@ -305,7 +305,7 @@ private fun OwnerProofMessage(state: SenderRevocationState, headingModifier: Mod
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         RingedEmblem(CircleShape) {
-            BrandIcon(Modifier.size(92.dp), RoundedCornerShape(28.dp))
+            AccountAvatar(Modifier.size(92.dp))
         }
         Row(
             Modifier.padding(top = 21.dp, bottom = 3.dp),

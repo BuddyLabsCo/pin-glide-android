@@ -17,15 +17,15 @@ import androidx.compose.ui.test.performClick
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 
 internal fun ComposeTestRule.capturePendingAccountAndOpenThenCancelLogout() {
-    val loading = hasText("正在获取账号资料…")
-    onNodeWithText("正在获取账号资料…").assertIsDisplayed().assertHasNoClickAction()
+    val loading = hasText("正在获取账户资料…")
+    onNodeWithText("正在获取账户资料…").assertIsDisplayed().assertHasNoClickAction()
     onNode(
         loading and hasAnyAncestor(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
         ),
         useUnmergedTree = true
     ).assertIsDisplayed()
-    onNodeWithText("QQ 账号").assertDoesNotExist()
+    onNodeWithText("账户").assertDoesNotExist()
     captureSettledUiEvidence(
         "settings-account-loading.png",
         onNode(isRoot() and hasAnyDescendant(loading))
@@ -33,5 +33,5 @@ internal fun ComposeTestRule.capturePendingAccountAndOpenThenCancelLogout() {
     onNodeWithText("退出登录").assertIsDisplayed().assertIsEnabled().performClick()
     onNodeWithText("退出登录？").assertIsDisplayed()
     onNodeWithText("取消").performClick()
-    onNodeWithText("正在获取账号资料…").assertIsDisplayed()
+    onNodeWithText("正在获取账户资料…").assertIsDisplayed()
 }

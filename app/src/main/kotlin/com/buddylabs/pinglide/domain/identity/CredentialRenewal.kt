@@ -18,7 +18,8 @@ class CredentialRenewal(
     private val service: RenewalService,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.systemUTC(),
-    private val onAuthorityReset: () -> Unit = {}
+    private val onAuthorityReset: () -> Unit = {},
+    private val onSessionResumed: () -> Unit = {}
 ) {
     private val gate = Mutex()
     private var flight: Deferred<IdentitySnapshot>? = null
@@ -82,7 +83,7 @@ class CredentialRenewal(
     internal suspend fun reconcileAcceptedLogin() = withContext(NonCancellable) {
         loginReconciliation.withLock {
             val (attempt, session) = loginAttempts.acceptedLogin() ?: return@withLock
-            if (resumeSession(session, attempt)) recover()
+            if (resumeSession(session, attempt)) recover().also { onSessionResumed() }
             loginAttempts.reconciled(attempt)
         }
     }

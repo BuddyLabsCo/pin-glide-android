@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.AccountState
+import com.buddylabs.pinglide.ui.components.AccountAvatar
 import com.buddylabs.pinglide.ui.components.ConfirmationDialog
 import com.buddylabs.pinglide.ui.components.ConfirmationDialogEmblem
 import com.buddylabs.pinglide.ui.components.ConfirmationDialogHeading
@@ -160,17 +161,17 @@ private fun AccountProfileCard(state: AccountState) {
             horizontalArrangement = Arrangement.spacedBy(13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SettingsQqBadge()
+            AccountAvatar(Modifier.size(46.dp), state)
             Column(
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                val hasNickname = !state.loading && !state.failed && state.nickname != null
+                val hasNickname = state.nickname != null
                 Text(
                     when {
+                        hasNickname -> checkNotNull(state.nickname)
                         state.loading -> stringResource(R.string.account_loading)
-                        state.failed -> stringResource(R.string.settings_account)
-                        else -> state.nickname ?: stringResource(R.string.settings_account)
+                        else -> stringResource(R.string.settings_account)
                     },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -180,8 +181,13 @@ private fun AccountProfileCard(state: AccountState) {
                     overflow = TextOverflow.Ellipsis
                 )
                 if (hasNickname) {
+                    val subtitle = if (state.loading) {
+                        R.string.account_loading
+                    } else {
+                        R.string.settings_account
+                    }
                     Text(
-                        stringResource(R.string.settings_account),
+                        stringResource(subtitle),
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
