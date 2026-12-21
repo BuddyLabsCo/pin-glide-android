@@ -1,7 +1,9 @@
 package com.buddylabs.pinglide.ui.components
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,7 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
-class QqLoadingEmblemTest {
+class LoadingEmblemTest {
     private val animatorScale = mutableFloatStateOf(1f)
     private val durationScale = object : MotionDurationScale {
         override val scaleFactor: Float
@@ -35,7 +38,7 @@ class QqLoadingEmblemTest {
         compose.setContent {
             PinGlideTheme {
                 arcColor = MaterialTheme.colorScheme.primary.toArgb()
-                QqLoadingEmblem()
+                LoadingEmblem { BrandIcon(Modifier.size(92.dp)) }
             }
         }
         val progress = compose.onNode(

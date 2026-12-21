@@ -8,7 +8,7 @@ test("branch dispatch allows unrelated repository configuration", () => {
 
 test("distribution preflight rejects tags and all public fallback variables, even blank", () => {
   assert.throws(() => preflight("tag", {}, "false"), /branch/);
-  for (const name of ["PINGLIDE_SERVICE_URL", "PINGLIDE_QQ_APP_ID", "PINGLIDE_SIGNING_CERT_SHA256"]) {
+  for (const name of ["PINGLIDE_SERVICE_URL", "PINGLIDE_SIGNING_CERT_SHA256"]) {
     for (const value of ["", "configured"]) {
       assert.throws(() => preflight("branch", { [name]: value }, "false"), new RegExp(name));
     }

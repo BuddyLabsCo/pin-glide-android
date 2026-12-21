@@ -23,6 +23,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -31,6 +32,7 @@ import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.pairing.PairingStage
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -85,6 +87,7 @@ class PairingProgressScreenTest {
         compose.onNodeWithText("正在生成设备身份").assertDoesNotExist()
         compose.onNodeWithText("正在确认配对信息").assertDoesNotExist()
         compose.onAllNodes(hasClickAction()).assertCountEquals(0)
+        captureSettledUiEvidence("pairing-progress-key.png", compose.onRoot())
     }
 
     @Test

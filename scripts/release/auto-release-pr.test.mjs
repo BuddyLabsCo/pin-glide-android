@@ -39,7 +39,7 @@ function fixture({ paths = ["app/src/main/Example.kt"], published = false, propo
   if (reserved) tags.push({ name: "v0.1.0", commit: { sha: head } });
   const candidate = {
     commit: before, ...initial, packageId: "com.buddylabs.pinglide", signerSha256: "a".repeat(64),
-    qqAppId: "123", filename: "pin-glide-0.1.0.apk", sha256: "b".repeat(64),
+    filename: "pin-glide-0.1.0.apk", sha256: "b".repeat(64),
   };
   const releases = published ? [{
     tag_name: "v0.1.0", name: "v0.1.0", draft: false, prerelease: false,

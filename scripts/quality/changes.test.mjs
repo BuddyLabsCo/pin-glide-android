@@ -33,7 +33,7 @@ test("exact instrumentation paths select Instrumentation even in mixed diffs", (
 test("other changes select Android checks without emulator execution", () => {
   for (const path of [
     ...["app/MainActivity.kt", "domain/forwarding/ForwardSms.kt", "domain/forwarding/PairingTestMessageTest.kt",
-      "data/service/Client.kt", "data/storage/Store.kt", "data/bailian/Chat.kt",
+      "data/service/Client.kt", "data/storage/Store.kt",
       "platform/permissions/Permissions.kt", "platform/scanner/Scanner.kt", "platform/crypto/Crypto.kt",
       "ui-extra/Screen.kt"].map((path) => kotlin + path),
     "app/src/main/AndroidManifest.xml", "app/build.gradle.kts", "gradle/libs.versions.toml",

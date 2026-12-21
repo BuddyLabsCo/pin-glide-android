@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -50,9 +50,7 @@ test("Debug HTTP and Release HTTPS produce independent identities and configurat
     ":app:processDebugMainManifest", ":app:processReleaseMainManifest",
   ], {
     PINGLIDE_DEV_SERVICE_URL: "http://localhost:8080/",
-    PINGLIDE_DEV_QQ_APP_ID: "123",
     PINGLIDE_SERVICE_URL: "https://production.example",
-    PINGLIDE_QQ_APP_ID: "456",
   });
   assert.equal(result.status, 0, result.output);
   assert.match(buildConfig("debug"), new RegExp(`VERSION_CODE = ${branchVersion.versionCode};`));
@@ -61,43 +59,40 @@ test("Debug HTTP and Release HTTPS produce independent identities and configurat
   assert.ok(buildConfig("release").includes(`VERSION_NAME = "${branchVersion.versionName}";`));
   assert.match(buildConfig("debug"), /APPLICATION_ID = "com\.buddylabs\.pinglide\.dev"/);
   assert.match(buildConfig("debug"), /SERVICE_URL = "http:\/\/localhost:8080"/);
-  assert.match(buildConfig("debug"), /QQ_APP_ID = "123"/);
+  assert.doesNotMatch(buildConfig("debug"), /QQ_APP_ID/);
   assert.match(buildConfig("release"), /APPLICATION_ID = "com\.buddylabs\.pinglide"/);
   assert.match(buildConfig("release"), /SERVICE_URL = "https:\/\/production\.example"/);
-  assert.match(buildConfig("release"), /QQ_APP_ID = "456"/);
+  assert.doesNotMatch(buildConfig("release"), /QQ_APP_ID/);
   assert.match(manifest("debug"), /android:usesCleartextTraffic="true"/);
   assert.match(manifest("debug"), /android:debuggable="true"/);
   assert.match(manifest("debug"), /android:label="@string\/dev_launcher_name"/);
-  assert.match(manifest("debug"), /android:scheme="tencent123"/);
+  assert.match(manifest("debug"), /android:scheme="com\.buddylabs\.pinglide"/);
   assert.match(manifest("release"), /android:usesCleartextTraffic="false"/);
   assert.doesNotMatch(manifest("release"), /android:debuggable="true"/);
   assert.match(manifest("release"), /android:label="@string\/app_name"/);
-  assert.match(manifest("release"), /android:scheme="tencent456"/);
+  assert.match(manifest("release"), /android:scheme="com\.buddylabs\.pinglide"/);
+  for (const variant of ["debug", "release"]) {
+    assert.doesNotMatch(manifest(variant), /com\.tencent\.|tencent[0-9]+|platform\.qq\./);
+  }
 });
 
 test("Dev inputs alone leave Release unconfigured", () => {
   const result = gradle([":app:generateDebugBuildConfig", ":app:generateReleaseBuildConfig"], {
     PINGLIDE_DEV_SERVICE_URL: "https://[::1]:8443/",
-    PINGLIDE_DEV_QQ_APP_ID: "123",
   });
   assert.equal(result.status, 0, result.output);
   assert.match(buildConfig("debug"), /SERVICE_URL = "https:\/\/\[::1\]:8443"/);
   assert.match(buildConfig("release"), /SERVICE_URL = ""/);
-  assert.match(buildConfig("release"), /QQ_APP_ID = ""/);
 });
 
 for (const [variant, inputs, expected] of [
   ["Debug", {
     PINGLIDE_DEV_SERVICE_URL: "http://localhost:8080",
-    PINGLIDE_DEV_QQ_APP_ID: "123",
     PINGLIDE_SERVICE_URL: "http://invalid-prod.example",
-    PINGLIDE_QQ_APP_ID: "invalid",
   }, "http://localhost:8080"],
   ["Release", {
     PINGLIDE_SERVICE_URL: "https://production.example",
-    PINGLIDE_QQ_APP_ID: "456",
     PINGLIDE_DEV_SERVICE_URL: "invalid",
-    PINGLIDE_DEV_QQ_APP_ID: "invalid",
   }, "https://production.example"],
 ]) {
   test(`${variant} compiles independently of invalid inputs for the other variant`, () => {
@@ -106,6 +101,9 @@ for (const [variant, inputs, expected] of [
     ], inputs);
     assert.equal(result.status, 0, result.output);
     assert.ok(buildConfig(variant.toLowerCase()).includes(`SERVICE_URL = "${expected}"`));
+    const generated = "build/generated/service/http/src/main/kotlin/com/buddylabs/pinglide/generated/http";
+    assert.ok(!readdirSync(`${generated}/api`).includes("ModelApi.kt"));
+    assert.ok(!readdirSync(`${generated}/model`).some(name => /^Model.*\.kt$/.test(name)));
   });
 }
 
@@ -128,12 +126,6 @@ for (const [name, inputs] of [
   });
 }
 
-test("rejects nonnumeric QQ App ID", () => {
-  const result = gradle([":app:generateDebugBuildConfig"], { PINGLIDE_DEV_QQ_APP_ID: "123a" });
-  assert.notEqual(result.status, 0);
-  assert.match(result.output, /QQ App ID must contain only digits/);
-});
-
 test("ordinary Debug packaging needs no distribution inputs", () => {
   const result = gradle([":app:assembleDebug"]);
   assert.equal(result.status, 0, result.output);
@@ -148,7 +140,6 @@ test("ordinary Debug packaging needs no distribution inputs", () => {
 test("partial Dev signing inputs cannot fall back to the default key", () => {
   const result = gradle([":app:assembleDebug"], {
     PINGLIDE_DEV_SERVICE_URL: "https://example.test",
-    PINGLIDE_DEV_QQ_APP_ID: "123",
     PINGLIDE_DEV_SIGNING_KEY_ALIAS: "dev-test",
   });
   assert.notEqual(result.status, 0);
@@ -169,7 +160,6 @@ for (const [variant, prefix, options] of [
       const unsigned = gradle(tasks, {
         ...baseline,
         [`${prefix}SERVICE_URL`]: "https://example.test",
-        [`${prefix}QQ_APP_ID`]: "123",
       });
       assert.notEqual(unsigned.status, 0);
       assert.match(unsigned.output, /Missing signing inputs/);
@@ -238,12 +228,10 @@ test("APK and bundle packaging use the intended independent signing identities",
     const devInputs = {
       ...debug.inputs,
       PINGLIDE_DEV_SERVICE_URL: "http://localhost:8080",
-      PINGLIDE_DEV_QQ_APP_ID: "123",
     };
     const prodInputs = {
       ...release.inputs,
       PINGLIDE_SERVICE_URL: "https://production.example",
-      PINGLIDE_QQ_APP_ID: "456",
     };
     const reused = gradle([":app:assembleRelease"], {
       ...prodInputs, PINGLIDE_PUBLISHED_RELEASE: `${branchVersion.versionName}:${branchVersion.versionCode}`,
@@ -262,7 +250,7 @@ test("APK and bundle packaging use the intended independent signing identities",
       ...prodInputs, PINGLIDE_PUBLISHED_RELEASE: fixtureBaseline,
     });
     assert.equal(prodResult.status, 0, prodResult.output);
-    for (const [variant, signing, qqAppId] of [["debug", debug, "123"], ["release", release, "456"]]) {
+    for (const [variant, signing] of [["debug", debug], ["release", release]]) {
       const apkPath = `app/build/outputs/apk/${variant}/app-${variant}.apk`;
       const observations = new Map();
       const toolKey = args => args[0] === "dump" ? args[1] : args[0];
@@ -272,7 +260,7 @@ test("APK and bundle packaging use the intended independent signing identities",
         return output;
       };
       const suffix = variant === "debug" ? "-dev" : "";
-      assert.equal(verifyApk(variant, apkPath, signing.fingerprint, qqAppId, capture),
+      assert.equal(verifyApk(variant, apkPath, signing.fingerprint, capture),
         `${branchVersion.versionName}${suffix}`);
       assert.deepEqual(apkVersion(variant), {
         packageName: `com.buddylabs.pinglide${variant === "debug" ? ".dev" : ""}`,
@@ -280,14 +268,14 @@ test("APK and bundle packaging use the intended independent signing identities",
         versionName: `${branchVersion.versionName}${suffix}`,
       });
       const other = variant === "debug" ? release : debug;
-      assert.throws(() => verifyApk(variant, apkPath, other.fingerprint, qqAppId), /signer/);
-      assert.throws(() => verifyApk(variant, apkPath, "", qqAppId), /SHA-256/);
-      assert.throws(() => verifyApk(variant, apkPath, signing.fingerprint, ""), /QQ App ID/);
-      assert.throws(() => verifyApk(variant, apkPath, signing.fingerprint, "999"), /callback scheme/);
+      assert.throws(() => verifyApk(variant, apkPath, other.fingerprint), /signer/);
+      assert.throws(() => verifyApk(variant, apkPath, ""), /SHA-256/);
       assert.throws(() => verifyApk(variant === "debug" ? "release" : "debug", apkPath,
-        signing.fingerprint, qqAppId), /package/);
+        signing.fingerprint), /package/);
 
       for (const [tool, change, expected] of [
+        ["xmltree", value => value.replace(/(android:scheme\([^)]*\)=")com\.buddylabs\.pinglide"/,
+          '$1wrong.scheme"'), /callback scheme/],
         ["badging", value => value.replace(/versionCode='\d+'/, "versionCode='0'"), /version code/],
         ["badging", value => value.replace(/versionName='[^']+'/, "versionName='wrong'"), /version name/],
         ["badging", value => variant === "debug" ? value.replace(/^application-debuggable\r?\n/m, "")
@@ -303,7 +291,7 @@ test("APK and bundle packaging use the intended independent signing identities",
           const output = observations.get(key);
           return key === tool ? change(output) : output;
         };
-        assert.throws(() => verifyApk(variant, apkPath, signing.fingerprint, qqAppId, replay), expected);
+        assert.throws(() => verifyApk(variant, apkPath, signing.fingerprint, replay), expected);
       }
       const bundle = `app/build/outputs/bundle/${variant}/app-${variant}.aab`;
       assert.match(javaTool("jarsigner", ["-J-Duser.language=en", "-verify", bundle]), /jar verified\./);
@@ -321,7 +309,7 @@ test("APK and bundle packaging use the intended independent signing identities",
     }
     javaTool("jar", ["--update", "--file", alteredApk, "--no-compress",
       ...fixtureNames.flatMap(name => ["-C", directory, name])]);
-    assert.throws(() => verifyApk("debug", alteredApk, debug.fingerprint, "123"), error => {
+    assert.throws(() => verifyApk("debug", alteredApk, debug.fingerprint), error => {
       assert.equal(error.status, 1);
       assert.match(error.stderr, /^DOES NOT VERIFY\r?$/m);
       assert.match(error.stderr, /^ERROR: Missing META-INF\/MANIFEST\.MF\r?$/m);
@@ -337,7 +325,7 @@ test("APK and bundle packaging use the intended independent signing identities",
       "--alignment-preserved", "true",
       "--v4-signing-enabled", "false", alteredApk,
     ], debug.inputs);
-    assert.throws(() => verifyApk("debug", alteredApk, debug.fingerprint, "123"), error => {
+    assert.throws(() => verifyApk("debug", alteredApk, debug.fingerprint), error => {
       assert.equal(error.status, 1);
       assert.match(error.stdout, /^\s*\d+ fixture-[abc]\.bin \(BAD - [123]\)\r?$/m);
       assert.match(error.stdout, /^Verification FAILED\r?$/m);

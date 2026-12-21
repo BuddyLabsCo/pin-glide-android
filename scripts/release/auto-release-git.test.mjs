@@ -51,7 +51,7 @@ function fixture(t, published = false) {
   const tags = published ? [{ name: "v0.1.0", commit: { sha: seed } }] : [];
   const candidate = {
     commit: seed, ...initial, packageId: "com.buddylabs.pinglide", signerSha256: "a".repeat(64),
-    qqAppId: "123", filename: "pin-glide-0.1.0.apk", sha256: "b".repeat(64),
+    filename: "pin-glide-0.1.0.apk", sha256: "b".repeat(64),
   };
   const releases = published ? [{
     name: "v0.1.0", tag_name: "v0.1.0", draft: false, prerelease: false,

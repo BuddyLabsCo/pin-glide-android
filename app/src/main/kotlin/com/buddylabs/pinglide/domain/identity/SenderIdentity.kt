@@ -104,10 +104,6 @@ internal suspend fun IdentityStore.prepareRegistration(
     return next
 }
 
-fun interface QqAuthorization {
-    suspend fun authorize(): String
-}
-
 fun interface LoginService {
     suspend fun login(
         deviceName: String,

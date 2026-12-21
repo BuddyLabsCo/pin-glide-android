@@ -5,7 +5,6 @@ export function preflight(refType, variables, signingFallback) {
   assert.equal(refType, "branch", "Select a source branch");
   const distributionVariables = [
     "PINGLIDE_SERVICE_URL",
-    "PINGLIDE_QQ_APP_ID",
     "PINGLIDE_SIGNING_CERT_SHA256",
   ];
   for (const name of Object.keys(variables)) {

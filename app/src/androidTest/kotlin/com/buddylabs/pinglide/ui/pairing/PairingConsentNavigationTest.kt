@@ -121,7 +121,7 @@ class PairingConsentNavigationTest {
         pairings,
         SenderRestoration(
             store,
-            { error("Unexpected QQ authorization") },
+            { error("Unexpected identity authorization") },
             { _, _, _, _ -> error("Unexpected login") },
             renewal,
             { "Sender" }
