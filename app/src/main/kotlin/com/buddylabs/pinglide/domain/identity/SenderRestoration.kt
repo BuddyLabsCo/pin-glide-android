@@ -65,7 +65,9 @@ class SenderRestoration(
                 name.codePointCount(0, name.length) <= 64
         )
         val identity = try {
-            service.login(name, saved.senderId) { challengeAuthorization.authorize(it) }
+            service.login(name, saved.senderId) {
+                challengeAuthorization.authorize(it.copy(fresh = true))
+            }
         } catch (failure: LoginServiceException) {
             if (!failure.registrationRevoked) throw failure
             if (!isCurrent(original, current, expectedSession)) {

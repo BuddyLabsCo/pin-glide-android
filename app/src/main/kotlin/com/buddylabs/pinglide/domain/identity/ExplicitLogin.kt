@@ -88,7 +88,9 @@ class ExplicitLogin(
             val name = senderName()
             check(store.read().generation == snapshot.generation)
             val identity = service.login(name, senderId = retained?.senderId) { challenge ->
-                challengeAuthorization.authorize(challenge)
+                challengeAuthorization.authorize(
+                    challenge.copy(fresh = challenge.fresh || registerNew)
+                )
             }
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
