@@ -18,11 +18,11 @@ class ProtectedSnapshot(
     val ciphertext: ByteArray
 )
 
-class SnapshotProtection(private val stableAlias: String? = null) {
+open class SnapshotProtection(private val stableAlias: String? = null) {
     private val keyStore: KeyStore
         get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun seal(
+    open fun seal(
         plaintext: ByteArray,
         existingAlias: String?,
         context: String = ""
@@ -41,7 +41,7 @@ class SnapshotProtection(private val stableAlias: String? = null) {
         return snapshot
     }
 
-    fun open(snapshot: ProtectedSnapshot, context: String = ""): ByteArray {
+    open fun open(snapshot: ProtectedSnapshot, context: String = ""): ByteArray {
         require(snapshot.version in 1..2 && snapshot.nonce.size == 12)
         require(snapshot.ciphertext.size >= 16)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

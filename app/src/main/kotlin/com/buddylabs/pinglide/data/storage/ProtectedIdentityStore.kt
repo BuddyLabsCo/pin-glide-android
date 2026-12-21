@@ -40,13 +40,25 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
-class ProtectedIdentityStore(context: Context) :
-    IdentityStore,
+class ProtectedIdentityStore private constructor(
+    private val file: File,
+    private val logoutMarker: File,
+    private val protection: SnapshotProtection
+) : IdentityStore,
     LogoutStore,
     PairingStore {
-    private val file = File(context.noBackupFilesDir, "identity.snapshot")
-    private val logoutMarker = File(context.noBackupFilesDir, "identity.logged-out")
-    private val protection = SnapshotProtection()
+    constructor(context: Context) : this(
+        File(context.noBackupFilesDir, "identity.snapshot"),
+        File(context.noBackupFilesDir, "identity.logged-out"),
+        SnapshotProtection()
+    )
+
+    internal constructor(directory: File, protection: SnapshotProtection) : this(
+        File(directory, "identity.snapshot"),
+        File(directory, "identity.logged-out"),
+        protection
+    )
+
     private val writer = writers.computeIfAbsent(file.canonicalPath) { Mutex() }
     private val json = Json {
         ignoreUnknownKeys = true
@@ -151,13 +163,14 @@ class ProtectedIdentityStore(context: Context) :
         listed: Boolean,
         advanceRevision: Boolean = true
     ): JsonObject {
+        val owner = checkNotNull(current.authority.retainedPairingOwner())
         val originals = document["pairings"]?.jsonArray?.associateBy {
             it.jsonObject.getValue("pairingId").jsonPrimitive.content
         }.orEmpty()
         return JsonObject(
             document + mapOf(
-                "pairingsAccountId" to JsonPrimitive(current.authority.identity?.accountId),
-                "pairingsSenderId" to JsonPrimitive(current.authority.identity?.senderId),
+                "pairingsAccountId" to JsonPrimitive(owner.first),
+                "pairingsSenderId" to JsonPrimitive(owner.second),
                 "pairingsRevision" to
                     JsonPrimitive(Math.addExact(current.revision, if (advanceRevision) 1 else 0)),
                 "pairingsListed" to JsonPrimitive(listed),

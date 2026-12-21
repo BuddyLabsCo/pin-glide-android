@@ -53,6 +53,9 @@ internal fun Json.readPairing(
     return metadata.copy(key = key)
 }
 
+internal fun IdentitySnapshot.retainedPairingOwner() = identity?.let { it.accountId to it.senderId }
+    ?: restoration?.let { it.accountId to it.senderId }
+
 internal fun Json.readPairings(
     document: JsonObject,
     authority: IdentitySnapshot,
@@ -61,8 +64,7 @@ internal fun Json.readPairings(
     val items = document["pairings"]?.jsonArray?.map { entry ->
         readPairing(document, entry.jsonObject, protection)
     }.orEmpty()
-    val owner = authority.identity?.let { it.accountId to it.senderId }
-        ?: authority.restoration?.let { it.accountId to it.senderId }
+    val owner = authority.retainedPairingOwner()
     if (items.isNotEmpty()) {
         require(document["pairingsAccountId"]?.jsonPrimitive?.content == owner?.first)
         require(document["pairingsSenderId"]?.jsonPrimitive?.content == owner?.second)
