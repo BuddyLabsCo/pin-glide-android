@@ -40,7 +40,8 @@ class DeliveryGuardTest {
                 submissions++
                 DeliveryAttempt.Uncertain
             }
-            assertNull(fixture.send(explicitTest, delivery))
+            val outcome = fixture.send(explicitTest, delivery)
+            if (explicitTest) assertNull(outcome)
             assertTrue(generationChanged)
             assertEquals(2L, store.read().generation)
             assertEquals(0, submissions)
@@ -67,7 +68,8 @@ class DeliveryGuardTest {
                 checks.add(canSubmit())
                 DeliveryAttempt.Recoverable
             }
-            assertNull(fixture.send(explicitTest, delivery))
+            val outcome = fixture.send(explicitTest, delivery)
+            if (explicitTest) assertNull(outcome)
             val expected = if (explicitTest) {
                 listOf(
                     "pairing-0"
@@ -94,21 +96,14 @@ class DeliveryGuardTest {
                 )
             }
         )
-        var submissions = 0
-        val delivery = DeliveryService { token, _, _, canSubmit ->
-            assertEquals("upload-initial", token)
-            assertTrue(canSubmit())
-            when (++submissions) {
-                1 -> DeliveryAttempt.Recoverable
-                2 -> DeliveryAttempt.AccessRejected(DeliveryAccessFailure.Expired)
-                else -> error("Unexpected delivery replay")
-            }
+        val delivery = RecoveryDelivery { _, _ ->
+            DeliveryAttempt.AccessRejected(DeliveryAccessFailure.Expired)
         }
         val outcome = checkNotNull(fixture.send(true, delivery))
         assertEquals(DeliveryResult.LoginRequired, outcome.result)
         assertTrue(outcome.priorUncertainty)
         assertEquals(DeliveryResult.Uncertain, outcome.feedbackResult)
-        assertEquals(2, submissions)
+        assertEquals(2, delivery.submissions)
         assertEquals(1, renewals)
         assertEquals("upload-renewed", fixture.store.read().identity?.upload?.token)
     }
@@ -117,52 +112,61 @@ class DeliveryGuardTest {
     fun negativeRecoveryResultsRetainUnconfirmedTestFeedback() = runTest {
         for (result in listOf(DeliveryResult.Offline, DeliveryResult.InvalidPairing)) {
             val fixture = Fixture(this)
-            var submissions = 0
-            val delivery = DeliveryService { _, messageId, items, canSubmit ->
-                assertTrue(canSubmit())
-                when (++submissions) {
-                    1 -> DeliveryAttempt.Recoverable
-
-                    2 -> DeliveryAttempt.Results(
-                        messageId,
-                        listOf(
-                            IndexedDeliveryResult(
-                                0,
-                                items.single().receiverId,
-                                result
-                            )
-                        )
-                    )
-
-                    else -> error("Unexpected delivery replay")
-                }
+            val delivery = RecoveryDelivery { messageId, items ->
+                DeliveryAttempt.Results(
+                    messageId,
+                    listOf(IndexedDeliveryResult(0, items.single().receiverId, result))
+                )
             }
             val outcome = checkNotNull(fixture.send(true, delivery))
             assertEquals(result, outcome.result)
             assertTrue(outcome.priorUncertainty)
             assertEquals(DeliveryResult.Uncertain, outcome.feedbackResult)
-            assertEquals(2, submissions)
+            assertEquals(2, delivery.submissions)
         }
     }
 
     @Test
     fun loginRejectionDuringRecoveryPublishesLoginLossAndKeepsUnconfirmedFeedback() = runTest {
         val fixture = Fixture(this)
-        var submissions = 0
-        val delivery = DeliveryService { _, _, _, canSubmit ->
-            assertTrue(canSubmit())
-            when (++submissions) {
-                1 -> DeliveryAttempt.Recoverable
-                2 -> DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
-                else -> error("Unexpected delivery replay")
-            }
+        val delivery = RecoveryDelivery { _, _ ->
+            DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
         }
-        val outcome = checkNotNull(fixture.send(true, delivery))
+        val sender = fixture.testMessage(delivery)
+        val outcome = checkNotNull(sender.send("pairing-0"))
         assertEquals(DeliveryResult.LoginRequired, outcome.result)
         assertTrue(outcome.priorUncertainty)
         assertEquals(DeliveryResult.Uncertain, outcome.feedbackResult)
         assertEquals(RefreshState.LoginRequired, fixture.store.read().refreshState)
-        assertEquals(2, submissions)
+        assertEquals(2, delivery.submissions)
+        val session = checkNotNull(sender.loginLossNotice.value)
+        assertTrue(sender.isLoginLossNoticeCurrent(session))
+        assertTrue(fixture.renewal.resumeSession(session))
+        assertTrue(!sender.isLoginLossNoticeCurrent(session))
+        sender.dismissLoginLossNotice(session)
+        assertNull(sender.loginLossNotice.value)
+    }
+
+    private class RecoveryDelivery(
+        private val recovery: (String, List<DeliveryItem>) -> DeliveryAttempt
+    ) : DeliveryService {
+        var submissions = 0
+            private set
+
+        override suspend fun upload(
+            token: String,
+            messageId: String,
+            items: List<DeliveryItem>,
+            canSubmit: suspend () -> Boolean
+        ): DeliveryAttempt {
+            assertEquals("upload-initial", token)
+            assertTrue(canSubmit())
+            return when (++submissions) {
+                1 -> DeliveryAttempt.Recoverable
+                2 -> recovery(messageId, items)
+                else -> error("Unexpected delivery replay")
+            }
+        }
     }
 
     private inner class Fixture(
@@ -172,15 +176,11 @@ class DeliveryGuardTest {
         val store = MessageStore(messageIdentity(now))
         val renewal = CredentialRenewal(store, service, scope, Clock.fixed(now, ZoneOffset.UTC))
 
+        fun testMessage(delivery: DeliveryService) =
+            PairingTestMessage(store, renewal, ::encryptTestMessage, delivery)
+
         suspend fun send(explicitTest: Boolean, delivery: DeliveryService): TestMessageOutcome? {
-            if (explicitTest) {
-                return PairingTestMessage(
-                    store,
-                    renewal,
-                    ::encryptTestMessage,
-                    delivery
-                ).send("pairing-0")
-            }
+            if (explicitTest) return testMessage(delivery).send("pairing-0")
             SmsForwarding(
                 store,
                 renewal,

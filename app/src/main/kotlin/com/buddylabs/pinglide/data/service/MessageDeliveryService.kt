@@ -53,11 +53,13 @@ class MessageDeliveryService(private val baseUrl: String, client: OkHttpClient) 
     ): DeliveryAttempt {
         val received = AtomicBoolean(false)
         val aborted = AtomicBoolean(false)
+        val readFailed = AtomicBoolean(false)
         val parent = currentCoroutineContext()[Job] ?: EmptyCoroutineContext
         val guard = Interceptor { chain ->
             val current = try {
                 runBlocking(parent) { canSubmit() }
             } catch (_: IdentityStorageException) {
+                readFailed.set(true)
                 false
             } catch (_: CancellationException) {
                 false
@@ -84,6 +86,7 @@ class MessageDeliveryService(private val baseUrl: String, client: OkHttpClient) 
             api.upload(request)
         } catch (_: IOException) {
             return when {
+                readFailed.get() -> DeliveryAttempt.SelectionUnavailable
                 aborted.get() -> DeliveryAttempt.Aborted
                 received.get() -> DeliveryAttempt.Uncertain
                 else -> DeliveryAttempt.Recoverable

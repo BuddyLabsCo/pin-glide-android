@@ -148,11 +148,7 @@ class ForwardingTimestampTest {
         val forwarding = SmsForwarding(
             store,
             renewal,
-            DeliveryService { _, messageId, items, canSubmit ->
-                assertTrue(canSubmit())
-                delivered.addAll(items.map { decrypt(it, store) })
-                deliveryResults(messageId, items, DeliveryResult.Received)
-            },
+            recordingDelivery(store, delivered),
             ::encryptMessage,
             { true },
             OtpExtraction { _, _ -> error("No OTP candidate") }
@@ -198,11 +194,7 @@ class ForwardingTimestampTest {
                 store,
                 renewal,
                 ::encryptTestMessage,
-                DeliveryService { _, messageId, items, canSubmit ->
-                    assertTrue(canSubmit())
-                    delivered.addAll(items.map { decrypt(it, store) })
-                    deliveryResults(messageId, items, DeliveryResult.Received)
-                },
+                recordingDelivery(store, delivered),
                 clock
             )
             val first = async { sender.send("pairing-0") }
@@ -389,6 +381,13 @@ class ForwardingTimestampTest {
         onUpload()
         deliveryResults(messageId, items, DeliveryResult.InvalidPairing)
     }
+
+    private fun recordingDelivery(store: MessageStore, delivered: MutableList<JsonObject>) =
+        DeliveryService { _, messageId, items, canSubmit ->
+            assertTrue(canSubmit())
+            delivered.addAll(items.map { decrypt(it, store) })
+            deliveryResults(messageId, items, DeliveryResult.Received)
+        }
 
     private fun decrypt(item: DeliveryItem, store: MessageStore): JsonObject {
         val key = checkNotNull(store.items.single { it.pairingId == item.pairingId }.key)

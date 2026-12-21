@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                         onRestoreSms = ::restoreSmsPermission,
                         onBackground = { moveTaskToBack(true) },
                         onNewRegistration = login::beginRegistration,
+                        testMessages = app.pairingTestMessage,
                         settings = { onDismiss ->
                             SettingsNavigation(
                                 language = language,

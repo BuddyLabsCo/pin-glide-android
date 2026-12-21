@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.domain.forwarding
 
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
@@ -25,7 +26,8 @@ enum class DeliveryResult {
     DuplicateTarget,
     Uncertain,
     NoKey,
-    LoginRequired
+    LoginRequired,
+    AccessRefreshed
 }
 
 data class DeliveryItem(
@@ -50,6 +52,7 @@ sealed interface DeliveryAttempt {
     data object Uncertain : DeliveryAttempt
     data object RequestRejected : DeliveryAttempt
     data object Aborted : DeliveryAttempt
+    data object SelectionUnavailable : DeliveryAttempt
 }
 
 data class DeliveryOutcome(
@@ -77,7 +80,12 @@ internal suspend fun DeliveryService.send(
     suspend fun current() = selectItems() == items
     val first = upload(token, messageId, items, ::current)
     if (first != DeliveryAttempt.Recoverable) return first.outcomes(messageId, items, false)
-    if (!current()) return null
+    val currentForRecovery = try {
+        current()
+    } catch (_: IdentityStorageException) {
+        return DeliveryAttempt.SelectionUnavailable.outcomes(messageId, items, true)
+    }
+    if (!currentForRecovery) return null
     return upload(token, messageId, items, ::current).outcomes(messageId, items, true)
 }
 
@@ -120,8 +128,8 @@ internal suspend fun CredentialRenewal.handleDeliveryAccess(
     failure: DeliveryAccessFailure?,
     authorized: IdentitySnapshot,
     session: Long
-) {
-    if (failure == null || !isSessionCurrent(session)) return
+): AuthorizationState? {
+    if (failure == null || !isSessionCurrent(session)) return null
     try {
         when (failure) {
             DeliveryAccessFailure.Expired -> authorize(
@@ -136,11 +144,12 @@ internal suspend fun CredentialRenewal.handleDeliveryAccess(
                 expectedGeneration = authorized.generation
             )
         }
-    } catch (_: AuthorizationException) {
-        // Authorization state is published independently of the delivery outcome.
+    } catch (rejected: AuthorizationException) {
+        return rejected.outcome
     } catch (_: IdentityStorageException) {
-        // Preserve the outcome of the upload already made.
+        return null
     }
+    return state.value
 }
 
 internal fun IdentitySnapshot.canSubmitDelivery(

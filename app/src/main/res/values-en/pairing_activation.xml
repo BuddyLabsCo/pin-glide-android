@@ -35,6 +35,7 @@
     <string name="pairing_test_uncertain">Test message delivery could not be confirmed</string>
     <string name="pairing_test_no_key">Pairing or local key is unavailable</string>
     <string name="pairing_test_login">Login expired. Return to Home to sign in again</string>
+    <string name="pairing_test_access_refreshed">Test message was not sent: session renewed</string>
     <string name="pairing_test_target_result">%1$s: %2$s</string>
     <string name="pairing_test_invalid_pairing">Pairing is invalid or no longer authorized</string>
     <string name="pairing_test_invalid_payload">Test message format is invalid</string>

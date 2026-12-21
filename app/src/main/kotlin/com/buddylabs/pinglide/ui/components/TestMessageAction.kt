@@ -83,6 +83,8 @@ internal val TestMessageOutcome.detailsNoticeLabel: Int?
 
         result == DeliveryResult.Uncertain -> R.string.home_test_uncertain_notice
 
+        result == DeliveryResult.AccessRefreshed -> R.string.pairing_test_access_refreshed
+
         else -> null
     }
 

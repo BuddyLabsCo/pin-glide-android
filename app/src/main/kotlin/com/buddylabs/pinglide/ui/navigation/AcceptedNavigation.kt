@@ -2,6 +2,11 @@ package com.buddylabs.pinglide.ui.navigation
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -10,7 +15,14 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.RestorationState
@@ -19,6 +31,8 @@ import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
 import com.buddylabs.pinglide.domain.pairing.PairingEntryState
 import com.buddylabs.pinglide.domain.pairing.PairingHost
 import com.buddylabs.pinglide.domain.settings.SetupProgress
+import com.buddylabs.pinglide.ui.components.FeedbackPill
+import com.buddylabs.pinglide.ui.components.TEST_NOTICE_MILLIS
 import com.buddylabs.pinglide.ui.home.HomeLoginScreen
 import com.buddylabs.pinglide.ui.home.HomeScreen
 import com.buddylabs.pinglide.ui.home.HomeViewModel
@@ -29,6 +43,7 @@ import com.buddylabs.pinglide.ui.pairing.PairingCameraGate
 import com.buddylabs.pinglide.ui.pairing.PairingEntryViewModel
 import com.buddylabs.pinglide.ui.pairing.PairingScreen
 import com.buddylabs.pinglide.ui.pairing.pairingProblemText
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun AcceptedNavigation(
@@ -42,6 +57,7 @@ internal fun AcceptedNavigation(
     onBackground: () -> Unit,
     onNewRegistration: () -> Unit,
     settings: @Composable (onDismiss: () -> Unit) -> Unit,
+    testMessages: PairingTestMessage? = null,
     setup: @Composable () -> Unit
 ) {
     LaunchedEffect(loginState) {
@@ -83,38 +99,97 @@ internal fun AcceptedNavigation(
         completeEntry()
     }
     val cameraHost = if (onboarding) PairingHost.Onboarding else PairingHost.Home
-    key(cameraHost) {
-        PairingCameraGate(pairing, state, cameraHost) { onScan ->
-            when {
-                state.needsPairingLogin(onboarding) -> PairingLoginRecovery(home, onBackground)
+    LoginLossNoticeHost(testMessages, state, entry, onboarding) {
+        key(cameraHost) {
+            PairingCameraGate(pairing, state, cameraHost) { onScan ->
+                when {
+                    state.needsPairingLogin(onboarding) -> PairingLoginRecovery(home, onBackground)
 
-                entry.page != PairingEntryPage.Idle && !revoked ->
-                    PairingScreen(entry, pairing, onLeave = leaveEntry)
+                    entry.page != PairingEntryPage.Idle && !revoked ->
+                        PairingScreen(entry, pairing, onLeave = leaveEntry)
 
-                onboarding -> {
-                    BackHandler(onBack = leaveEntry)
-                    FirstDeviceScreen(onLeave = leaveEntry, onScan = onScan)
-                }
+                    onboarding -> {
+                        BackHandler(onBack = leaveEntry)
+                        FirstDeviceScreen(onLeave = leaveEntry, onScan = onScan)
+                    }
 
-                else -> {
-                    BackHandler(onBack = onBackground)
-                    HomeDestination(
-                        state,
-                        smsGranted,
-                        smsRecovery,
-                        home,
-                        onRestoreSms,
-                        onAdd = {
-                            home.beginPairing()
-                            onScan()
-                        },
-                        highlightedPairingId = entry.duplicatePairingId,
-                        settings = settings
-                    )
+                    else -> {
+                        BackHandler(onBack = onBackground)
+                        HomeDestination(
+                            state,
+                            smsGranted,
+                            smsRecovery,
+                            home,
+                            onRestoreSms,
+                            onAdd = {
+                                home.beginPairing()
+                                onScan()
+                            },
+                            highlightedPairingId = entry.duplicatePairingId,
+                            settings = settings
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LoginLossNoticeHost(
+    testMessages: PairingTestMessage?,
+    state: HomeState,
+    entry: PairingEntryState,
+    onboarding: Boolean,
+    content: @Composable () -> Unit
+) {
+    Box(Modifier.fillMaxSize()) {
+        content()
+        if (testMessages != null) {
+            LoginLossDeliveryNotice(
+                testMessages,
+                state,
+                entry.page == PairingEntryPage.Idle || state.needsPairingLogin(onboarding),
+                Modifier.align(Alignment.BottomCenter)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoginLossDeliveryNotice(
+    testMessages: PairingTestMessage,
+    state: HomeState,
+    destinationVisible: Boolean,
+    modifier: Modifier
+) {
+    val notice by testMessages.loginLossNotice.collectAsState()
+    val session = notice ?: return
+    val current = testMessages.isLoginLossNoticeCurrent(session)
+    LaunchedEffect(session, current, state.generation, state.owner, state.authorization) {
+        if (!current) testMessages.dismissLoginLossNotice(session)
+    }
+    if (!current || !destinationVisible || !state.needsLogin()) return
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(session) {
+        delay(
+            accessibility?.calculateRecommendedTimeoutMillis(
+                TEST_NOTICE_MILLIS,
+                containsText = true
+            ) ?: TEST_NOTICE_MILLIS
+        )
+        testMessages.dismissLoginLossNotice(session)
+    }
+    FeedbackPill(
+        stringResource(R.string.home_test_uncertain_notice),
+        accessible = true,
+        modifier = modifier.navigationBarsPadding().padding(
+            bottom = 24.dp,
+            start = 24.dp,
+            end = 24.dp
+        )
+            .widthIn(max = 280.dp)
+    )
 }
 
 @Composable
@@ -126,11 +201,10 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
     }
 }
 
-private fun HomeState.needsPairingLogin(onboarding: Boolean): Boolean = onboarding &&
-    (
-        authorization == AuthorizationState.LoginRequired ||
-            authorization == AuthorizationState.RecoveryRequired
-        )
+private fun HomeState.needsPairingLogin(onboarding: Boolean): Boolean = onboarding && needsLogin()
+
+private fun HomeState.needsLogin(): Boolean = authorization == AuthorizationState.LoginRequired ||
+    authorization == AuthorizationState.RecoveryRequired
 
 @Composable
 private fun PairingEntryNotices(

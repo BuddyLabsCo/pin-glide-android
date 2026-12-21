@@ -47,7 +47,7 @@ import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
 import kotlin.math.roundToInt
 
-private const val TEST_NOTICE_MILLIS = 4_000L
+internal const val TEST_NOTICE_MILLIS = 4_000L
 
 @Composable
 internal fun PairingTestAction(
@@ -269,5 +269,6 @@ private val testMessageLabels = mapOf(
     DeliveryResult.DuplicateTarget to R.string.pairing_test_duplicate_target,
     DeliveryResult.Uncertain to R.string.pairing_test_uncertain,
     DeliveryResult.NoKey to R.string.pairing_test_no_key,
-    DeliveryResult.LoginRequired to R.string.pairing_test_login
+    DeliveryResult.LoginRequired to R.string.pairing_test_login,
+    DeliveryResult.AccessRefreshed to R.string.pairing_test_access_refreshed
 )

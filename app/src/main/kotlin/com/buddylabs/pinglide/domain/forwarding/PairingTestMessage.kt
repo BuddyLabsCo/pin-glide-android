@@ -17,6 +17,10 @@ import com.buddylabs.pinglide.domain.pairing.PairingSnapshot
 import com.buddylabs.pinglide.domain.pairing.PairingStore
 import java.time.Clock
 import java.util.UUID
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val REMOVAL_LOOKUP_TIMEOUT_MILLIS = 2_000L
@@ -49,6 +53,19 @@ class PairingTestMessage(
     private val service: DeliveryService,
     private val clock: Clock = Clock.systemUTC()
 ) {
+    private val mutableLoginLossNotice = MutableStateFlow<Long?>(null)
+    val loginLossNotice = mutableLoginLossNotice.asStateFlow()
+
+    fun isLoginLossNoticeCurrent(session: Long): Boolean =
+        renewal.isSessionCurrent(session) && renewal.state.value in setOf(
+            AuthorizationState.LoginRequired,
+            AuthorizationState.RecoveryRequired
+        )
+
+    fun dismissLoginLossNotice(session: Long) {
+        mutableLoginLossNotice.compareAndSet(session, null)
+    }
+
     suspend fun send(pairingId: String): TestMessageOutcome? = sendTest(pairingId, inventory = null)
 
     internal suspend fun sendFromHome(
@@ -100,13 +117,18 @@ class PairingTestMessage(
                 DeliveryOutcome(DeliveryResult.Uncertain)
             }
         }
-        if (result == null ||
-            !completeAccess(result, authorizedSnapshot, originalTarget, session)
-        ) {
-            return null
-        }
+        val completed = completeAccess(
+            result ?: return null,
+            authorizedSnapshot,
+            originalTarget,
+            session
+        ) ?: return null
         return verifyOutcome(
-            TestMessageOutcome(alias, result.result, priorUncertainty = result.priorUncertainty),
+            TestMessageOutcome(
+                alias,
+                completed.result,
+                priorUncertainty = completed.priorUncertainty
+            ),
             inventory,
             pairingId,
             authorizedSnapshot?.identity,
@@ -119,13 +141,38 @@ class PairingTestMessage(
         authorized: IdentitySnapshot?,
         target: OwnPairing?,
         session: Long
-    ): Boolean {
-        if (!renewal.isSessionCurrent(session)) return false
-        val failure = result.accessFailure ?: return true
+    ): DeliveryOutcome? {
+        if (!renewal.isSessionCurrent(session)) return null
+        val failure = result.accessFailure ?: return result
         val snapshot = checkNotNull(authorized)
-        renewal.handleDeliveryAccess(failure, snapshot, session)
-        return renewal.isSessionCurrent(session) &&
-            stillSelected(checkNotNull(target), checkNotNull(snapshot.identity))
+        val original = checkNotNull(target)
+        val sender = checkNotNull(snapshot.identity)
+        val access = try {
+            renewal.handleDeliveryAccess(failure, snapshot, session)
+        } finally {
+            if (result.priorUncertainty) {
+                withContext(NonCancellable) {
+                    if (isLoginLossNoticeCurrent(session) && stillSelected(original, sender)) {
+                        mutableLoginLossNotice.value = session
+                    }
+                }
+            }
+        }
+        if (!renewal.isSessionCurrent(session) || !stillSelected(original, sender)) return null
+        if (result.priorUncertainty) return result
+        return when (access) {
+            AuthorizationState.Ready -> result.copy(
+                result = if (failure == DeliveryAccessFailure.Expired) {
+                    DeliveryResult.AccessRefreshed
+                } else {
+                    DeliveryResult.Uncertain
+                }
+            )
+
+            AuthorizationState.LoginRequired, AuthorizationState.RecoveryRequired -> result
+
+            else -> result.copy(result = DeliveryResult.Uncertain)
+        }
     }
 
     private suspend fun stillSelected(target: OwnPairing, sender: SenderIdentity): Boolean = try {

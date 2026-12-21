@@ -48,6 +48,12 @@ class TestMessageActionTest {
     }
 
     @Test
+    fun renewedAccessUsesFailedUploadNotice() {
+        val outcome = TestMessageOutcome("Laptop", DeliveryResult.AccessRefreshed)
+        assertEquals(R.string.pairing_test_access_refreshed, outcome.detailsNoticeLabel)
+    }
+
+    @Test
     fun confirmedRemovalExpiresAtTheRecommendedTimeoutAfterDelivery() = assertNoticeLifetime(
         TestMessageOutcome("Laptop", DeliveryResult.InvalidPairing, pairingRemoved = true)
     )
