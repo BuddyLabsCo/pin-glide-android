@@ -117,6 +117,7 @@ internal fun CompactSetupStepScreen(
     @StringRes title: Int,
     @StringRes description: Int,
     emblem: @Composable () -> Unit,
+    compactDescription: Boolean = false,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
 ) {
@@ -149,13 +150,20 @@ internal fun CompactSetupStepScreen(
                 )
                 Text(
                     stringResource(description),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        lineHeight = 22.sp,
+                    style = (
+                        if (compactDescription) {
+                            MaterialTheme.typography.bodySmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        }
+                        ).copy(
+                        lineHeight = if (compactDescription) 18.sp else 22.sp,
                         letterSpacing = 0.sp
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp).widthIn(max = 305.dp)
+                    modifier = Modifier.padding(top = if (compactDescription) 10.dp else 12.dp)
+                        .widthIn(max = if (compactDescription) 286.dp else 305.dp)
                 )
                 notice()
             }

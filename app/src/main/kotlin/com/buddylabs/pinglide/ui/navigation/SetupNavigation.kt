@@ -48,7 +48,6 @@ fun SetupNavigation(
     onBatterySettings: () -> Boolean,
     loginState: LoginState,
     onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
     logoutState: LogoutState,
     onRetryLogout: () -> Unit,
     onCancelLogin: () -> Unit,
@@ -71,9 +70,7 @@ fun SetupNavigation(
         loginState == LoginState.Welcome
     )
     val leaveLogin = {
-        if (loginState in
-            setOf(LoginState.Loading, LoginState.Error, LoginState.RestorationError)
-        ) {
+        if (loginState == LoginState.Loading) {
             onCancelLogin()
         } else {
             onBackground()
@@ -128,7 +125,6 @@ fun SetupNavigation(
         SetupDestination.QqLogin -> QqLoginScreen(
             state = loginState,
             onLogin = onLogin,
-            onNewAccount = onNewAccount,
             onCancel = onCancelLogin,
             onRetryStorage = onRetryIdentity,
             onBack = leaveLogin

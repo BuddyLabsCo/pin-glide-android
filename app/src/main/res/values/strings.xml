@@ -42,8 +42,8 @@
     <string name="setup_qq_description">使用 QQ 登录账号、管理设备和授权加密转发。</string>
     <string name="setup_qq_sign_in">使用 QQ 登录</string>
     <string name="setup_qq_loading">正在登录 QQ</string>
-    <string name="setup_qq_error_title">登录未完成</string>
-    <string name="setup_qq_error_description">QQ 授权已取消或服务暂时不可用。当前设备未成功注册。</string>
+    <string name="setup_qq_error_title">登录失败</string>
+    <string name="setup_qq_error_description">暂时无法完成登录，请重新登录。</string>
     <string name="setup_qq_retry">重新登录</string>
     <string name="setup_cancel">取消</string>
     <string name="setup_identity_loading">正在读取受保护的身份</string>
@@ -211,8 +211,6 @@
     <string name="account_logout_title">退出登录？</string>
     <string name="account_logout_description">鹊信会立即停止本机转发，并尝试撤销服务端凭据。设备配对和本地配对密钥会保留。</string>
     <string name="account_logout_storage_error">本机转发已停止，但无法保存退出状态。请重试后再关闭应用。</string>
-    <string name="account_restore_error">无法恢复原发送端。请重试，或重新验证 QQ 账号以注册新的发送端。原配对密钥会保留，直到新登录成功。</string>
-    <string name="account_new_login">使用新的 QQ 授权注册发送端</string>
     <string name="senders_this_device">本设备</string>
     <string name="senders_other_devices">其他发送端设备</string>
     <string name="senders_no_others">暂无其他发送端设备</string>

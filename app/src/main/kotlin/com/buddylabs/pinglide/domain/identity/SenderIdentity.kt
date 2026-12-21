@@ -82,6 +82,19 @@ interface IdentityStore {
     ): Boolean
 }
 
+internal suspend fun IdentityStore.prepareRegistration(
+    current: IdentitySnapshot
+): IdentitySnapshot {
+    if (current.refreshState == RefreshState.LoggedOut) return current
+    if (!current.refreshState.closesRegistration) throw IdentityStorageException()
+    val next = current.copy(
+        generation = Math.addExact(current.generation, 1),
+        refreshState = RefreshState.Active
+    )
+    if (!updateRenewal(current, next)) throw IdentityStorageException()
+    return next
+}
+
 fun interface QqAuthorization {
     suspend fun authorize(): String
 }
@@ -136,5 +149,60 @@ class LoginAttempt {
         accepted = true
         active = false
         return true
+    }
+}
+
+internal class CommitAttempts {
+    @Volatile
+    private var current: LoginAttempt? = null
+    private var loginSession: Long? = null
+
+    @Synchronized
+    fun begin(): LoginAttempt {
+        cancel()
+        return LoginAttempt().also { current = it }
+    }
+
+    @Synchronized
+    fun beginLogin(session: Long): Pair<LoginAttempt, Long> {
+        current?.cancel()
+        val next = LoginAttempt()
+        // Keep a durable commit eligible until its authorization session has recovered.
+        if (current?.accepted == true && loginSession != null) {
+            next.cancel()
+        } else {
+            current = next
+            loginSession = session
+        }
+        return next to session
+    }
+
+    @Synchronized
+    fun acceptedLogin(): Pair<LoginAttempt, Long>? {
+        val session = loginSession ?: return null
+        return current?.takeIf { it.accepted }?.let { it to session }
+    }
+
+    @Synchronized
+    fun reconciled(attempt: LoginAttempt) {
+        if (current === attempt) loginSession = null
+    }
+
+    fun isCurrent(attempt: LoginAttempt): Boolean = current === attempt
+
+    @Synchronized
+    fun finish(attempt: LoginAttempt) {
+        attempt.cancel()
+        if (current === attempt) {
+            current = null
+            loginSession = null
+        }
+    }
+
+    @Synchronized
+    fun cancel() {
+        current?.cancel()
+        current = null
+        loginSession = null
     }
 }

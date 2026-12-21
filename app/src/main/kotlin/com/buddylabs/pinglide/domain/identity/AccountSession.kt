@@ -9,6 +9,9 @@ import kotlinx.coroutines.launch
 
 interface LogoutStore {
     suspend fun logout(): RefreshCredential?
+
+    /** Called after the Service confirms switch_account cleanup. */
+    suspend fun clearAfterAccountSwitch(expectedGeneration: Long, attempt: LoginAttempt): Boolean
 }
 
 enum class LogoutState { Ready, Pending, Failed }

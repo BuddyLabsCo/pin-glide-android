@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +45,6 @@ import com.buddylabs.pinglide.ui.components.ScreenLayout
 fun QqLoginScreen(
     state: LoginState,
     onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
     onCancel: () -> Unit,
     onRetryStorage: () -> Unit,
     onBack: () -> Unit
@@ -102,10 +100,9 @@ fun QqLoginScreen(
             }
         }
 
-        LoginState.Error -> QqSignInFailureScreen(onLogin, onCancel)
+        LoginState.Error, LoginState.RestorationError -> QqSignInFailureScreen(onLogin)
 
-        LoginState.RestorationError, LoginState.StorageError ->
-            LoginErrorScreen(state, onLogin, onNewAccount, onRetryStorage, onBack)
+        LoginState.StorageError -> LoginStorageErrorScreen(onRetryStorage, onBack)
 
         LoginState.FirstDevice, LoginState.Welcome, LoginState.Revoked -> Unit
     }
@@ -124,110 +121,42 @@ private fun QqSignInScreen(onLogin: () -> Unit) {
 }
 
 @Composable
-private fun QqSignInFailureScreen(onRetry: () -> Unit, onBack: () -> Unit) {
-    val title = stringResource(R.string.setup_qq_error_title)
-    LoginStatusLayout(
-        title = title,
-        spacing = 0.dp,
-        contentPadding = PaddingValues(bottom = 34.dp),
-        action = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactSetupButton(R.string.setup_qq_retry, R.drawable.ic_refresh, onRetry)
-                LoginBusyAction(
-                    label = stringResource(R.string.setup_back),
-                    onClick = onBack,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.14.sp
-                    )
+private fun QqSignInFailureScreen(onRetry: () -> Unit) {
+    CompactSetupStepScreen(
+        step = 3,
+        title = R.string.setup_qq_error_title,
+        description = R.string.setup_qq_error_description,
+        emblem = {
+            RingedEmblem(RoundedCornerShape(44.dp), error = true) {
+                Icon(
+                    painterResource(R.drawable.ic_error_filled),
+                    contentDescription = null,
+                    modifier = Modifier.size(54.dp),
+                    tint = colorResource(R.color.error_emblem)
                 )
             }
-        }
+        },
+        compactDescription = true
     ) {
-        RingedEmblem(RoundedCornerShape(44.dp), error = true) {
-            Icon(
-                painterResource(R.drawable.ic_error_filled),
-                contentDescription = null,
-                modifier = Modifier.size(54.dp),
-                tint = colorResource(R.color.error_emblem)
-            )
-        }
-        Text(
-            title,
-            modifier = Modifier.padding(top = 7.dp).semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontSize = 26.sp,
-                lineHeight = 30.sp,
-                fontWeight = FontWeight(750),
-                letterSpacing = (-1.17).sp
-            ),
-            textAlign = TextAlign.Center
-        )
-        Text(
-            stringResource(R.string.setup_qq_error_description),
-            modifier = Modifier.padding(top = 10.dp).widthIn(max = 286.dp),
-            style = MaterialTheme.typography.bodySmall.copy(
-                lineHeight = 18.sp,
-                letterSpacing = 0.sp
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
+        CompactSetupButton(R.string.setup_qq_retry, R.drawable.ic_refresh, onRetry)
     }
 }
 
 @Composable
-private fun LoginErrorScreen(
-    state: LoginState,
-    onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
-    onRetryStorage: () -> Unit,
-    onBack: () -> Unit
-) {
-    val storageError = state == LoginState.StorageError
+private fun LoginStorageErrorScreen(onRetryStorage: () -> Unit, onBack: () -> Unit) {
     SetupStepScreen(
         step = 3,
         icon = R.drawable.ic_info,
-        title = if (storageError) {
-            R.string.setup_identity_unavailable_title
-        } else {
-            R.string.setup_qq_error_title
-        },
-        description = if (storageError) {
-            R.string.setup_identity_unavailable_description
-        } else {
-            R.string.account_restore_error
-        },
+        title = R.string.setup_identity_unavailable_title,
+        description = R.string.setup_identity_unavailable_description,
         onBack = onBack,
         error = true
     ) {
-        LoginErrorActions(storageError, onLogin, onNewAccount, onRetryStorage)
-    }
-}
-
-@Composable
-private fun LoginErrorActions(
-    storageError: Boolean,
-    onLogin: () -> Unit,
-    onNewAccount: () -> Unit,
-    onRetryStorage: () -> Unit
-) {
-    Button(
-        onClick = if (storageError) onRetryStorage else onLogin,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-    ) {
-        Text(
-            stringResource(
-                if (storageError) R.string.setup_check_again else R.string.setup_qq_retry
-            )
-        )
-    }
-    if (!storageError) {
-        TextButton(
-            onClick = onNewAccount,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        Button(
+            onClick = onRetryStorage,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
         ) {
-            Text(stringResource(R.string.account_new_login))
+            Text(stringResource(R.string.setup_check_again))
         }
     }
 }

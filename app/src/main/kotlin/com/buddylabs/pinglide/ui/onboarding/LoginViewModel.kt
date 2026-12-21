@@ -53,11 +53,6 @@ class LoginViewModel(private val login: ExplicitLogin) : ViewModel() {
         operation = viewModelScope.launch { login.login() }
     }
 
-    fun signInNewAccount() {
-        if (operation?.isActive == true) return
-        operation = viewModelScope.launch { login.login(registerNew = true) }
-    }
-
     fun beginRegistration() {
         if (login.logoutState.value != LogoutState.Ready) return
         if (state.value !in setOf(LoginState.Revoked, LoginState.Welcome)) return

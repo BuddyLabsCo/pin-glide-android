@@ -19,6 +19,7 @@ import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.LogoutStore
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -59,6 +60,11 @@ internal class AccountScreenFixture(
         val account = AccountSession(
             object : LogoutStore {
                 override suspend fun logout(): RefreshCredential? = error("Unexpected logout")
+
+                override suspend fun clearAfterAccountSwitch(
+                    expectedGeneration: Long,
+                    attempt: LoginAttempt
+                ): Boolean = error("Unexpected account switch")
             },
             renewal,
             object : AccountService {

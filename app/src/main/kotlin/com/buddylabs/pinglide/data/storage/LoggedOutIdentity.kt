@@ -33,7 +33,7 @@ internal fun IdentitySnapshot.loggedOut() = copy(
     identity = null,
     renewal = null,
     refreshState = RefreshState.LoggedOut,
-    restoration = identity?.let { SenderContext(it.accountId, it.senderId) } ?: restoration
+    restoration = identity?.senderContext() ?: restoration
 )
 
 internal fun Json.logoutDocument(document: JsonObject, snapshot: IdentitySnapshot): JsonObject {
@@ -67,9 +67,10 @@ internal fun Json.logoutDocument(document: JsonObject, snapshot: IdentitySnapsho
     )
 }
 
+internal fun SenderIdentity.senderContext() = SenderContext(accountId, senderId)
+
 internal fun IdentitySnapshot.retainsSender(identity: SenderIdentity): Boolean =
-    (this.identity?.let { SenderContext(it.accountId, it.senderId) } ?: restoration) ==
-        SenderContext(identity.accountId, identity.senderId)
+    (this.identity?.senderContext() ?: restoration) == identity.senderContext()
 
 internal fun Json.loginDocument(
     document: JsonObject,

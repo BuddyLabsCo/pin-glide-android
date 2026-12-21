@@ -155,7 +155,6 @@ class MainActivity : ComponentActivity() {
                             onBatterySettings = permissions::openBatterySettings,
                             loginState = loginState,
                             onLogin = login::signIn,
-                            onNewAccount = login::signInNewAccount,
                             logoutState = logoutState,
                             onRetryLogout = app.accountSession::logout,
                             onCancelLogin = login::cancel,
