@@ -10,6 +10,7 @@ import com.buddylabs.pinglide.data.service.ServiceAccount
 import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
 import com.buddylabs.pinglide.data.service.TestDeliveryService
+import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
@@ -50,7 +51,9 @@ class PinGlideApplication : Application() {
         ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient)
     }
 
-    internal val authorization by lazy { OidcAuthorization(this) }
+    internal val authorization by lazy {
+        OidcAuthorization(this, identityCalls(serviceHttpClient(debug = false)))
+    }
     val credentialRenewal by lazy {
         CredentialRenewal(
             identityStore,

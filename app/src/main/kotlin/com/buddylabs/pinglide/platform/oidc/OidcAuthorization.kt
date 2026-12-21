@@ -7,6 +7,8 @@ import android.net.Uri
 import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
+import java.io.Closeable
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
@@ -18,6 +20,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -28,111 +31,75 @@ import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
+import net.openid.appauth.TokenRequest
 import net.openid.appauth.connectivity.ConnectionBuilder
+import okhttp3.Call
 
-internal class OidcAuthorization(private val context: Context) : ChallengeAuthorization {
+internal class OidcAuthorization(
+    private val discover: suspend (IdentityChallenge) -> AuthorizationServiceConfiguration,
+    private val browser: (AuthorizationRequest) -> OidcBrowserSession,
+    private val launchHost: (String) -> Unit,
+    private val exchange: suspend (TokenRequest) -> String?,
+    private val now: () -> Instant = Instant::now,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+) : ChallengeAuthorization {
+    constructor(context: Context, client: Call.Factory) : this(
+        ::discoverConfiguration,
+        { openBrowser(context, it) },
+        { context.startActivity(browserActivityIntent(context, it)) },
+        OidcTokenExchange(client)::exchange
+    )
+
     private var pending: Pending? = null
 
-    override suspend fun authorize(challenge: IdentityChallenge): String =
-        withContext(Dispatchers.Main.immediate) {
-            if (pending != null) throw IdentityAuthorizationException()
-            val transaction = try {
-                OidcTransaction(challenge)
-            } catch (_: Exception) {
-                throw IdentityAuthorizationException()
-            }
-            val current = Pending(transaction)
-            pending = current
-            try {
-                val remaining = Duration.between(Instant.now(), transaction.expiresAt).toMillis()
-                withTimeoutOrNull(remaining) { authorize(current) }
-                    ?: throw IdentityAuthorizationException()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: IdentityAuthorizationException) {
-                throw failure
-            } catch (_: Exception) {
-                throw IdentityAuthorizationException()
-            } finally {
-                pending = null
-                transaction.close()
-                current.code.cancel()
-                current.activity?.get()?.finish()
-            }
+    override suspend fun authorize(challenge: IdentityChallenge): String = withContext(dispatcher) {
+        if (pending != null) throw IdentityAuthorizationException()
+        val transaction = try {
+            OidcTransaction(challenge)
+        } catch (_: Exception) {
+            throw IdentityAuthorizationException()
         }
+        val current = Pending(transaction)
+        pending = current
+        try {
+            val remaining = Duration.between(now(), transaction.expiresAt).toMillis()
+            withTimeoutOrNull(remaining) { authorize(current) }
+                ?: throw IdentityAuthorizationException()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IdentityAuthorizationException) {
+            throw failure
+        } catch (_: Exception) {
+            throw IdentityAuthorizationException()
+        } finally {
+            pending = null
+            transaction.close()
+            current.code.cancel()
+            current.activity?.get()?.finish()
+        }
+    }
 
     private suspend fun authorize(current: Pending): String {
         val transaction = current.transaction
-        val configuration = discover(transaction)
-        if (!Instant.now().isBefore(transaction.expiresAt)) throw IdentityAuthorizationException()
+        val configuration = discover(transaction.challenge)
+        transaction.validateDiscovery(
+            configuration.discoveryDoc?.issuer,
+            configuration.authorizationEndpoint.toString(),
+            configuration.tokenEndpoint.toString()
+        )
+        if (!now().isBefore(transaction.expiresAt)) throw IdentityAuthorizationException()
         val request = authorizationRequest(transaction, configuration)
-        val service = AuthorizationService(context, appAuthConfiguration)
-        try {
-            current.browserIntent = browserIntent(service, request)
-            context.startActivity(browserActivityIntent(context, current.id))
+        browser(request).use { session ->
+            current.browserIntent = session.intent
+            launchHost(current.id)
             val code = current.code.await()
             val response = AuthorizationResponse.Builder(request)
                 .setState(transaction.state)
                 .setAuthorizationCode(code)
                 .build()
-            val token = exchange(service, response)
-            return transaction.acceptToken(token, Instant.now())
-        } finally {
-            service.dispose()
+            val token = exchange(response.createTokenExchangeRequest())
+            return transaction.acceptToken(token, now())
         }
-    }
-
-    private suspend fun discover(transaction: OidcTransaction): AuthorizationServiceConfiguration =
-        suspendCancellableCoroutine { continuation ->
-            AuthorizationServiceConfiguration.fetchFromUrl(
-                Uri.parse(transaction.challenge.discoveryUrl),
-                { configuration, failure ->
-                    if (continuation.isActive) {
-                        if (configuration == null || failure != null) {
-                            continuation.resumeWithException(IdentityAuthorizationException())
-                        } else {
-                            continuation.resume(configuration)
-                        }
-                    }
-                },
-                httpsConnections
-            )
-        }.also {
-            transaction.validateDiscovery(
-                it.discoveryDoc?.issuer,
-                it.authorizationEndpoint.toString(),
-                it.tokenEndpoint.toString()
-            )
-        }
-
-    private suspend fun exchange(
-        service: AuthorizationService,
-        response: AuthorizationResponse
-    ): String? = suspendCancellableCoroutine { continuation ->
-        service.performTokenRequest(response.createTokenExchangeRequest()) { token, failure ->
-            if (continuation.isActive) {
-                if (failure != null) {
-                    continuation.resumeWithException(IdentityAuthorizationException())
-                } else {
-                    continuation.resume(token?.idToken)
-                }
-            }
-        }
-    }
-
-    // Only the browser URL crosses the activity boundary. AppAuth's management activity serializes
-    // the complete request, including the verifier, into activity state.
-    private fun browserIntent(
-        service: AuthorizationService,
-        request: AuthorizationRequest
-    ): Intent {
-        val browser = service.browserDescriptor ?: throw IdentityAuthorizationException()
-        val intent = if (browser.useCustomTab) {
-            service.createCustomTabsIntentBuilder().build().intent
-        } else {
-            Intent(Intent.ACTION_VIEW)
-        }
-        return intent.setPackage(browser.packageName).setData(request.toUri())
     }
 
     fun browserResumed(id: String?, activity: Activity) {
@@ -141,12 +108,14 @@ internal class OidcAuthorization(private val context: Context) : ChallengeAuthor
             activity.finish()
             return
         }
+        // A replacement host reattaches to the existing browser request after recreation.
+        val resuming = current.activity?.get() === activity
         current.activity = WeakReference(activity)
         val intent = current.browserIntent
         current.browserIntent = null
-        if (intent == null) {
+        if (intent == null && resuming) {
             current.code.completeExceptionally(IdentityAuthorizationException(cancelled = true))
-        } else {
+        } else if (intent != null) {
             try {
                 activity.startActivity(intent)
             } catch (_: RuntimeException) {
@@ -155,8 +124,10 @@ internal class OidcAuthorization(private val context: Context) : ChallengeAuthor
         }
     }
 
-    fun browserClosed(id: String?) {
-        pending?.takeIf { it.id == id }?.code?.completeExceptionally(
+    fun browserClosed(id: String?, activity: Activity) {
+        pending?.takeIf {
+            it.id == id && it.activity?.get() === activity
+        }?.code?.completeExceptionally(
             IdentityAuthorizationException(cancelled = true)
         )
     }
@@ -164,7 +135,7 @@ internal class OidcAuthorization(private val context: Context) : ChallengeAuthor
     fun redirect(callback: String): String? {
         val current = pending?.takeIf { it.activity != null && !it.code.isCompleted } ?: return null
         try {
-            val code = current.transaction.consumeCallback(callback, Instant.now()) ?: return null
+            val code = current.transaction.consumeCallback(callback, now()) ?: return null
             current.code.complete(code)
         } catch (failure: IdentityAuthorizationException) {
             current.code.completeExceptionally(failure)
@@ -178,19 +149,61 @@ internal class OidcAuthorization(private val context: Context) : ChallengeAuthor
         var browserIntent: Intent? = null
         var activity: WeakReference<Activity>? = null
     }
+}
 
-    private companion object {
-        val httpsConnections = ConnectionBuilder { uri ->
-            if (!isHttps(uri.toString())) throw IOException("OIDC endpoint rejected")
-            (URI(uri.toString()).toURL().openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 15_000
+internal class OidcBrowserSession(val intent: Intent, private val dispose: () -> Unit) : Closeable {
+    override fun close() = dispose()
+}
+
+private val httpsConnections = ConnectionBuilder { uri ->
+    if (!isHttps(uri.toString())) throw IOException("OIDC endpoint rejected")
+    (URI(uri.toString()).toURL().openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        connectTimeout = 15_000
+        readTimeout = 15_000
+    }
+}
+
+private suspend fun discoverConfiguration(
+    challenge: IdentityChallenge
+): AuthorizationServiceConfiguration = suspendCancellableCoroutine { continuation ->
+    AuthorizationServiceConfiguration.fetchFromUrl(
+        Uri.parse(challenge.discoveryUrl),
+        { configuration, failure ->
+            if (continuation.isActive) {
+                if (configuration == null || failure != null) {
+                    continuation.resumeWithException(IdentityAuthorizationException())
+                } else {
+                    continuation.resume(configuration)
+                }
             }
+        },
+        httpsConnections
+    )
+}
+
+// Only the browser URL crosses the activity boundary. AppAuth's management activity serializes
+// the complete request, including the verifier, into activity state.
+private fun openBrowser(context: Context, request: AuthorizationRequest): OidcBrowserSession {
+    val service =
+        AuthorizationService(
+            context,
+            AppAuthConfiguration.Builder().setConnectionBuilder(httpsConnections).build()
+        )
+    try {
+        val browser = service.browserDescriptor ?: throw IdentityAuthorizationException()
+        val intent = if (browser.useCustomTab) {
+            service.createCustomTabsIntentBuilder().build().intent
+        } else {
+            Intent(Intent.ACTION_VIEW)
         }
-        val appAuthConfiguration = AppAuthConfiguration.Builder()
-            .setConnectionBuilder(httpsConnections)
-            .build()
+        return OidcBrowserSession(
+            intent.setPackage(browser.packageName).setData(request.toUri()),
+            service::dispose
+        )
+    } catch (failure: Exception) {
+        service.dispose()
+        throw failure
     }
 }
 
@@ -208,7 +221,7 @@ internal fun authorizationRequest(
     .setNonce(transaction.challenge.nonce)
     .setCodeVerifier(transaction.verifier)
     .apply {
-        if (transaction.challenge.fresh) {
+        if (transaction.challenge.purpose == IdentityPurpose.OwnerAuthentication) {
             setPrompt("login")
             setAdditionalParameters(mapOf("max_age" to "0"))
         }

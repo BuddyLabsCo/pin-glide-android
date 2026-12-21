@@ -178,7 +178,10 @@ class ServiceSenderRevocationTest {
         assertEquals("issued-context", challenge.contextId)
         assertEquals("nonce", challenge.nonce)
         assertEquals("other-sender", challenge.senderId)
-        org.junit.Assert.assertTrue(challenge.fresh)
+        assertEquals(
+            com.buddylabs.pinglide.domain.identity.IdentityPurpose.OwnerAuthentication,
+            challenge.purpose
+        )
     }
 
     @Test

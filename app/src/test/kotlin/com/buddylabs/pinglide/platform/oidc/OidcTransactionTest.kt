@@ -2,6 +2,7 @@
 
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import java.time.Instant
 import java.util.Base64
 import org.junit.Assert.assertEquals
@@ -18,7 +19,8 @@ class OidcTransactionTest {
         "https://id.example/discovery",
         "https://id.example",
         "2030-01-01T00:05:00Z",
-        "nonce"
+        "nonce",
+        IdentityPurpose.ExplicitLogin
     )
 
     @Test
@@ -41,6 +43,9 @@ class OidcTransactionTest {
             "$OIDC_REDIRECT?state=STATE&code=code#fragment",
             "$OIDC_REDIRECT?state=STATE&state=other&code=code",
             "$OIDC_REDIRECT?state=STATE&code=one&code=two",
+            "$OIDC_REDIRECT?state=STATE&code=%ZZ",
+            "$OIDC_REDIRECT?bad%ZZ=value&state=STATE&code=code",
+            "$OIDC_REDIRECT?state=STATE&state=%ZZ&code=code",
             "$OIDC_REDIRECT?state=STATE",
             "$OIDC_REDIRECT?state=STATE&code=code&error=access_denied"
         )
@@ -51,6 +56,13 @@ class OidcTransactionTest {
             }
             assertNull(transaction.consumeCallback(redirect(transaction), now))
         }
+    }
+
+    @Test
+    fun malformedCallbackWithUnrelatedStateKeepsLiveAttemptUsable() {
+        val transaction = OidcTransaction(challenge)
+        assertNull(transaction.consumeCallback("$OIDC_REDIRECT?state=other&code=%ZZ", now))
+        assertEquals("code", transaction.consumeCallback(redirect(transaction), now))
     }
 
     @Test
@@ -96,6 +108,26 @@ class OidcTransactionTest {
     }
 
     @Test
+    fun tokenMustHaveExpectedIssuerAudienceAndFreshClaims() {
+        val invalid = listOf(
+            token("nonce", issuer = "https://other.example"),
+            token("nonce", audience = "another-client"),
+            token("nonce", expiry = now),
+            token("nonce", issuedAt = now.minusSeconds(601)),
+            token("nonce", issuedAt = now.plusSeconds(601)),
+            "e===.${token("nonce").substringAfter('.')}"
+        )
+        for (idToken in invalid) {
+            val transaction = OidcTransaction(challenge)
+            transaction.consumeCallback(redirect(transaction), now)
+            assertThrows(IdentityAuthorizationException::class.java) {
+                transaction.acceptToken(idToken, now)
+            }
+            assertNull(transaction.consumeCallback(redirect(transaction), now))
+        }
+    }
+
+    @Test
     fun discoveryRequiresExactIssuerAndHttpsEndpoints() {
         val transaction = OidcTransaction(challenge)
         val authorization = "https://id.example/authorize"
@@ -123,9 +155,18 @@ class OidcTransactionTest {
     private fun redirect(transaction: OidcTransaction) =
         "$OIDC_REDIRECT?state=${transaction.state}&code=code"
 
-    private fun token(nonce: String): String {
+    private fun token(
+        nonce: String,
+        issuer: String = "https://id.example",
+        audience: String = "client",
+        expiry: Instant = now.plusSeconds(300),
+        issuedAt: Instant = now
+    ): String {
         val claims = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString("""{"nonce":"$nonce"}""".toByteArray())
+            .encodeToString(
+                """{"nonce":"$nonce","iss":"$issuer","sub":"account","aud":"$audience",
+                    "iat":${issuedAt.epochSecond},"exp":${expiry.epochSecond}}""".toByteArray()
+            )
         return "eyJhbGciOiJSUzI1NiJ9.$claims.c2lnbmF0dXJl"
     }
 }

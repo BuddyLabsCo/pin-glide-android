@@ -30,7 +30,8 @@ class OidcBrowserActivity : Activity() {
     override fun onDestroy() {
         if (isFinishing) {
             (application as PinGlideApplication).authorization.browserClosed(
-                intent.getStringExtra(BROWSER_REQUEST)
+                intent.getStringExtra(BROWSER_REQUEST),
+                this
             )
         }
         super.onDestroy()

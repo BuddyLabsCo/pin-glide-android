@@ -329,7 +329,7 @@ class SenderRevocationTest {
                     "https://id.example",
                     expiry,
                     "nonce",
-                    fresh = true
+                    purpose = IdentityPurpose.OwnerAuthentication
                 )
             }
         )

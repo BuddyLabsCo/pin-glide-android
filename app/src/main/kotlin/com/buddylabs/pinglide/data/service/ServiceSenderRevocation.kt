@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
 import com.buddylabs.pinglide.domain.identity.OwnerChallengeProvider
 import com.buddylabs.pinglide.domain.identity.OwnerProof
@@ -39,7 +40,7 @@ class ServiceSenderRevocation(private val baseUrl: String, private val client: C
         if (response is ClientError) requireManagementAccess(response.statusCode, response.body)
         if (response !is Success || response.statusCode != 200) throw AuthorizationCheckException()
         return try {
-            response.data?.toIdentityChallenge(fresh = true, senderId = senderId)
+            response.data?.toIdentityChallenge(IdentityPurpose.OwnerAuthentication, senderId)
                 ?: throw AuthorizationCheckException()
         } catch (_: LoginServiceException) {
             throw AuthorizationCheckException()

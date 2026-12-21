@@ -71,7 +71,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
         SenderRestoration(
             store,
             { error("Unexpected QQ authorization") },
-            { _, _, _ -> error("Unexpected login") },
+            { _, _, _, _ -> error("Unexpected login") },
             renewal,
             { "Sender" }
         )

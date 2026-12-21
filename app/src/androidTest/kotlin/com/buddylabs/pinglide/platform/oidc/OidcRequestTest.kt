@@ -1,67 +1,291 @@
 package com.buddylabs.pinglide.platform.oidc
 
+import android.app.Activity
+import android.content.Intent
 import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.Base64
-import net.openid.appauth.AuthorizationResponse
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import net.openid.appauth.AuthorizationServiceConfiguration
+import net.openid.appauth.AuthorizationServiceDiscovery
+import net.openid.appauth.TokenRequest
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class OidcRequestTest {
-    private val configuration = AuthorizationServiceConfiguration(
-        Uri.parse("https://id.example/authorize"),
-        Uri.parse("https://id.example/token")
-    )
-
     @Test
-    fun appAuthUsesS256PublicClientAndTheSameVerifierForCodeExchange() {
-        val transaction = transaction(fresh = false)
-        val request = authorizationRequest(transaction, configuration)
-        val url = request.toUri()
+    fun replacementHostReattachesWithoutRelaunchAndExchangesTheAcceptedCode() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin()
+        val url = attempt.url
         assertEquals("code", url.getQueryParameter("response_type"))
         assertEquals("openid", url.getQueryParameter("scope"))
         assertEquals("client", url.getQueryParameter("client_id"))
         assertEquals(OIDC_REDIRECT, url.getQueryParameter("redirect_uri"))
-        assertEquals(transaction.state, url.getQueryParameter("state"))
+        assertFalse(attempt.state.isBlank())
         assertEquals("service-nonce", url.getQueryParameter("nonce"))
         assertEquals("S256", url.getQueryParameter("code_challenge_method"))
-        val expectedChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
-            MessageDigest.getInstance("SHA-256").digest(transaction.verifier.toByteArray())
-        )
-        assertEquals(expectedChallenge, url.getQueryParameter("code_challenge"))
         assertNull(url.getQueryParameter("code_verifier"))
         assertNull(url.getQueryParameter("prompt"))
         assertNull(url.getQueryParameter("max_age"))
 
-        val exchange = AuthorizationResponse.Builder(request)
-            .setState(transaction.state).setAuthorizationCode("code").build()
-            .createTokenExchangeRequest()
-        assertEquals(transaction.verifier, exchange.codeVerifier)
+        val replacement = recordingActivity()
+        fixture.authorization.browserResumed(attempt.id, replacement)
+        fixture.authorization.browserClosed(attempt.id, attempt.activity)
+        runCurrent()
+        assertFalse(attempt.result.isCompleted)
+        assertEquals(1, attempt.activity.launches.size)
+        assertTrue(replacement.launches.isEmpty())
+        fixture.succeed(attempt, code = "code+value")
+        assertTrue(replacement.finished)
+        assertEquals(1, fixture.closedSessions)
+
+        val exchange = fixture.exchanges.single()
+        val expectedChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance(
+                "SHA-256"
+            ).digest(checkNotNull(exchange.codeVerifier).toByteArray())
+        )
+        assertEquals(expectedChallenge, url.getQueryParameter("code_challenge"))
         assertEquals("service-nonce", exchange.nonce)
         assertEquals(OIDC_REDIRECT, exchange.redirectUri.toString())
-        assertEquals("code", exchange.authorizationCode)
+        assertEquals("code+value", exchange.authorizationCode)
+        val form = fixture.forms.single()
+        assertEquals("client", form["client_id"])
+        assertEquals("authorization_code", form["grant_type"])
+        assertEquals("code+value", form["code"])
+        assertEquals(exchange.codeVerifier, form["code_verifier"])
+        assertEquals(OIDC_REDIRECT, form["redirect_uri"])
+        assertNull(form["client_secret"])
+        fixture.retryAfter(attempt)
     }
 
     @Test
-    fun ownerRequestRequiresFreshAuthentication() {
-        val url = authorizationRequest(transaction(fresh = true), configuration).toUri()
-        assertEquals("login", url.getQueryParameter("prompt"))
-        assertEquals("0", url.getQueryParameter("max_age"))
+    fun ownerRequestRequiresFreshAuthentication() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin(IdentityPurpose.OwnerAuthentication)
+        assertEquals("login", attempt.url.getQueryParameter("prompt"))
+        assertEquals("0", attempt.url.getQueryParameter("max_age"))
+        fixture.succeed(attempt)
     }
 
-    private fun transaction(fresh: Boolean) = OidcTransaction(
-        IdentityChallenge(
-            "service-context",
-            "client",
-            "https://id.example/discovery",
-            "https://id.example",
-            "2030-01-01T00:05:00Z",
-            "service-nonce",
-            fresh,
-            "bound-sender"
+    @Test
+    fun matchingMalformedCallbackFailsAndReleasesPendingAuthorization() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin()
+        assertEquals(
+            attempt.id,
+            fixture.authorization.redirect("$OIDC_REDIRECT?state=${attempt.state}&code=%ZZ")
         )
-    )
+        fixture.assertFailure(attempt)
+        assertTrue(fixture.exchanges.isEmpty())
+        fixture.retryAfter(attempt)
+    }
+
+    @Test
+    fun malformedTokenResponseFailsSafelyAndRetryExchangesAgain() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin()
+        fixture.nextToken = "e===.${fixture.token().substringAfter('.')}"
+        assertEquals(attempt.id, fixture.authorization.redirect(attempt.callback()))
+        fixture.assertFailure(attempt)
+        assertEquals(1, fixture.exchanges.size)
+        fixture.retryAfter(attempt)
+        assertEquals(2, fixture.exchanges.size)
+    }
+
+    @Test
+    fun browserDismissalAndExpiryEachReleasePendingAuthorization() = runTest {
+        val fixture = Fixture(this)
+        val cancelled = fixture.begin()
+        fixture.authorization.browserResumed(cancelled.id, cancelled.activity)
+        fixture.assertFailure(cancelled, cancelled = true)
+        fixture.retryAfter(cancelled)
+
+        val expired = fixture.begin(lifetimeMillis = 1000)
+        advanceTimeBy(1000)
+        fixture.assertFailure(expired)
+        fixture.retryAfter(expired)
+    }
+
+    @Test
+    fun cancellingCallingCoroutineReleasesPendingAuthorization() = runTest {
+        val fixture = Fixture(this)
+        val attempt = fixture.begin()
+        attempt.result.cancelAndJoin()
+        assertTrue(attempt.activity.finished)
+        fixture.retryAfter(attempt)
+    }
+
+    private class Fixture(private val scope: TestScope) {
+        private val start = Instant.parse("2030-01-01T00:00:00Z")
+        private val hosts = mutableListOf<String>()
+        val exchanges = mutableListOf<TokenRequest>()
+        val forms = mutableListOf<Map<String, String>>()
+        var closedSessions = 0
+            private set
+        var nextToken: String? = null
+        private val client = OkHttpClient()
+        private val transport = OidcTokenExchange(
+            Call.Factory { request ->
+                val form = request.body as FormBody
+                forms += (0 until form.size).associate { form.name(it) to form.value(it) }
+                val body = JSONObject().put("token_type", "Bearer")
+                    .put("id_token", nextToken ?: token()).toString()
+                nextToken = null
+                object : Call by client.newCall(request) {
+                    override fun enqueue(responseCallback: Callback) {
+                        responseCallback.onResponse(
+                            this,
+                            Response.Builder().request(request)
+                                .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                                .body(body.toResponseBody("application/json".toMediaType())).build()
+                        )
+                    }
+                }
+            }
+        )
+        val authorization = OidcAuthorization(
+            discover = {
+                AuthorizationServiceConfiguration(
+                    AuthorizationServiceDiscovery(
+                        JSONObject(
+                            """{"issuer":"https://id.example","authorization_endpoint":"https://id.example/authorize",
+                        "token_endpoint":"https://id.example/token", "jwks_uri":"https://id.example/keys",
+                        "response_types_supported":["code"],"subject_types_supported":["public"],
+                        "id_token_signing_alg_values_supported":["RS256"]}"""
+                        )
+                    )
+                )
+            },
+            browser = { request ->
+                OidcBrowserSession(Intent(Intent.ACTION_VIEW, request.toUri())) { closedSessions++ }
+            },
+            launchHost = { hosts += it },
+            exchange = { request ->
+                exchanges += request
+                transport.exchange(request)
+            },
+            now = ::now,
+            dispatcher = StandardTestDispatcher(scope.testScheduler)
+        )
+
+        fun begin(
+            purpose: IdentityPurpose = IdentityPurpose.ExplicitLogin,
+            lifetimeMillis: Long = 300_000
+        ): Attempt {
+            val challenge = IdentityChallenge(
+                "service-context",
+                "client",
+                "https://id.example/discovery",
+                "https://id.example",
+                now().plusMillis(lifetimeMillis).toString(),
+                "service-nonce",
+                purpose,
+                "bound-sender"
+            )
+            val expectedHosts = hosts.size + 1
+            val result = scope.async { runCatching { authorization.authorize(challenge) } }
+            scope.runCurrent()
+            assertEquals(expectedHosts, hosts.size)
+            val activity = recordingActivity()
+            val id = hosts.last()
+            authorization.browserResumed(id, activity)
+            return Attempt(id, checkNotNull(activity.launches.single().data), activity, result)
+        }
+
+        suspend fun succeed(attempt: Attempt, code: String = "code") {
+            assertEquals(attempt.id, authorization.redirect(attempt.callback(code)))
+            scope.runCurrent()
+            assertTrue(attempt.result.isCompleted)
+            assertEquals(token(), attempt.result.await().getOrThrow())
+        }
+
+        suspend fun assertFailure(attempt: Attempt, cancelled: Boolean = false) {
+            scope.runCurrent()
+            assertTrue(attempt.result.isCompleted)
+            val failure = attempt.result.await().exceptionOrNull() as IdentityAuthorizationException
+            assertEquals(cancelled, failure.cancelled)
+            assertTrue(attempt.activity.finished)
+        }
+
+        suspend fun retryAfter(previous: Attempt) {
+            val retry = begin(IdentityPurpose.SenderRestoration)
+            assertNotEquals(previous.state, retry.state)
+            assertNull(authorization.redirect(previous.callback()))
+            assertFalse(retry.result.isCompleted)
+            succeed(retry)
+        }
+
+        fun token(): String {
+            val payload = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                """{"iss":"https://id.example","sub":"account","aud":"client","nonce":"service-nonce",
+                    "iat":${now().epochSecond},"exp":${now().plusSeconds(
+                    300
+                ).epochSecond}}""".toByteArray()
+            )
+            return "eyJhbGciOiJSUzI1NiJ9.$payload.c2lnbmF0dXJl"
+        }
+
+        private fun now(): Instant = start.plusMillis(scope.testScheduler.currentTime)
+    }
+
+    private class Attempt(
+        val id: String,
+        val url: Uri,
+        val activity: RecordingActivity,
+        val result: Deferred<Result<String>>
+    ) {
+        val state = checkNotNull(url.getQueryParameter("state"))
+        fun callback(code: String = "code") = "$OIDC_REDIRECT?state=$state&code=${Uri.encode(code)}"
+    }
+
+    private class RecordingActivity : Activity() {
+        val launches = mutableListOf<Intent>()
+        var finished = false
+        override fun startActivity(intent: Intent) {
+            launches += intent
+        }
+        override fun finish() {
+            finished = true
+        }
+    }
+
+    private companion object {
+        fun recordingActivity(): RecordingActivity {
+            lateinit var activity: RecordingActivity
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                activity =
+                    RecordingActivity()
+            }
+            return activity
+        }
+    }
 }

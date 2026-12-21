@@ -8,8 +8,12 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 internal const val OIDC_REDIRECT = "com.buddylabs.pinglide:/oidc/callback"
 
@@ -23,6 +27,7 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
         require(challenge.contextId.isNotBlank() && challenge.clientId.isNotBlank())
         require(challenge.nonce.isNotBlank())
         require(isHttps(challenge.issuer) && isHttps(challenge.discoveryUrl))
+        require(URI(challenge.issuer).rawQuery == null)
     }
 
     fun validateDiscovery(issuer: String?, authorizationEndpoint: String, tokenEndpoint: String) {
@@ -35,17 +40,18 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
 
     fun consumeCallback(callback: String, now: Instant): String? {
         if (phase != Phase.Waiting) return null
-        val uri = runCatching { URI(callback) }.getOrNull() ?: return null
-        val parameters = runCatching {
-            uri.rawQuery.orEmpty().split('&').map {
-                decode(it.substringBefore('=')) to decode(it.substringAfter('=', ""))
-            }.groupBy({ it.first }, { it.second })
-        }.getOrNull() ?: return null
+        val entries = callback.substringBefore('#').substringAfter('?', "").split('&').map {
+            runCatching { decode(it.substringBefore('=')) to decode(it.substringAfter('=', "")) }
+                .getOrNull()
+        }
+        val parameters = entries.filterNotNull().groupBy({ it.first }, { it.second })
         val states = parameters["state"].orEmpty()
         if (state !in states) return null
 
+        val uri = runCatching { URI(callback) }.getOrNull()
         val code = parameters["code"]?.singleOrNull()
-        if (callback.substringBefore('?') != OIDC_REDIRECT || uri.rawFragment != null ||
+        if (uri == null || entries.any { it == null } ||
+            callback.substringBefore('?') != OIDC_REDIRECT || uri.rawFragment != null ||
             states.size != 1 || code.isNullOrBlank() || "error" in parameters ||
             !now.isBefore(expiresAt)
         ) {
@@ -60,7 +66,7 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
         val exchanging = phase == Phase.Exchanging
         close()
         if (!exchanging || idToken.isNullOrBlank() || idToken.length > 65_536 ||
-            !now.isBefore(expiresAt) || !hasExpectedNonce(idToken)
+            !now.isBefore(expiresAt) || !validIdToken(idToken, now)
         ) {
             throw IdentityAuthorizationException()
         }
@@ -71,12 +77,46 @@ internal class OidcTransaction(val challenge: IdentityChallenge) {
         phase = Phase.Closed
     }
 
-    private fun hasExpectedNonce(token: String): Boolean = runCatching {
+    private fun validIdToken(token: String, now: Instant): Boolean = runCatching {
         val parts = token.split('.')
         require(parts.size == 3 && parts.all { it.isNotBlank() })
-        val payload = Base64.getUrlDecoder().decode(parts[1]).toString(Charsets.UTF_8)
-        Json.parseToJsonElement(payload).jsonObject["nonce"] == JsonPrimitive(challenge.nonce)
+        val decoder = Base64.getUrlDecoder()
+        val header = Json.parseToJsonElement(
+            decoder.decode(parts[0]).toString(Charsets.UTF_8)
+        ).jsonObject
+        val algorithm = header["alg"]?.jsonPrimitive
+        require(
+            algorithm?.isString == true && algorithm.content.isNotBlank() &&
+                algorithm.content != "none"
+        )
+        require(decoder.decode(parts[2]).isNotEmpty())
+        val claims = Json.parseToJsonElement(
+            decoder.decode(parts[1]).toString(Charsets.UTF_8)
+        ).jsonObject
+        validClaims(claims, now)
     }.getOrDefault(false)
+
+    private fun validClaims(claims: JsonObject, now: Instant): Boolean {
+        val subject = claims["sub"]?.jsonPrimitive
+        val expiry = claims["exp"]?.jsonPrimitive?.takeUnless { it.isString }?.longOrNull
+        val issuedAt = claims["iat"]?.jsonPrimitive?.takeUnless { it.isString }?.longOrNull
+        return claims["iss"] == JsonPrimitive(challenge.issuer) &&
+            subject?.isString == true && subject.content.isNotBlank() &&
+            claims["nonce"] == JsonPrimitive(challenge.nonce) && validAudience(claims) &&
+            expiry != null && now.epochSecond < expiry &&
+            issuedAt != null && issuedAt in (now.epochSecond - 600)..(now.epochSecond + 600)
+    }
+
+    private fun validAudience(claims: JsonObject): Boolean {
+        val client = JsonPrimitive(challenge.clientId)
+        val audience = claims["aud"]
+        val containsClient = audience == client || (
+            audience is JsonArray && client in audience &&
+                audience.all { it is JsonPrimitive && it.isString }
+            )
+        val authorizedParty = claims["azp"]
+        return containsClient && (authorizedParty == null || authorizedParty == client)
+    }
 
     private enum class Phase { Waiting, Exchanging, Closed }
 

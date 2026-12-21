@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.IdentityChallenge
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.domain.identity.LoginFailure
 import com.buddylabs.pinglide.domain.identity.LoginService
 import com.buddylabs.pinglide.domain.identity.LoginServiceException
@@ -23,11 +24,12 @@ class ServiceLogin(private val baseUrl: String, client: Call.Factory) : LoginSer
     override suspend fun login(
         deviceName: String,
         senderId: String?,
+        purpose: IdentityPurpose,
         authorize: suspend (IdentityChallenge) -> String
     ): SenderIdentity {
         if (baseUrl.isBlank()) throw LoginServiceException()
         val challenge = try {
-            request { api.postAuthLoginInitWithHttpInfo() }.toIdentityChallenge(senderId = senderId)
+            request { api.postAuthLoginInitWithHttpInfo() }.toIdentityChallenge(purpose, senderId)
         } catch (_: LoginServiceException) {
             throw LoginServiceException()
         }
