@@ -1,9 +1,12 @@
 package com.buddylabs.pinglide.domain.identity
 
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -48,7 +51,8 @@ class SenderRevocation(
     private val authorization: ChallengeAuthorization,
     private val service: SenderRevocationService,
     private val scope: CoroutineScope,
-    private val ownerChallenges: OwnerChallengeProvider
+    private val ownerChallenges: OwnerChallengeProvider,
+    private val now: () -> Instant = Instant::now
 ) {
     private val mutableState = MutableStateFlow<SenderRevocationState?>(null)
     val state = mutableState.asStateFlow()
@@ -109,11 +113,19 @@ class SenderRevocation(
             checkChallengeAuthority(selection, snapshot, identity)
             require(
                 challenge.purpose == IdentityPurpose.OwnerAuthentication &&
-                    challenge.contextId.isNotBlank()
+                    challenge.senderId == selection.senderId &&
+                    challenge.contextId.isNotBlank() && challenge.contextId.length <= 128
             )
+            val expiresAt = Instant.parse(challenge.expiresAt)
+            require(now().isBefore(expiresAt))
             val idToken = authorization.authorize(challenge)
             require(idToken.isNotBlank() && idToken.length <= 65_536)
-            submitAuthenticated(selection, snapshot, OwnerProof(challenge.contextId, idToken))
+            submitAuthenticated(
+                selection,
+                snapshot,
+                OwnerProof(challenge.contextId, idToken),
+                expiresAt
+            )
         } catch (_: TimeoutCancellationException) {
             failed(selection)
         } catch (cancelled: CancellationException) {
@@ -137,7 +149,8 @@ class SenderRevocation(
     private suspend fun submitAuthenticated(
         selection: SenderSelection,
         authorized: IdentitySnapshot,
-        proof: OwnerProof
+        proof: OwnerProof,
+        expiresAt: Instant
     ) {
         val read = withTimeout(30_000) { inventory.awaitCurrentRead(selection) }
             ?: error("Sender inventory unavailable")
@@ -153,6 +166,7 @@ class SenderRevocation(
         synchronized(this) {
             if (!isCurrent(selection)) return
             check(inventory.isCurrentRead(selection, read, current))
+            if (!absent) check(now().isBefore(expiresAt))
             if (!absent && state.value?.step != RevocationStep.Retrying &&
                 !transition(selection, RevocationStep.Submitting)
             ) {
@@ -163,6 +177,7 @@ class SenderRevocation(
             complete(selection, identity)
             return
         }
+        currentCoroutineContext().ensureActive()
         val reply = withTimeout(30_000) {
             service.revoke(identity, selection.senderId, proof)
         }

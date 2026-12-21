@@ -203,7 +203,9 @@ class AccountSenders(
                 }
                 if (!backgrounded) {
                     if (current.failed) return null
-                    matchingRead(selection, authority)?.let { return it }
+                    matchingRead(selection, authority)?.takeIf {
+                        generation > selection.readGeneration
+                    }?.let { return it }
                     if (!current.loading) refresh()
                 }
                 current

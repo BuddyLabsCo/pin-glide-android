@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
@@ -31,6 +32,7 @@ import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,8 +61,8 @@ class SenderRevocationSuccessTest {
                 }
             )
             compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-            compose.onNodeWithText("确认，验证 QQ").performClick()
-            compose.onNodeWithText("使用 QQ 验证并撤销").performClick()
+            compose.onNodeWithText("确认，验证账户").performClick()
+            compose.onNodeWithText("验证并撤销").performClick()
             val title = "「Pixel 9」已撤销"
             val heading = compose.onNodeWithText(title).assertIsDisplayed()
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -86,6 +88,55 @@ class SenderRevocationSuccessTest {
             compose.onNodeWithText("Galaxy S25").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Pixel 9").assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun confirmedCurrentSenderRevocationClosesAuthorityAndShowsWelcome() {
+        assertSelfRevocationWelcome(AppLanguage.SimplifiedChinese)
+    }
+
+    @Test
+    fun englishSelfRevocationWelcomeRemainsReachableAtDoubleFontScale() {
+        compose.withSystemFontScale(2f) {
+            assertSelfRevocationWelcome(AppLanguage.English)
+        }
+    }
+
+    private fun assertSelfRevocationWelcome(language: AppLanguage) {
+        val english = language == AppLanguage.English
+        val store = compose.renderRevocationInventory(
+            scope,
+            language,
+            authorization = { "fresh-proof" },
+            service = { _, senderId, _ ->
+                assertEquals("example-sender", senderId)
+                RevocationReply.Revoked
+            }
+        )
+        compose.onNodeWithContentDescription(if (english) "Revoke 小米 15" else "撤销小米 15")
+            .performScrollTo().performClick()
+        compose.onNodeWithText(if (english) "Confirm and verify Account" else "确认，验证账户")
+            .performScrollTo().performClick()
+        compose.onNodeWithText(if (english) "Verify and revoke" else "验证并撤销")
+            .performScrollTo().performClick()
+        val start = compose.onNodeWithText(if (english) "Start setup" else "开始设置")
+            .assertIsDisplayed().assertIsEnabled()
+        val bounds = start.getUnclippedBoundsInRoot()
+        assertTrue(bounds.bottom - bounds.top >= 48.dp)
+        compose.onNodeWithText(if (english) "Device access management" else "设备访问管理")
+            .assertDoesNotExist()
+        val snapshot = runBlocking { store.read() }
+        assertEquals(RefreshState.RegistrationClosed, snapshot.refreshState)
+        assertEquals(null, snapshot.identity)
+        assertEquals(setOf("example-sender"), snapshot.closedSenderIds)
+        captureSettledUiEvidence(
+            if (english) {
+                "sender-self-revoke-welcome-en-2x.png"
+            } else {
+                "sender-self-revoke-welcome.png"
+            },
+            start
+        )
     }
 
     private fun assertApprovedLayout(
@@ -195,8 +246,8 @@ class SenderRevocationSuccessTest {
             compose.onNodeWithContentDescription(
                 "Revoke Galaxy S25"
             ).performScrollTo().performClick()
-            compose.onNodeWithText("Confirm and verify QQ").performScrollTo().performClick()
-            compose.onNodeWithText("Verify with QQ and revoke").performScrollTo().performClick()
+            compose.onNodeWithText("Confirm and verify Account").performScrollTo().performClick()
+            compose.onNodeWithText("Verify and revoke").performScrollTo().performClick()
             for (text in listOf(
                 "“Galaxy S25” revoked",
                 "This Sender’s old registration is closed and all its Pairings are removed. " +

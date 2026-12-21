@@ -68,7 +68,7 @@ class SenderRevocationConfirmationTest {
                 "再次使用时，需要在该设备重新登录并重新配对。其他发送端设备不受影响。"
         ).assertIsDisplayed()
         val cancel = compose.onNode(hasText("取消") and hasAnyAncestor(pane)).assertIsDisplayed()
-        val confirm = compose.onNodeWithText("确认，验证 QQ").assertIsDisplayed()
+        val confirm = compose.onNodeWithText("确认，验证账户").assertIsDisplayed()
         val cancelBounds = cancel.getUnclippedBoundsInRoot()
         val confirmBounds = confirm.getUnclippedBoundsInRoot()
         assertEquals(cancelBounds.top, confirmBounds.top)
@@ -95,10 +95,10 @@ class SenderRevocationConfirmationTest {
         dialog.assertDoesNotExist()
         val eyebrow = compose.onNodeWithText("需要所有者证明").assertIsDisplayed()
         val heading = compose.onNodeWithText("验证后撤销设备").assertIsDisplayed()
-        val verify = compose.onNodeWithText("使用 QQ 验证并撤销").assertIsDisplayed()
+        val verify = compose.onNodeWithText("验证并撤销").assertIsDisplayed()
         val proofCancel = compose.onNodeWithText("取消").assertIsDisplayed()
         compose.onNodeWithText(
-            "你已确认撤销「Pixel 9」。请验证当前登录的 QQ 账号，验证通过后将立即提交撤销。"
+            "你已确认撤销「Pixel 9」。请验证当前登录的账户，验证通过后将立即提交撤销。"
         ).assertIsDisplayed()
         val headingBounds = heading.getUnclippedBoundsInRoot()
         val verifyBounds = verify.getUnclippedBoundsInRoot()
@@ -118,7 +118,7 @@ class SenderRevocationConfirmationTest {
     }
 
     private fun assertOwnerProofArtworkAndAnchoring() {
-        val verifyBounds = compose.onNodeWithText("使用 QQ 验证并撤销").getUnclippedBoundsInRoot()
+        val verifyBounds = compose.onNodeWithText("验证并撤销").getUnclippedBoundsInRoot()
         val cancelActionBounds = compose.onNodeWithText("取消").getUnclippedBoundsInRoot()
         val root = compose.onNode(isRoot() and hasAnyDescendant(hasText("验证后撤销设备")))
         val viewport = root.getUnclippedBoundsInRoot()
@@ -155,7 +155,7 @@ class SenderRevocationConfirmationTest {
                 "Revoke “Pixel 9”?"
             )
             val cancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(pane))
-            val confirm = compose.onNodeWithText("Confirm and verify QQ")
+            val confirm = compose.onNodeWithText("Confirm and verify Account")
             confirm.performScrollTo().assertIsDisplayed()
             cancel.performScrollTo().assertIsDisplayed().performClick()
             compose.onNode(pane).assertDoesNotExist()
@@ -169,7 +169,7 @@ class SenderRevocationConfirmationTest {
             compose.onNodeWithText(
                 "Verify to revoke the device"
             ).performScrollTo().assertIsDisplayed()
-            val description = "You confirmed revoking “Pixel 9”. Verify the QQ Account currently " +
+            val description = "You confirmed revoking “Pixel 9”. Verify the Account currently " +
                 "signed in. Successful verification immediately submits the revocation."
             val descriptionNode = compose.onNodeWithText(
                 description
@@ -194,12 +194,12 @@ class SenderRevocationConfirmationTest {
             }
             assertFalse(compose.textLayout(description).hasVisualOverflow)
             compose.onNodeWithText(
-                "Verify with QQ and revoke"
+                "Verify and revoke"
             ).performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithText(
-                "QQ verification was cancelled. Revocation was not submitted."
+                "Owner verification was cancelled. Revocation was not submitted."
             ).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Verify with QQ and revoke")
+            compose.onNodeWithText("Verify and revoke")
                 .performScrollTo().assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithText("Cancel").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithText("Pixel 9").performScrollTo().assertIsDisplayed()
@@ -229,21 +229,21 @@ class SenderRevocationConfirmationTest {
             }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-        compose.onNodeWithText("确认，验证 QQ").performClick()
+        compose.onNodeWithText("确认，验证账户").performClick()
         compose.runOnIdle { assertEquals(0, attempts) }
-        val verify = compose.onNodeWithText("使用 QQ 验证并撤销")
+        val verify = compose.onNodeWithText("验证并撤销")
         verify.performClick()
-        assertOwnerProofWarning("QQ 验证已取消，未提交撤销。", "sender-owner-proof-cancelled.png")
+        assertOwnerProofWarning("所有者验证已取消，未提交撤销。", "sender-owner-proof-cancelled.png")
         compose.runOnIdle { assertTrue(submissions.isEmpty()) }
         verify.performClick()
-        compose.onNodeWithText("正在验证 QQ 账号…").assertIsNotEnabled()
+        compose.onNodeWithText("正在验证账户…").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(2, attempts)
             assertTrue(submissions.isEmpty())
             proof.complete("fresh-proof")
         }
         compose.onNodeWithText(
-            "请使用当前登录的 QQ 账号验证。所选设备未被撤销，当前账号未改变。"
+            "请使用当前登录的账户验证。所选设备未被撤销，当前账户未改变。"
         ).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(listOf(Triple("pixel", "owner-context-2", "fresh-proof")), submissions)
@@ -266,17 +266,17 @@ class SenderRevocationConfirmationTest {
             }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-        compose.onNodeWithText("确认，验证 QQ").performClick()
-        val verify = compose.onNodeWithText("使用 QQ 验证并撤销")
+        compose.onNodeWithText("确认，验证账户").performClick()
+        val verify = compose.onNodeWithText("验证并撤销")
         verify.performClick()
-        assertOwnerProofWarning("QQ 验证失败，未提交撤销。", "sender-owner-proof-failed.png")
+        assertOwnerProofWarning("所有者验证失败，未提交撤销。", "sender-owner-proof-failed.png")
         verify.performClick()
-        compose.onNodeWithText("正在验证 QQ 账号…").assertIsNotEnabled()
+        compose.onNodeWithText("正在验证账户…").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(2, attempts)
             retry.complete(Unit)
         }
-        compose.onNodeWithText("QQ 验证失败，未提交撤销。").assertIsDisplayed()
+        compose.onNodeWithText("所有者验证失败，未提交撤销。").assertIsDisplayed()
         verify.assertIsEnabled()
         compose.onNodeWithText("取消").performClick()
         compose.waitUntil(5_000) { compose.onNodeWithText("Pixel 9").isDisplayed() }
@@ -297,8 +297,8 @@ class SenderRevocationConfirmationTest {
             }
         )
         compose.onNodeWithContentDescription("撤销Pixel 9").performScrollTo().performClick()
-        compose.onNodeWithText("确认，验证 QQ").performClick()
-        val verify = compose.onNodeWithText("使用 QQ 验证并撤销")
+        compose.onNodeWithText("确认，验证账户").performClick()
+        val verify = compose.onNodeWithText("验证并撤销")
         verify.performClick()
         val warning = compose.onNodeWithTag("owner-proof-warning")
         warning.assertIsDisplayed().assert(
@@ -334,9 +334,9 @@ class SenderRevocationConfirmationTest {
             )
         val text = compose.onNodeWithText(message).assertIsDisplayed()
         val description = compose.onNodeWithText(
-            "你已确认撤销「Pixel 9」。请验证当前登录的 QQ 账号，验证通过后将立即提交撤销。"
+            "你已确认撤销「Pixel 9」。请验证当前登录的账户，验证通过后将立即提交撤销。"
         ).assertIsDisplayed()
-        val verify = compose.onNodeWithText("使用 QQ 验证并撤销")
+        val verify = compose.onNodeWithText("验证并撤销")
             .assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("取消").assertIsDisplayed().assertIsEnabled()
         val bounds = warning.getUnclippedBoundsInRoot()
@@ -387,16 +387,16 @@ class SenderRevocationConfirmationTest {
                 }
             )
             compose.onNodeWithContentDescription("Revoke Pixel 9").performScrollTo().performClick()
-            compose.onNodeWithText("Confirm and verify QQ").performScrollTo().performClick()
-            val verify = compose.onNodeWithText("Verify with QQ and revoke")
+            compose.onNodeWithText("Confirm and verify Account").performScrollTo().performClick()
+            val verify = compose.onNodeWithText("Verify and revoke")
             verify.performScrollTo().performClick()
             assertLargeOwnerProofWarning(
-                "QQ verification failed. Revocation was not submitted."
+                "Owner verification failed. Revocation was not submitted."
             )
             compose.runOnIdle { assertTrue(submissions.isEmpty()) }
             verify.performScrollTo().performClick()
             assertLargeOwnerProofWarning(
-                "Verify with the QQ Account currently signed in. The selected device was not " +
+                "Verify with the Account currently signed in. The selected device was not " +
                     "revoked and your Account has not changed."
             )
             compose.runOnIdle {
@@ -410,7 +410,7 @@ class SenderRevocationConfirmationTest {
 
     private fun assertLargeOwnerProofWarning(message: String) {
         compose.onNodeWithText(
-            "You confirmed revoking “Pixel 9”. Verify the QQ Account currently signed in. " +
+            "You confirmed revoking “Pixel 9”. Verify the Account currently signed in. " +
                 "Successful verification immediately submits the revocation."
         ).performScrollTo().assertIsDisplayed()
         val warning = compose.onNodeWithTag("owner-proof-warning").performScrollTo()
@@ -434,7 +434,7 @@ class SenderRevocationConfirmationTest {
             ContextCompat.getColor(compose.activity, R.color.setup_warning_container),
             image.getPixel(image.width / 2, 2)
         )
-        compose.onNodeWithText("Verify with QQ and revoke")
+        compose.onNodeWithText("Verify and revoke")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("Cancel").performScrollTo().assertIsDisplayed().assertIsEnabled()
     }

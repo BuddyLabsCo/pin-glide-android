@@ -33,6 +33,36 @@ class SenderRevocationTest {
     }
 
     @Test
+    fun challengeForAnotherSenderCannotOpenBrowserOrSubmit() = withFixture {
+        challengeTarget = "another-sender"
+        start()
+        await(RevocationStep.Proof)
+        assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
+        assertEquals(emptyList<String>(), authorizationContexts)
+        assertEquals(emptyList<Pair<String, String>>(), proofs)
+    }
+
+    @Test
+    fun failedFreshInventoryAfterProofPreventsSubmissionWithoutBackgrounding() = withFixture {
+        failInventoryAfterAuthorization = true
+        start()
+        await(RevocationStep.Proof)
+        assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
+        assertEquals(listOf("context-1"), authorizationContexts)
+        assertEquals(emptyList<Pair<String, String>>(), proofs)
+    }
+
+    @Test
+    fun expiredContextWhileWaitingForInventoryCannotSubmit() = withFixture {
+        expireContextDuringInventory = true
+        start()
+        await(RevocationStep.Proof)
+        assertEquals(OwnerProofNotice.Failed, revocation.state.value?.notice)
+        assertEquals(listOf("context-1"), authorizationContexts)
+        assertEquals(emptyList<Pair<String, String>>(), proofs)
+    }
+
+    @Test
     fun retryWithPresentTargetObtainsFreshChallengeAndToken() = withFixture {
         start()
         await(RevocationStep.Unconfirmed)
@@ -252,6 +282,10 @@ class SenderRevocationTest {
             scope,
             Clock.fixed(now, ZoneOffset.UTC)
         )
+        var proofNow = now
+        var challengeTarget = "target"
+        var failInventoryAfterAuthorization = false
+        var expireContextDuringInventory = false
         var targetPresent = true
         var failInventory = false
         var rejectOldManagement = false
@@ -280,6 +314,9 @@ class SenderRevocationTest {
                     inventoryReadStarted.complete(Unit)
                     it.await()
                 }
+                if (authorizationContexts.isNotEmpty() && expireContextDuringInventory) {
+                    proofNow = Instant.parse(expiry)
+                }
                 check(!failInventory)
                 listedCredentials += identity.management.token
                 listOf(
@@ -304,6 +341,7 @@ class SenderRevocationTest {
                     retryAuthorizationStarted.complete(Unit)
                     resumeRetryAuthorization.await()
                 }
+                if (failInventoryAfterAuthorization) failInventory = true
                 "token-${challenge.contextId}"
             },
             { identity, target, proof ->
@@ -333,9 +371,11 @@ class SenderRevocationTest {
                     "https://id.example",
                     expiry,
                     "nonce",
-                    purpose = IdentityPurpose.OwnerAuthentication
+                    purpose = IdentityPurpose.OwnerAuthentication,
+                    senderId = challengeTarget
                 )
-            }
+            },
+            now = { proofNow }
         )
 
         suspend fun start() {
