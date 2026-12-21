@@ -182,8 +182,23 @@ val prepareHttpTemplates = tasks.register("prepareHttpTemplates") {
         }
         val output = httpTemplates.get().file("infrastructure/ApiClient.kt.mustache").asFile
         output.parentFile.mkdirs()
+        // Service request schemas omit optional, non-nullable properties.
+        val requestEncoding = "Serializer.kotlinxSerializationJson.encodeToString(content)"
+        val requestMarker = "val EMPTY_REQUEST:"
+        check(requestEncoding in template && requestMarker in template)
+        val requestJson = """
+            @PublishedApi
+            internal val serviceRequestJson by lazy {
+                kotlinx.serialization.json.Json(Serializer.kotlinxSerializationJson) {
+                    explicitNulls = false
+                }
+            }
+
+        """.trimIndent()
         output.writeText(
-            file("config/codegen/http-api-client-header.mustache").readText() + template
+            file("config/codegen/http-api-client-header.mustache").readText() +
+                template.replace(requestEncoding, "serviceRequestJson.encodeToString(content)")
+                    .replace(requestMarker, "$requestJson\n$requestMarker")
         )
     }
 }
@@ -225,6 +240,19 @@ val generateServiceHttp = tasks.register<JavaExec>("generateServiceHttp") {
                 "HTTP generation produced missing/empty source: $source"
             }
         }
+        val webhook = output.get().asFile.resolve(
+            "src/main/kotlin/com/buddylabs/pinglide/generated/http/model/CasdoorWebhookRecord.kt"
+        )
+        // shortcut: Kotlin generator duplicates the map constructor; remove after its template fix.
+        val record = webhook.readText()
+        val duplicateConstructor = ") : kotlin.collections.HashMap<String, kotlin.Any>()() {"
+        check(duplicateConstructor in record)
+        webhook.writeText(
+            record.replace(
+                duplicateConstructor,
+                ") : kotlin.collections.HashMap<String, kotlin.Any>() {"
+            )
+        )
     }
 }
 

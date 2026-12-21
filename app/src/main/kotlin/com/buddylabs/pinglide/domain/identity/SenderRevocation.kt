@@ -12,7 +12,11 @@ import kotlinx.coroutines.withTimeout
 enum class RevocationReply { Revoked, CurrentSenderRevoked, WrongAccount, ProofFailed, Unconfirmed }
 
 fun interface SenderRevocationService {
-    suspend fun revoke(identity: SenderIdentity, senderId: String, code: String): RevocationReply
+    suspend fun revoke(
+        identity: SenderIdentity,
+        senderId: String,
+        proof: OwnerProof
+    ): RevocationReply
 }
 
 enum class RevocationStep {
@@ -27,6 +31,10 @@ enum class RevocationStep {
 
 enum class OwnerProofNotice { None, Cancelled, Failed, WrongAccount }
 
+fun interface OwnerChallengeProvider {
+    suspend fun challenge(identity: SenderIdentity, senderId: String): IdentityChallenge
+}
+
 data class SenderRevocationState(
     val selection: SenderSelection,
     val step: RevocationStep = RevocationStep.Confirmation,
@@ -37,14 +45,14 @@ class SenderRevocation(
     private val store: IdentityStore,
     private val inventory: AccountSenders,
     private val renewal: CredentialRenewal,
-    private val authorization: QqAuthorization,
+    private val authorization: ChallengeAuthorization,
     private val service: SenderRevocationService,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val ownerChallenges: OwnerChallengeProvider
 ) {
     private val mutableState = MutableStateFlow<SenderRevocationState?>(null)
     val state = mutableState.asStateFlow()
     private var request: Job? = null
-    private var proofCode: String? = null
 
     init {
         scope.launch {
@@ -90,30 +98,24 @@ class SenderRevocation(
 
     private suspend fun verifyAndSubmit(selection: SenderSelection) {
         try {
-            val snapshot = withTimeout(30_000) { renewal.authorize(CredentialAccess.Management) }
-            val identity = checkNotNull(snapshot.identity)
-            check(identity.accountId == selection.owner.accountId)
-            check(identity.senderId == selection.owner.senderId)
-            if (!isCurrent(selection)) return
-            val code = authorization.authorize()
-            if (!isCurrent(selection)) return
-            require(code.isNotBlank() && code.length <= 512)
-            val current = store.read()
-            check(current.generation == snapshot.generation)
-            check(current.identity?.management?.token == identity.management.token)
-            check(current.refreshState == RefreshState.Active)
-            check(!renewal.isRegistrationClosed(identity))
-            synchronized(this) {
-                if (!transition(selection, RevocationStep.Submitting)) return
-                proofCode = code
+            val (snapshot, challenge) = withTimeout(30_000) {
+                renewal.withAccess(CredentialAccess.Management) { identity ->
+                    val authority = store.read()
+                    checkOwner(selection, authority, identity)
+                    authority to ownerChallenges.challenge(identity, selection.senderId)
+                }
             }
-            val reply = withTimeout(30_000) { service.revoke(identity, selection.senderId, code) }
-            acceptReply(selection, identity, reply)
+            val identity = checkNotNull(snapshot.identity)
+            checkChallengeAuthority(selection, snapshot, identity)
+            require(challenge.fresh && challenge.contextId.isNotBlank())
+            val idToken = authorization.authorize(challenge)
+            require(idToken.isNotBlank() && idToken.length <= 65_536)
+            submitAuthenticated(selection, snapshot, OwnerProof(challenge.contextId, idToken))
         } catch (_: TimeoutCancellationException) {
             failed(selection)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: QqAuthorizationException) {
+        } catch (failure: IdentityAuthorizationException) {
             proofFailed(
                 selection,
                 if (failure.cancelled) OwnerProofNotice.Cancelled else OwnerProofNotice.Failed
@@ -123,16 +125,76 @@ class SenderRevocation(
         }
     }
 
+    private suspend fun submitAuthenticated(
+        selection: SenderSelection,
+        authorized: IdentitySnapshot,
+        proof: OwnerProof
+    ) {
+        val read = withTimeout(30_000) { inventory.awaitCurrentRead(selection) }
+            ?: error("Sender inventory unavailable")
+        val current = store.read()
+        val absent = checkNotNull(read.senders).none { it.senderId == selection.senderId }
+        val identity = if (absent) {
+            checkNotNull(current.identity)
+        } else {
+            check(current.generation == authorized.generation)
+            checkNotNull(authorized.identity)
+        }
+        checkOwner(selection, current, identity)
+        synchronized(this) {
+            if (!isCurrent(selection)) return
+            check(inventory.isCurrentRead(selection, read, current))
+            if (!absent && state.value?.step != RevocationStep.Retrying &&
+                !transition(selection, RevocationStep.Submitting)
+            ) {
+                return
+            }
+        }
+        if (absent) {
+            complete(selection, identity)
+            return
+        }
+        val reply = withTimeout(30_000) {
+            service.revoke(identity, selection.senderId, proof)
+        }
+        acceptReply(selection, identity, reply)
+    }
+
+    private suspend fun checkChallengeAuthority(
+        selection: SenderSelection,
+        authorized: IdentitySnapshot,
+        identity: SenderIdentity
+    ) {
+        val current = store.read()
+        check(current.generation == authorized.generation)
+        checkOwner(selection, current, identity)
+    }
+
+    private fun checkOwner(
+        selection: SenderSelection,
+        snapshot: IdentitySnapshot,
+        identity: SenderIdentity
+    ) {
+        check(isCurrent(selection))
+        check(inventory.state.value.selection === selection)
+        check(identity.accountId == selection.owner.accountId)
+        check(identity.senderId == selection.owner.senderId)
+        val current = checkNotNull(snapshot.identity)
+        check(current.accountId == identity.accountId && current.senderId == identity.senderId)
+        check(current.management.token == identity.management.token)
+        check(snapshot.refreshState == RefreshState.Active)
+        check(!renewal.isRegistrationClosed(identity))
+    }
+
     @Synchronized
     fun retry(expected: SenderRevocationState) {
         if (state.value !== expected || expected.step != RevocationStep.Unconfirmed) return
-        val code = proofCode ?: return
         if (!transition(expected.selection, RevocationStep.Retrying)) return
         renewal.retrySelfRevocation(expected.selection)
-        request = scope.launch { retryAndSubmit(expected.selection, code) }
+        request = scope.launch { retryAndSubmit(expected.selection) }
     }
 
-    private suspend fun retryAndSubmit(selection: SenderSelection, code: String) {
+    private suspend fun retryAndSubmit(selection: SenderSelection) {
         try {
             val read = withTimeout(30_000) { inventory.reload(selection) }
             if (!isCurrent(selection)) return
@@ -150,9 +212,7 @@ class SenderRevocation(
             if (checkNotNull(read.senders).none { it.senderId == selection.senderId }) {
                 complete(selection, identity)
             } else {
-                val reply =
-                    withTimeout(30_000) { service.revoke(identity, selection.senderId, code) }
-                acceptReply(selection, identity, reply)
+                verifyAndSubmit(selection)
             }
         } catch (_: TimeoutCancellationException) {
             transition(selection, RevocationStep.Unconfirmed)
@@ -170,12 +230,6 @@ class SenderRevocation(
     ) {
         if (!isCurrent(selection)) return
         val retrying = state.value?.step == RevocationStep.Retrying
-        if (retrying &&
-            (reply == RevocationReply.WrongAccount || reply == RevocationReply.ProofFailed)
-        ) {
-            transition(selection, RevocationStep.Unconfirmed)
-            return
-        }
         when (reply) {
             RevocationReply.Revoked -> complete(selection, identity)
 
@@ -212,7 +266,6 @@ class SenderRevocation(
         } else {
             synchronized(this) {
                 if (!transition(selection, RevocationStep.Revoked)) return
-                proofCode = null
                 inventory.refresh()
             }
         }
@@ -221,7 +274,7 @@ class SenderRevocation(
     @Synchronized
     private fun failed(selection: SenderSelection) {
         if (!isCurrent(selection)) return
-        if (state.value?.step == RevocationStep.Submitting) {
+        if (state.value?.step in setOf(RevocationStep.Submitting, RevocationStep.Retrying)) {
             transition(selection, RevocationStep.Unconfirmed)
         } else {
             proofFailed(selection, OwnerProofNotice.Failed)
@@ -231,8 +284,11 @@ class SenderRevocation(
     @Synchronized
     private fun proofFailed(selection: SenderSelection, notice: OwnerProofNotice) {
         if (!isCurrent(selection)) return
-        proofCode = null
-        mutableState.value = SenderRevocationState(selection, RevocationStep.Proof, notice)
+        if (state.value?.step == RevocationStep.Retrying) {
+            transition(selection, RevocationStep.Unconfirmed)
+        } else {
+            mutableState.value = SenderRevocationState(selection, RevocationStep.Proof, notice)
+        }
     }
 
     @Synchronized
@@ -268,7 +324,6 @@ class SenderRevocation(
     private fun clear() {
         state.value?.selection?.let(renewal::finishSelfRevocation)
         mutableState.value = null
-        proofCode = null
         request?.cancel()
         request = null
         inventory.clearSelection()

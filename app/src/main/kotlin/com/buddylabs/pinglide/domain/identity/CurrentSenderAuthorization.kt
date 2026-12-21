@@ -11,7 +11,7 @@ class CurrentSenderAuthorization(
     suspend fun check() {
         if (!gate.tryLock()) return
         try {
-            renewal.withAccess(CredentialAccess.Upload, service::check)
+            renewal.withAccess(CredentialAccess.Management, service::check)
         } catch (_: AccessExpiredException) {
             return
         } catch (_: AuthorizationException) {

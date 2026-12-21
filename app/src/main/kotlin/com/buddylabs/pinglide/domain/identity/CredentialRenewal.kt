@@ -95,7 +95,8 @@ class CredentialRenewal(
     suspend fun rejectAccess(
         identity: SenderIdentity,
         failure: RefreshState,
-        session: Long = sessionGeneration
+        session: Long = sessionGeneration,
+        expectedGeneration: Long? = null
     ) {
         withContext(NonCancellable) {
             gate.withLock {
@@ -103,6 +104,11 @@ class CredentialRenewal(
                 retainRevocation(identity, failure, session = session)
                 val current = store.read()
                 if (!isSessionCurrent(session)) return@withLock
+                if (expectedGeneration != null &&
+                    (current.generation != expectedGeneration || current.renewal != null)
+                ) {
+                    return@withLock
+                }
                 if (current.identity?.accountId != identity.accountId ||
                     current.identity.senderId != identity.senderId
                 ) {
@@ -136,7 +142,17 @@ class CredentialRenewal(
         } catch (_: AccessExpiredException) {
             requireSession(session)
             val renewed = authorize(access, authorized.generation)
-            execute(renewed, session, work)
+            try {
+                execute(renewed, session, work)
+            } catch (failure: AccessExpiredException) {
+                rejectAccess(
+                    checkNotNull(renewed.identity),
+                    RefreshState.LoginRequired,
+                    session,
+                    expectedGeneration = renewed.generation
+                )
+                throw failure
+            }
         }
     }
 

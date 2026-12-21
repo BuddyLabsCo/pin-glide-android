@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 data class AccountSender(val senderId: String, val deviceName: String)
@@ -186,15 +187,49 @@ class AccountSenders(
     suspend fun reconciled(selection: SenderSelection): SenderInventoryState? {
         val authority = currentAuthority() ?: return null
         return synchronized(this) {
-            val current = state.value
-            val owner = current.owner ?: return null
-            current.takeIf {
-                current.selection === selection && generation > selection.readGeneration &&
-                    current.canSelect && matches(owner, authority) &&
-                    owner.accountId == selection.owner.accountId &&
-                    owner.senderId == selection.owner.senderId &&
-                    owner.session == selection.owner.session
+            matchingRead(selection, authority)?.takeIf { generation > selection.readGeneration }
+        }
+    }
+
+    internal suspend fun awaitCurrentRead(selection: SenderSelection): SenderInventoryState? {
+        while (true) {
+            val authority = currentAuthority() ?: return null
+            val observed = synchronized(this) {
+                val current = state.value
+                if (!opened || current.selection !== selection ||
+                    !renewal.isSessionCurrent(selection.owner.session)
+                ) {
+                    return null
+                }
+                if (!backgrounded) {
+                    if (current.failed) return null
+                    matchingRead(selection, authority)?.let { return it }
+                    if (!current.loading) refresh()
+                }
+                current
             }
+            state.first { it !== observed }
+        }
+    }
+
+    @Synchronized
+    internal fun isCurrentRead(
+        selection: SenderSelection,
+        read: SenderInventoryState,
+        authority: IdentitySnapshot
+    ): Boolean = matchingRead(selection, authority) === read
+
+    private fun matchingRead(
+        selection: SenderSelection,
+        authority: IdentitySnapshot
+    ): SenderInventoryState? {
+        val current = state.value
+        val owner = current.owner ?: return null
+        return current.takeIf {
+            opened && !backgrounded && current.selection === selection && current.canSelect &&
+                matches(owner, authority) && owner.accountId == selection.owner.accountId &&
+                owner.senderId == selection.owner.senderId &&
+                owner.session == selection.owner.session
         }
     }
 

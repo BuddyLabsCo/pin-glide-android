@@ -2,9 +2,6 @@ package com.buddylabs.pinglide.data.bailian
 
 import com.buddylabs.pinglide.generated.http.model.ModelConfiguration
 import com.buddylabs.pinglide.generated.http.model.ModelCredential
-import com.buddylabs.pinglide.generated.http.model.ModelOTPField
-import com.buddylabs.pinglide.generated.http.model.ModelOTPSchema
-import com.buddylabs.pinglide.generated.http.model.ModelResponseFormat
 import java.time.Instant
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -12,21 +9,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 internal fun ModelCredential.validate(now: Instant) {
     require(credential.apiKey.isNotBlank())
     require(Instant.parse(credential.expiresAt).minusSeconds(30).isAfter(now))
-    require(configuration.provider == ModelConfiguration.Provider.bailian)
-    require(configuration.region == ModelConfiguration.Region.cnMinusBeijing)
+    require(configuration.provider == "bailian")
+    require(configuration.region == "cn-beijing")
     configuration.endpoint()
-    val inference = configuration.inference
-    require(inference.model.isNotBlank() && !inference.enableThinking)
-    val format = inference.responseFormat
-    require(format.type == ModelResponseFormat.Type.json_schema)
-    require(format.jsonSchema.name.isNotBlank() && format.jsonSchema.strict)
-    val schema = format.jsonSchema.schema
-    require(schema.type == ModelOTPSchema.Type.`object` && !schema.additionalProperties)
-    require(schema.required == listOf("otp"))
-    require(
-        schema.properties.otp.type?.toSet() ==
-            setOf(ModelOTPField.Type.string, ModelOTPField.Type.`null`)
-    )
+    require(configuration.model.isNotBlank())
 }
 
 internal fun ModelConfiguration.endpoint(): HttpUrl {

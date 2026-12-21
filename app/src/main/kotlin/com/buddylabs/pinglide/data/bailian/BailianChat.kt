@@ -13,7 +13,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -24,6 +23,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+
+private val otpResponseFormat = Json.parseToJsonElement(
+    """{"type":"json_schema","json_schema":{"name":"otp_response","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["otp"],"properties":{"otp":{"type":["string","null"]}}}}}"""
+)
 
 class BailianChat(client: Call.Factory) {
     private val client = identityCalls(client)
@@ -61,31 +64,30 @@ class BailianChat(client: Call.Factory) {
         }
     }
 
-    private fun payload(value: ModelCredential, smsText: String): String {
-        val inference = Json.encodeToJsonElement(value.configuration.inference).jsonObject
-        return Json.encodeToString(
-            buildJsonObject {
-                inference.forEach { (name, setting) -> put(name, setting) }
-                put(
-                    "messages",
-                    buildJsonArray {
-                        add(
-                            buildJsonObject {
-                                put("role", "system")
-                                put("content", prompt)
-                            }
-                        )
-                        add(
-                            buildJsonObject {
-                                put("role", "user")
-                                put("content", smsText)
-                            }
-                        )
-                    }
-                )
-            }
-        )
-    }
+    private fun payload(value: ModelCredential, smsText: String): String = Json.encodeToString(
+        buildJsonObject {
+            put("model", value.configuration.model)
+            put("enable_thinking", false)
+            put("response_format", otpResponseFormat)
+            put(
+                "messages",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("role", "system")
+                            put("content", prompt)
+                        }
+                    )
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put("content", smsText)
+                        }
+                    )
+                }
+            )
+        }
+    )
 
     private suspend fun await(call: Call): Response = suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { call.cancel() }

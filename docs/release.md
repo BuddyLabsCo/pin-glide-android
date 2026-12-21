@@ -144,8 +144,7 @@ Use `gradlew.bat` in PowerShell or `bash ./gradlew` on Linux/macOS.
 Authenticate GitHub CLI with read access to the service repository, locally through
 `gh auth login` or through a protected `GH_TOKEN` in CI. The existing build downloads
 `openapi.yaml` and `asyncapi.yaml` from the fixed release in
-`config/codegen/service-contracts.json` (currently
-`BuddyLabsCo/pin-glide-service`, `v1.0.2`). It generates and compiles the HTTP client
+`config/codegen/service-contracts.json`. It generates and compiles the HTTP client
 and WSS models under `build/`; do not copy contracts or generated code into source.
 `npmCi` installs the locked generator dependencies automatically.
 

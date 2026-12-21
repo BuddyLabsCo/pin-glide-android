@@ -1,6 +1,6 @@
 {
   "repository": "BuddyLabsCo/pin-glide-service",
-  "releaseTag": "v1.0.2",
+  "releaseTag": "v1.0.3",
   "openapi": "openapi.yaml",
   "asyncapi": "asyncapi.yaml"
 }

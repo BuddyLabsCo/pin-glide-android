@@ -6,6 +6,7 @@ import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import com.buddylabs.pinglide.domain.pairing.PairingEvent
 import com.buddylabs.pinglide.generated.wss.PairingRelayIn
 import com.buddylabs.pinglide.generated.wss.PairingRelayOut
+import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -32,12 +33,12 @@ internal class PairingChannel(
     override val events = queue.receiveAsFlow()
     private val json = Json { ignoreUnknownKeys = true }
     private val socket = client.newWebSocket(
-        Request.Builder().url("$baseUrl/v1/pairing-sessions/$sessionId/events")
+        Request.Builder().url("$baseUrl/v2/pairing-sessions/$sessionId/events")
             .header("Authorization", "Bearer $token")
-            .header("Sec-WebSocket-Protocol", "pin-glide.v1").build(),
+            .header("Sec-WebSocket-Protocol", "pin-glide.v2").build(),
         object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (response.header("Sec-WebSocket-Protocol") != "pin-glide.v1") {
+                if (response.header("Sec-WebSocket-Protocol") != "pin-glide.v2") {
                     webSocket.close(1002, null)
                     queue.close(PairingEntryException(PairingEntryProblem.Unavailable))
                 }
@@ -74,6 +75,8 @@ internal class PairingChannel(
                         rejectSessionResponse(response.code, response.body.string())
                     }
                     PairingEntryException(PairingEntryProblem.Unavailable)
+                } catch (_: IOException) {
+                    PairingEntryException(PairingEntryProblem.Unavailable)
                 } catch (rejected: Exception) {
                     rejected
                 } finally {
@@ -90,7 +93,7 @@ internal class PairingChannel(
                 Base64.getEncoder().encodeToString(payload),
                 sessionId,
                 "pairing_relay",
-                1
+                2
             )
         if (!socket.send(json.encodeToString(relay))) {
             throw PairingEntryException(PairingEntryProblem.Unavailable)
@@ -102,7 +105,7 @@ internal class PairingChannel(
             require(text.length <= 65536)
             val envelope = json.parseToJsonElement(text).jsonObject
             val version = envelope.getValue("version").jsonPrimitive
-            require(!version.isString && version.intOrNull == 1)
+            require(!version.isString && version.intOrNull == 2)
             if (envelope["type"]?.jsonPrimitive?.content != "pairing_relay") {
                 return PairingEvent.State(checkNotNull(decodeSessionEvent(text, sessionId)))
             }
