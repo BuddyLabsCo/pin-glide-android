@@ -70,9 +70,7 @@ fun SetupNavigation(
         loginState == LoginState.Welcome
     )
     val leaveLogin = {
-        if (loginState in
-            setOf(LoginState.Loading, LoginState.Error, LoginState.RestorationError)
-        ) {
+        if (loginState == LoginState.Loading) {
             onCancelLogin()
         } else {
             onBackground()

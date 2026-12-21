@@ -150,13 +150,7 @@ class ExplicitLogin(
         result: LoginState
     ) = withContext(NonCancellable) {
         try {
-            renewal.reconcileAcceptedLogin(expectedSession, current)
-            if (attempt !== current) return@withContext
-            val latest = try {
-                store.read()
-            } catch (_: IdentityStorageException) {
-                null
-            }
+            val latest = readForLoginCompletion(current)
             if (attempt !== current) return@withContext
             if (latest != null) snapshot = latest
             mutableState.value = when {
@@ -166,7 +160,7 @@ class ExplicitLogin(
                     (latest == null || latest.generation == original.generation) ->
                     if (latest == null) LoginState.StorageError else result
 
-                else -> settledState(latest)
+                else -> settledState(latest, authorizationState.value)
             }
         } finally {
             renewal.loginAttempts.finish(current)
@@ -174,20 +168,43 @@ class ExplicitLogin(
         }
     }
 
-    private fun settledState(latest: IdentitySnapshot?): LoginState =
-        when (authorizationState.value) {
-            AuthorizationState.RegistrationRevoked -> LoginState.Revoked
-
-            AuthorizationState.RegistrationClosed -> LoginState.Welcome
-
-            AuthorizationState.LoggedOut -> if (latest?.refreshState?.closesRegistration == true) {
-                latest.loginState()
-            } else {
-                LoginState.Welcome
+    private suspend fun readForLoginCompletion(current: LoginAttempt): IdentitySnapshot? {
+        while (true) {
+            renewal.reconcileAcceptedLogin()
+            if (attempt !== current) return null
+            val session = renewal.sessionGeneration
+            val authorization = authorizationState.value
+            val logout = logoutState.value
+            val latest = try {
+                store.read()
+            } catch (_: IdentityStorageException) {
+                null
             }
-
-            else -> latest?.loginState() ?: LoginState.StorageError
+            if (attempt !== current) return null
+            if (session == renewal.sessionGeneration && authorization == authorizationState.value &&
+                logout == logoutState.value && renewal.loginAttempts.acceptedLogin() == null
+            ) {
+                return latest
+            }
         }
+    }
+
+    private fun settledState(
+        latest: IdentitySnapshot?,
+        authorization: AuthorizationState
+    ): LoginState = when (authorization) {
+        AuthorizationState.RegistrationRevoked -> LoginState.Revoked
+
+        AuthorizationState.RegistrationClosed -> LoginState.Welcome
+
+        AuthorizationState.LoggedOut -> if (latest?.refreshState?.closesRegistration == true) {
+            latest.loginState()
+        } else {
+            LoginState.Welcome
+        }
+
+        else -> latest?.loginState() ?: LoginState.StorageError
+    }
 
     fun cancel() {
         val current = attempt

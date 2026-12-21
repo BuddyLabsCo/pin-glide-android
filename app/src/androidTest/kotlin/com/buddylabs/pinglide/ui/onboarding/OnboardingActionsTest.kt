@@ -1,5 +1,7 @@
 package com.buddylabs.pinglide.ui.onboarding
 
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -8,22 +10,26 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.LoginState
+import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class OnboardingActionsTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun tappingQqSignInRequestsLogin() {
@@ -48,58 +54,74 @@ class OnboardingActionsTest {
     }
 
     @Test
-    fun qqSignInFailureShowsOneBackActionAndRoutesRetryAndBack() {
+    fun qqSignInFailureOffersOnlyRetry() = assertLoginFailure(LoginState.Error, AppLanguage.English)
+
+    @Test
+    fun restorationFailureOffersOnlyRetry() =
+        assertLoginFailure(LoginState.RestorationError, AppLanguage.SimplifiedChinese)
+
+    private fun assertLoginFailure(state: LoginState, language: AppLanguage) {
         var loginRequests = 0
-        var cancellations = 0
+        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
-            PinGlideTheme {
-                QqLoginScreen(
-                    state = LoginState.Error,
-                    onLogin = { loginRequests++ },
-                    onCancel = { cancellations++ },
-                    onRetryStorage = { error("QQ sign-in failure cannot retry storage") },
-                    onBack = { error("QQ sign-in failure must return to QQ sign-in") }
-                )
+            LocalizedContent(language) {
+                PinGlideTheme {
+                    QqLoginScreen(
+                        state = state,
+                        onLogin = { loginRequests++ },
+                        onCancel = { error("Authentication failure cannot cancel") },
+                        onRetryStorage = { error("QQ sign-in failure cannot retry storage") },
+                        onBack = { error("Authentication failure has no Back action") }
+                    )
+                }
             }
         }
 
-        compose.onNodeWithText(text(R.string.setup_qq_error_title)).assertExists()
-        compose.onNodeWithText(text(R.string.setup_qq_error_description)).assertExists()
-        compose.onNodeWithText(text(R.string.setup_title)).assertDoesNotExist()
-        val backLabel = text(R.string.setup_back)
-        compose.onAllNodes(
-            hasClickAction() and (hasText(backLabel) or hasContentDescription(backLabel))
-        ).assertCountEquals(1)
-        compose.onNodeWithText(backLabel).performTouchInput { click() }
-        compose.runOnIdle {
-            assertEquals(1, cancellations)
-            assertEquals(0, loginRequests)
+        val chinese = language == AppLanguage.SimplifiedChinese
+        val title = if (chinese) "登录失败" else "Sign-in failed"
+        val description = if (chinese) {
+            "暂时无法完成登录，请重新登录。"
+        } else {
+            "Could not complete sign-in right now. Please sign in again."
         }
-        compose.onNodeWithText(text(R.string.setup_qq_retry)).performTouchInput { click() }
-        compose.runOnIdle {
-            assertEquals(1, cancellations)
-            assertEquals(1, loginRequests)
+        val back = if (chinese) "返回" else "Back"
+        val retry = if (chinese) "重新登录" else "Sign in again"
+        compose.onNodeWithText(title).assertExists()
+        compose.onNodeWithText(description).assertExists()
+        compose.onNodeWithText(if (chinese) "完成准备" else "Complete setup").assertExists()
+        compose.onNodeWithText(back).assertDoesNotExist()
+        compose.onNodeWithContentDescription(back).assertDoesNotExist()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(1)
+        captureSettledUiEvidence("setup-login-${state.name.lowercase()}.png", compose.onRoot())
+        compose.onNodeWithText(retry).performScrollTo().performTouchInput {
+            click()
         }
+        compose.runOnIdle { assertEquals(1, loginRequests) }
     }
 
     @Test
-    fun restorationFailureOffersOnlyRetryAndBack() {
+    fun storageFailureOffersStorageRetryAndBack() {
         var retries = 0
         var backs = 0
         compose.setContent {
             PinGlideTheme {
                 QqLoginScreen(
-                    state = LoginState.RestorationError,
-                    onLogin = { retries++ },
+                    state = LoginState.StorageError,
+                    onLogin = { error("Unexpected sign-in") },
                     onCancel = { error("Unexpected cancellation") },
-                    onRetryStorage = { error("Unexpected storage retry") },
+                    onRetryStorage = { retries++ },
                     onBack = { backs++ }
                 )
             }
         }
-        compose.onNodeWithText(text(R.string.account_restore_error)).assertExists()
+        compose.onNodeWithText(text(R.string.setup_identity_unavailable_title)).assertExists()
+        compose.onNodeWithText(text(R.string.setup_identity_unavailable_description)).assertExists()
         compose.onAllNodes(hasClickAction()).assertCountEquals(2)
-        compose.onNodeWithText(text(R.string.setup_qq_retry)).performTouchInput { click() }
+        compose.onNodeWithText(
+            text(R.string.setup_check_again)
+        ).performScrollTo().performTouchInput {
+            click()
+        }
         compose.onNodeWithContentDescription(text(R.string.setup_back)).performTouchInput {
             click()
         }

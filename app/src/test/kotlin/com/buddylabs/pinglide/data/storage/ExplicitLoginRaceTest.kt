@@ -14,6 +14,7 @@ import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.SenderContext
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,27 +47,11 @@ class ExplicitLoginRaceTest {
 
     private fun cancelAfterAccept(cancelJob: Boolean, logoutWins: Boolean) = runBlocking {
         withTimeout(5_000) {
-            assertTrue(store.accept(0, old, LoginAttempt()))
-            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
-            renewal.logout(store).await()
+            val renewal = loggedOutRenewal(this)
             val committed = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            val pausedStore = object : IdentityStore by store {
-                override suspend fun accept(
-                    expectedGeneration: Long,
-                    identity: SenderIdentity,
-                    attempt: LoginAttempt
-                ): Boolean {
-                    val accepted = store.accept(expectedGeneration, identity, attempt)
-                    if (accepted) {
-                        committed.complete(Unit)
-                        release.await()
-                    }
-                    return accepted
-                }
-            }
-            val login = login(pausedStore, renewal) { _, _, _ -> renewed }
-            login.beginRegistration()
+            val pausedStore = pauseAfterAccept(committed, release)
+            val login = preparedLogin(pausedStore, renewal) { _, _, _ -> renewed }
             val request = async { login.login() }
             committed.await()
             assertEquals("renewed-management", reopened().read().identity?.management?.token)
@@ -77,19 +62,42 @@ class ExplicitLoginRaceTest {
             release.complete(Unit)
             request.join()
 
-            val snapshot = reopened().read()
             if (logoutWins) {
+                val snapshot = reopened().read()
                 assertEquals(RefreshState.LoggedOut, snapshot.refreshState)
                 assertNull(snapshot.identity)
                 assertEquals(SenderContext("account", "sender"), snapshot.restoration)
                 assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
                 assertEquals(LoginState.Welcome, login.state.value)
             } else {
-                assertEquals(RefreshState.Active, snapshot.refreshState)
-                assertEquals("renewed-management", snapshot.identity?.management?.token)
-                assertEquals(AuthorizationState.Ready, renewal.state.value)
-                assertEquals(LoginState.FirstDevice, login.state.value)
+                assertReadySession(renewal, login)
             }
+        }
+    }
+
+    @Test
+    fun supersessionAfterCommitReconcilesAcceptedSessionBeforeEitherScreenSettles() = runBlocking {
+        withTimeout(5_000) {
+            val renewal = loggedOutRenewal(this)
+            val committed = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val pausedStore = pauseAfterAccept(committed, release)
+            val first = preparedLogin(pausedStore, renewal) { _, _, _ -> renewed }
+            var secondCalls = 0
+            val second = preparedLogin(store, renewal) { _, _, _ ->
+                secondCalls++
+                old
+            }
+            val request = async { first.login() }
+            committed.await()
+            second.login()
+            assertEquals(0, secondCalls)
+            assertReadySession(renewal, second)
+            assertEquals(LoginState.Loading, first.state.value)
+            release.complete(Unit)
+            request.await()
+
+            assertReadySession(renewal, first, second)
         }
     }
 
@@ -104,20 +112,11 @@ class ExplicitLoginRaceTest {
 
     private fun supersededDuringRead(readToPause: Int) = runBlocking {
         withTimeout(5_000) {
-            assertTrue(store.accept(0, old, LoginAttempt()))
-            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
-            renewal.logout(store).await()
+            val renewal = loggedOutRenewal(this)
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             var reads = 0
-            val pausedStore = object : IdentityStore by store {
-                override suspend fun read() = store.read().also {
-                    if (++reads == readToPause) {
-                        entered.complete(Unit)
-                        release.await()
-                    }
-                }
-            }
+            val pausedStore = pauseRead(entered, release) { ++reads == readToPause }
             var serviceCalls = 0
             var authorizations = 0
             var completions = 0
@@ -136,9 +135,8 @@ class ExplicitLoginRaceTest {
                 renewal,
                 { "Phone" }
             )
-            val second = login(store, renewal) { _, _, _ -> renewed }
             first.beginRegistration()
-            second.beginRegistration()
+            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
             val request = async { first.login() }
             entered.await()
             second.login()
@@ -148,55 +146,97 @@ class ExplicitLoginRaceTest {
             assertEquals(if (readToPause == 1) 0 else 1, serviceCalls)
             assertEquals(if (readToPause == 3) 1 else 0, authorizations)
             assertEquals(0, completions)
-            assertEquals("renewed-management", reopened().read().identity?.management?.token)
-            assertEquals(LoginState.FirstDevice, first.state.value)
-            assertEquals(LoginState.FirstDevice, second.state.value)
+            assertReadySession(renewal, first, second)
         }
     }
 
     @Test
-    fun staleRevocationResponseCannotCloseNewerSession() = runBlocking {
+    fun supersessionDuringFinalReadUsesCurrentSessionSnapshot() = runBlocking {
         withTimeout(5_000) {
-            assertTrue(store.accept(0, old, LoginAttempt()))
-            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
-            renewal.logout(store).await()
+            val renewal = loggedOutRenewal(this)
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            val first = login(store, renewal) { _, _, _ ->
-                entered.complete(Unit)
-                release.await()
-                throw LoginServiceException(LoginFailure.RegistrationRevoked)
+            var pauseNextRead = false
+            val pausedStore = pauseRead(entered, release) { pauseNextRead }
+            val first = preparedLogin(pausedStore, renewal) { _, _, _ ->
+                pauseNextRead = true
+                throw LoginServiceException(LoginFailure.SenderUnavailable)
             }
-            val second = login(store, renewal) { _, _, _ -> renewed }
-            first.beginRegistration()
-            second.beginRegistration()
+            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
             val request = async { first.login() }
             entered.await()
             second.login()
             release.complete(Unit)
             request.await()
 
-            val snapshot = reopened().read()
-            assertEquals(RefreshState.Active, snapshot.refreshState)
-            assertEquals("renewed-management", snapshot.identity?.management?.token)
-            assertTrue(snapshot.closedSenderIds.isEmpty())
-            assertEquals(LoginState.FirstDevice, first.state.value)
-            assertEquals(LoginState.FirstDevice, second.state.value)
+            assertReadySession(renewal, first, second)
+        }
+    }
+
+    @Test
+    fun newerDurableCommitDuringFinalReadIsReconciledBeforePublication() = runBlocking {
+        withTimeout(5_000) {
+            val renewal = loggedOutRenewal(this)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val committed = CompletableDeferred<Unit>()
+            val releaseCommit = CompletableDeferred<Unit>()
+            var pauseNextRead = false
+            val pausedStore = pauseRead(entered, release) { pauseNextRead }
+            val first = preparedLogin(pausedStore, renewal) { _, _, _ ->
+                pauseNextRead = true
+                throw LoginServiceException(LoginFailure.SenderUnavailable)
+            }
+            val second =
+                preparedLogin(pauseAfterAccept(committed, releaseCommit), renewal) { _, _, _ ->
+                    renewed
+                }
+            val firstRequest = async { first.login() }
+            entered.await()
+            val secondRequest = async { second.login() }
+            committed.await()
+            release.complete(Unit)
+            firstRequest.await()
+            assertReadySession(renewal, first)
+            assertEquals(LoginState.Loading, second.state.value)
+            releaseCommit.complete(Unit)
+            secondRequest.await()
+            assertReadySession(renewal, first, second)
+        }
+    }
+
+    @Test
+    fun staleRevocationResponseCannotCloseNewerSession() = runBlocking {
+        withTimeout(5_000) {
+            val renewal = loggedOutRenewal(this)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val first = preparedLogin(store, renewal) { _, _, _ ->
+                entered.complete(Unit)
+                release.await()
+                throw LoginServiceException(LoginFailure.RegistrationRevoked)
+            }
+            val second = preparedLogin(store, renewal) { _, _, _ -> renewed }
+            val request = async { first.login() }
+            entered.await()
+            second.login()
+            release.complete(Unit)
+            request.await()
+
+            assertReadySession(renewal, first, second)
         }
     }
 
     @Test
     fun staleCompletionCannotChangeNewerAttemptOnSameScreen() = runBlocking {
         withTimeout(5_000) {
-            assertTrue(store.accept(0, old, LoginAttempt()))
-            val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
-            renewal.logout(store).await()
+            val renewal = loggedOutRenewal(this)
             val firstEntered = CompletableDeferred<Unit>()
             val firstRelease = CompletableDeferred<Unit>()
             val secondEntered = CompletableDeferred<Unit>()
             val secondRelease = CompletableDeferred<Unit>()
             var calls = 0
-            val login = login(store, renewal) { _, _, _ ->
+            val login = preparedLogin(store, renewal) { _, _, _ ->
                 if (++calls == 1) {
                     firstEntered.complete(Unit)
                     firstRelease.await()
@@ -207,7 +247,6 @@ class ExplicitLoginRaceTest {
                     renewed
                 }
             }
-            login.beginRegistration()
             val first = async { login.login() }
             firstEntered.await()
             login.cancel()
@@ -218,13 +257,63 @@ class ExplicitLoginRaceTest {
             assertEquals(LoginState.Loading, login.state.value)
             secondRelease.complete(Unit)
             second.await()
-            assertEquals(LoginState.FirstDevice, login.state.value)
-            assertEquals("renewed-management", reopened().read().identity?.management?.token)
+            assertReadySession(renewal, login)
         }
     }
 
-    private fun login(store: IdentityStore, renewal: CredentialRenewal, service: LoginService) =
-        ExplicitLogin(store, { error("Unexpected authorization") }, service, renewal, { "Phone" })
+    private suspend fun loggedOutRenewal(scope: CoroutineScope): CredentialRenewal {
+        assertTrue(store.accept(0, old, LoginAttempt()))
+        val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, scope)
+        renewal.logout(store).await()
+        return renewal
+    }
+
+    private fun pauseAfterAccept(
+        committed: CompletableDeferred<Unit>,
+        release: CompletableDeferred<Unit>
+    ) = object : IdentityStore by store {
+        override suspend fun accept(
+            expectedGeneration: Long,
+            identity: SenderIdentity,
+            attempt: LoginAttempt
+        ): Boolean {
+            val accepted = store.accept(expectedGeneration, identity, attempt)
+            if (accepted) {
+                committed.complete(Unit)
+                release.await()
+            }
+            return accepted
+        }
+    }
+
+    private fun pauseRead(
+        entered: CompletableDeferred<Unit>,
+        release: CompletableDeferred<Unit>,
+        shouldPause: () -> Boolean
+    ) = object : IdentityStore by store {
+        override suspend fun read() = store.read().also {
+            if (shouldPause() && entered.complete(Unit)) release.await()
+        }
+    }
+
+    private suspend fun preparedLogin(
+        store: IdentityStore,
+        renewal: CredentialRenewal,
+        service: LoginService
+    ) = ExplicitLogin(store, { error("Unexpected authorization") }, service, renewal, { "Phone" })
+        .also { it.beginRegistration() }
+
+    private suspend fun assertReadySession(
+        renewal: CredentialRenewal,
+        vararg screens: ExplicitLogin
+    ) {
+        val snapshot = reopened().read()
+        assertEquals(RefreshState.Active, snapshot.refreshState)
+        assertEquals("renewed-management", snapshot.identity?.management?.token)
+        assertTrue(snapshot.closedSenderIds.isEmpty())
+        assertEquals(AuthorizationState.Ready, renewal.state.value)
+        screens.forEach { assertEquals(LoginState.FirstDevice, it.state.value) }
+    }
 
     private fun reopened() = ProtectedIdentityStore(directory.root, protection)
 

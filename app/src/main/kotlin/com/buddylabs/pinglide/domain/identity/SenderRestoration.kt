@@ -25,8 +25,14 @@ class SenderRestoration(
         attempt = current
         mutableState.value = RestorationState.Loading
         try {
-            finish(current, restore(current, expectedSession))
+            val result = try {
+                restore(current, expectedSession)
+            } finally {
+                renewal.reconcileAcceptedLogin()
+            }
+            finish(current, result)
         } catch (cancelled: CancellationException) {
+            current.cancel()
             finish(current, RestorationState.Cancelled)
             throw cancelled
         } catch (failure: AuthorizationException) {
@@ -82,11 +88,7 @@ class SenderRestoration(
         identity.validate(clock.instant(), requireFresh = true)
         if (identity.accountId != saved.accountId) return RestorationState.AccountMismatch
         require(identity.senderId == saved.senderId)
-        try {
-            check(store.accept(original.generation, identity, current))
-        } finally {
-            renewal.reconcileAcceptedLogin(expectedSession, current)
-        }
+        check(store.accept(original.generation, identity, current))
         return RestorationState.Restored
     }
 

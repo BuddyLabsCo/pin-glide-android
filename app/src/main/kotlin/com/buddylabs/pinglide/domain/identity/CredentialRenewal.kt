@@ -25,6 +25,7 @@ class CredentialRenewal(
     private var logoutFlight: Deferred<RefreshCredential?>? = null
     private val authorityCommits = CommitAttempts()
     internal val loginAttempts = CommitAttempts()
+    private val loginReconciliation = Mutex()
 
     @Volatile
     private var loggedOut = false
@@ -78,13 +79,16 @@ class CredentialRenewal(
         return true
     }
 
-    internal suspend fun reconcileAcceptedLogin(session: Long, attempt: LoginAttempt) =
-        withContext(NonCancellable) {
-            if (attempt.accepted && resumeSession(session, attempt)) recover()
+    internal suspend fun reconcileAcceptedLogin() = withContext(NonCancellable) {
+        loginReconciliation.withLock {
+            val (attempt, session) = loginAttempts.acceptedLogin() ?: return@withLock
+            if (resumeSession(session, attempt)) recover()
+            loginAttempts.reconciled(attempt)
         }
+    }
 
     @Synchronized
-    internal fun beginLoginAttempt() = loginAttempts.begin() to sessionGeneration
+    internal fun beginLoginAttempt() = loginAttempts.beginLogin(sessionGeneration)
 
     @Synchronized
     private fun authorityCommit() = authorityCommits.begin().also { if (loggedOut) it.cancel() }
