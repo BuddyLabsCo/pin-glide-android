@@ -9,7 +9,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +30,26 @@ class TestMessageActionTest {
     @Test
     fun uncertainFeedbackExpiresAtTheRecommendedTimeoutAfterDelivery() =
         assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.Uncertain))
+
+    @Test
+    fun sendFailureFeedbackExpiresAtTheRecommendedTimeout() =
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.SendFailed))
+
+    @Test
+    fun interruptedFeedbackExpiresAtTheRecommendedTimeout() =
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.Interrupted))
+
+    @Test
+    fun requestErrorFeedbackExpiresAtTheRecommendedTimeout() =
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.RequestError))
+
+    @Test
+    fun noTargetFeedbackExpiresAtTheRecommendedTimeout() =
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.NoKey))
+
+    @Test
+    fun expiredLoginFeedbackExpiresAtTheRecommendedTimeout() =
+        assertNoticeLifetime(TestMessageOutcome("Laptop", DeliveryResult.LoginRequired))
 
     @Test
     fun priorUncertaintyUsesUnconfirmedNoticeInsteadOfDefiniteFailure() {
@@ -68,7 +87,6 @@ class TestMessageActionTest {
 
         delivery.complete(outcome)
         runCurrent()
-        assertFalse(action.state.value.announceReceived)
         advanceTimeBy(4_999L)
         runCurrent()
         assertEquals(outcome, action.state.value.outcome)

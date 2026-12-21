@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.domain.forwarding
 
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.RenewalReply
@@ -158,6 +159,65 @@ class ForwardingTimestampTest {
             assertFalse(payload.containsKey("otp"))
             assertFalse(payload.containsKey("receivedAt"))
         }
+    }
+
+    @Test
+    fun explicitTestUsesV2ForOnlyTheDisabledTargetAndPreservesItsPairingOnFailure() = runBlocking {
+        val store = MessageStore(messageIdentity(now))
+        store.items = store.items.map { it.copy(enabled = it.pairingId != "pairing-1") }
+        val original = store.items
+        val renewal = CredentialRenewal(
+            store,
+            { _, _ -> error("Unexpected renewal") },
+            this,
+            Clock.fixed(now, ZoneOffset.UTC)
+        )
+        val requests = mutableListOf<JsonObject>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/v2/messages", request.url.encodedPath)
+            assertEquals("Bearer upload-initial", request.header("Authorization"))
+            val upload = Json.parseToJsonElement(
+                Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
+            ).jsonObject
+            requests.add(upload)
+            val messageId = upload.getValue("messageId").jsonPrimitive.content
+            val body = """{"messageId":"$messageId","requestId":"request","results":[
+                {"index":0,"receiverId":"receiver-1","status":"send_failed",
+                 "error":{"code":"send_failed","detail":"Connection failed"}}]}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(207).message("Multi-Status")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val sender = PairingTestMessage(
+            store,
+            renewal,
+            ::encryptTestMessage,
+            MessageDeliveryService("https://delivery.test", client),
+            Clock.fixed(now, ZoneOffset.UTC)
+        )
+        assertEquals(DeliveryResult.SendFailed, sender.send("pairing-1")?.feedbackResult)
+        val item = requests.single().getValue("items").jsonArray.single().jsonObject
+        assertEquals(
+            setOf("pairingId", "receiverId", "cryptoVersion", "nonce", "ciphertext"),
+            item.keys
+        )
+        assertEquals("pairing-1", item.getValue("pairingId").jsonPrimitive.content)
+        assertEquals("receiver-1", item.getValue("receiverId").jsonPrimitive.content)
+        val payload = decryptDelivery(
+            DeliveryCiphertext(
+                item.getValue("nonce").jsonPrimitive.content,
+                item.getValue("ciphertext").jsonPrimitive.content
+            ),
+            checkNotNull(original[1].key)
+        )
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"type":"verification_message","smsText":"【鹊信】这是一条测试短信，验证码 482913。请勿用于真实登录。","receivedAt":"2026-11-12T14:00:09.123Z"}"""
+            ),
+            payload
+        )
+        assertEquals(listOf(original[0], original[1].copy(encryptions = 3)), store.items)
     }
 
     @Test

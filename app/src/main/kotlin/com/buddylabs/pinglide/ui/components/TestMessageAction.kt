@@ -36,34 +36,24 @@ class TestMessageAction(
         mutableState.value = TestMessageState()
     }
 
-    fun send(noticeMillis: Long?, announceSuccess: Boolean = noticeMillis == null) {
+    fun send(noticeMillis: Long?, expireAllFeedback: Boolean = false) {
         val target = pairingId ?: return
-        if (state.value.pending || state.value.announceReceived) return
+        if (state.value.pending) return
         operation?.cancel()
         val expected = epoch
         mutableState.value = TestMessageState(pending = true)
         operation = scope.launch {
             val result = sendTest(target)
             if (expected == epoch) {
-                val received = result?.result == DeliveryResult.Received
-                mutableState.value = TestMessageState(
-                    outcome = result,
-                    announceReceived = received && announceSuccess
-                )
+                mutableState.value = TestMessageState(outcome = result)
                 if (noticeMillis != null && result != null &&
-                    (announceSuccess || result.detailsNoticeLabel != null)
+                    (expireAllFeedback || result.detailsNoticeLabel != null)
                 ) {
                     delay(noticeMillis)
                     mutableState.value = TestMessageState()
                 }
             }
         }
-    }
-
-    fun consumeSuccess(): Boolean {
-        if (!state.value.announceReceived) return false
-        mutableState.value = state.value.copy(announceReceived = false)
-        return true
     }
 }
 
@@ -83,13 +73,19 @@ internal val TestMessageOutcome.detailsNoticeLabel: Int?
 
         result == DeliveryResult.Uncertain -> R.string.home_test_uncertain_notice
 
+        result == DeliveryResult.SendFailed -> R.string.pairing_test_send_failed
+
+        result == DeliveryResult.Interrupted -> R.string.pairing_test_interrupted
+
+        result == DeliveryResult.RequestError -> R.string.pairing_test_request_error
+
+        result == DeliveryResult.NoKey -> R.string.home_test_no_target_notice
+
+        result == DeliveryResult.LoginRequired -> R.string.home_test_login_notice
+
         result == DeliveryResult.AccessRefreshed -> R.string.pairing_test_access_refreshed
 
         else -> null
     }
 
-data class TestMessageState(
-    val pending: Boolean = false,
-    val outcome: TestMessageOutcome? = null,
-    val announceReceived: Boolean = false
-)
+data class TestMessageState(val pending: Boolean = false, val outcome: TestMessageOutcome? = null)

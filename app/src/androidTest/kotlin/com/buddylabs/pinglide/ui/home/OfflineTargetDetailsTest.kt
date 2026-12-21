@@ -133,6 +133,22 @@ class OfflineTargetDetailsTest {
     }
 
     @Test
+    fun explicitTestCanSendWithSmsPermissionMissingAndReceiveDisabled() {
+        val sent = mutableListOf<String>()
+        openHome(Configuration.UI_MODE_NIGHT_NO, smsGranted = false) { pairingId ->
+            sent += pairingId
+            TestMessageOutcome("我的电脑", DeliveryResult.SendFailed)
+        }
+        compose.onNode(hasText("我的电脑")).performClick()
+        val receive = receiveSwitch("我的电脑")
+        receive.assertIsOn().performClick().assertIsOff()
+        availableSendAction().assertIsEnabled().performClick()
+        sheetText("投递未确认：发送连接中断").assertIsDisplayed()
+        receive.assertIsOff()
+        compose.runOnIdle { assertEquals(listOf("home"), sent) }
+    }
+
+    @Test
     fun unusableKeyDimsTheTestChevron() {
         openHome(Configuration.UI_MODE_NIGHT_NO, missingKeyId = "home")
         compose.onNode(hasText("我的电脑")).performClick()
@@ -179,6 +195,7 @@ class OfflineTargetDetailsTest {
     private fun openHome(
         nightMode: Int,
         missingKeyId: String? = null,
+        smsGranted: Boolean = true,
         sendTest: suspend (String) -> TestMessageOutcome? = { error("Unexpected test message") }
     ) {
         val now = Instant.now()
@@ -199,7 +216,8 @@ class OfflineTargetDetailsTest {
             nightMode = nightMode,
             onRename = { _, _ -> },
             sendTest = sendTest,
-            missingKeyId = missingKeyId
+            missingKeyId = missingKeyId,
+            smsGranted = smsGranted
         ) {
             error("Unexpected Pairing removal")
         }

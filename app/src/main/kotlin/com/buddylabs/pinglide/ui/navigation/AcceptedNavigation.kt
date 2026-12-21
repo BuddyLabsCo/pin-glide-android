@@ -202,25 +202,32 @@ private fun LoginLossDeliveryNotice(
     destinationVisible: Boolean,
     modifier: Modifier
 ) {
-    val notice by testMessages.loginLossNotice.collectAsState()
-    val session = notice ?: return
+    val currentNotice by testMessages.loginLossNotice.collectAsState()
+    val notice = currentNotice ?: return
+    val session = notice.session
     val current = testMessages.isLoginLossNoticeCurrent(session)
-    LaunchedEffect(session, current, state.generation, state.owner, state.authorization) {
-        if (!current) testMessages.dismissLoginLossNotice(session)
+    LaunchedEffect(notice, current, state.generation, state.owner, state.authorization) {
+        if (!current) testMessages.dismissLoginLossNotice(notice)
     }
     if (!current || !destinationVisible || !state.needsLogin()) return
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(session) {
+    LaunchedEffect(notice) {
         delay(
             accessibility?.calculateRecommendedTimeoutMillis(
                 TEST_NOTICE_MILLIS,
                 containsText = true
             ) ?: TEST_NOTICE_MILLIS
         )
-        testMessages.dismissLoginLossNotice(session)
+        testMessages.dismissLoginLossNotice(notice)
     }
     FeedbackPill(
-        stringResource(R.string.home_test_uncertain_notice),
+        stringResource(
+            if (notice.priorUncertainty) {
+                R.string.home_test_uncertain_notice
+            } else {
+                R.string.home_test_login_notice
+            }
+        ),
         accessible = true,
         modifier = modifier.navigationBarsPadding().padding(
             bottom = 24.dp,

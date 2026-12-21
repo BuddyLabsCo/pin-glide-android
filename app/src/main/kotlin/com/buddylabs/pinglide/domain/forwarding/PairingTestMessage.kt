@@ -47,6 +47,8 @@ data class TestMessageOutcome(
         }
 }
 
+data class TestMessageLoginLossNotice(val session: Long, val priorUncertainty: Boolean)
+
 class PairingTestMessage(
     private val store: PairingStore,
     private val renewal: CredentialRenewal,
@@ -54,7 +56,7 @@ class PairingTestMessage(
     private val service: DeliveryService,
     private val clock: Clock = Clock.systemUTC()
 ) {
-    private val mutableLoginLossNotice = MutableStateFlow<Long?>(null)
+    private val mutableLoginLossNotice = MutableStateFlow<TestMessageLoginLossNotice?>(null)
     val loginLossNotice = mutableLoginLossNotice.asStateFlow()
 
     fun isLoginLossNoticeCurrent(session: Long): Boolean =
@@ -63,8 +65,8 @@ class PairingTestMessage(
             AuthorizationState.RecoveryRequired
         )
 
-    fun dismissLoginLossNotice(session: Long) {
-        mutableLoginLossNotice.compareAndSet(session, null)
+    fun dismissLoginLossNotice(notice: TestMessageLoginLossNotice) {
+        mutableLoginLossNotice.compareAndSet(notice, null)
     }
 
     suspend fun send(pairingId: String): TestMessageOutcome? = sendTest(pairingId, inventory = null)
@@ -83,8 +85,10 @@ class PairingTestMessage(
         var alias = ""
         var authorizedSnapshot: IdentitySnapshot? = null
         var originalTarget: OwnPairing? = null
+        var preUploadSender: SenderIdentity? = null
         val result = try {
             val origin = store.readPairings()
+            preUploadSender = origin.authority.identity
             originalTarget = origin.items.find { it.pairingId == pairingId }
             alias = originalTarget?.alias.orEmpty()
             renewal.withAccessSnapshot(CredentialAccess.Upload) { authorized ->
@@ -95,6 +99,7 @@ class PairingTestMessage(
                     return@withAccessSnapshot null
                 }
                 authorizedSnapshot = authorized
+                preUploadSender = null
                 sendAuthorized(origin, pairingId, authorized, session, receivedAt)
             }
         } catch (failure: AuthorizationException) {
@@ -117,6 +122,8 @@ class PairingTestMessage(
             } else {
                 DeliveryOutcome(DeliveryResult.Uncertain)
             }
+        } finally {
+            publishLoginLossNotice(originalTarget, preUploadSender, session, false)
         }
         val completed = completeAccess(
             result ?: return null,
@@ -151,13 +158,7 @@ class PairingTestMessage(
         val access = try {
             renewal.handleDeliveryAccess(failure, snapshot, session)
         } finally {
-            if (result.priorUncertainty) {
-                withContext(NonCancellable) {
-                    if (isLoginLossNoticeCurrent(session) && stillSelected(original, sender)) {
-                        mutableLoginLossNotice.value = session
-                    }
-                }
-            }
+            publishLoginLossNotice(original, sender, session, result.priorUncertainty)
         }
         if (!renewal.isSessionCurrent(session) || !stillSelected(original, sender)) return null
         if (result.priorUncertainty) return result
@@ -173,6 +174,20 @@ class PairingTestMessage(
             AuthorizationState.LoginRequired, AuthorizationState.RecoveryRequired -> result
 
             else -> result.copy(result = DeliveryResult.Uncertain)
+        }
+    }
+
+    private suspend fun publishLoginLossNotice(
+        target: OwnPairing?,
+        sender: SenderIdentity?,
+        session: Long,
+        priorUncertainty: Boolean
+    ) {
+        if (target == null || sender == null || !isLoginLossNoticeCurrent(session)) return
+        withContext(NonCancellable) {
+            if (stillSelected(target, sender) && isLoginLossNoticeCurrent(session)) {
+                mutableLoginLossNotice.value = TestMessageLoginLossNotice(session, priorUncertainty)
+            }
         }
     }
 

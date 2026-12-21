@@ -153,6 +153,7 @@ internal fun renderReadyHome(
     missingKeyId: String? = null,
     accessibilityManager: AccessibilityManager? = null,
     testDelivery: DeliveryService? = null,
+    smsGranted: Boolean = true,
     onRemove: suspend (String) -> Unit
 ): HomeViewModel {
     val store = HomePairingStore(
@@ -217,7 +218,7 @@ internal fun renderReadyHome(
                 PinGlideTheme {
                     HomeScreen(
                         state,
-                        smsGranted = true,
+                        smsGranted = smsGranted,
                         smsRecovery = SmsRecovery.Idle,
                         home = home,
                         onRestoreSms = {},

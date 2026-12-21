@@ -3,8 +3,10 @@ package com.buddylabs.pinglide.domain.forwarding
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.RenewalFailure
 import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.RenewalService
+import com.buddylabs.pinglide.domain.identity.RenewalServiceException
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
 import java.time.Clock
@@ -13,6 +15,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -142,12 +145,51 @@ class DeliveryGuardTest {
         assertEquals(DeliveryResult.Uncertain, outcome.feedbackResult)
         assertEquals(RefreshState.LoginRequired, fixture.store.read().refreshState)
         assertEquals(2, delivery.submissions)
-        val session = checkNotNull(sender.loginLossNotice.value)
+        val notice = checkNotNull(sender.loginLossNotice.value)
+        assertTrue(notice.priorUncertainty)
+        val session = notice.session
         assertTrue(sender.isLoginLossNoticeCurrent(session))
         assertTrue(fixture.renewal.resumeSession(session))
         assertTrue(!sender.isLoginLossNoticeCurrent(session))
-        sender.dismissLoginLossNotice(session)
+        sender.dismissLoginLossNotice(notice)
         assertNull(sender.loginLossNotice.value)
+    }
+
+    @Test
+    fun definitiveLoginRejectionPublishesFeedbackWithoutResending() = runTest {
+        val fixture = Fixture(this)
+        var submissions = 0
+        val sender = fixture.testMessage { _, _, _, canSubmit ->
+            assertTrue(canSubmit())
+            submissions++
+            DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
+        }
+        assertEquals(DeliveryResult.LoginRequired, sender.send("pairing-0")?.feedbackResult)
+        assertEquals(1, submissions)
+        assertEquals(RefreshState.LoginRequired, fixture.store.read().refreshState)
+        assertEquals(false, checkNotNull(sender.loginLossNotice.value).priorUncertainty)
+    }
+
+    @Test
+    fun failedPreUploadRenewalPublishesLoginLossWithoutSubmitting() = runTest {
+        supervisorScope {
+            val store = MessageStore(messageIdentity(now, expiry = now.minusSeconds(1)))
+            val renewal = CredentialRenewal(
+                store,
+                { _, _ -> throw RenewalServiceException(RenewalFailure.CredentialInvalid) },
+                this,
+                Clock.fixed(now, ZoneOffset.UTC)
+            )
+            val sender = PairingTestMessage(
+                store,
+                renewal,
+                ::encryptTestMessage,
+                { _, _, _, _ -> error("Unexpected upload") }
+            )
+            assertEquals(DeliveryResult.LoginRequired, sender.send("pairing-0")?.feedbackResult)
+            assertEquals(RefreshState.LoginRequired, store.read().refreshState)
+            assertEquals(false, checkNotNull(sender.loginLossNotice.value).priorUncertainty)
+        }
     }
 
     @Test
