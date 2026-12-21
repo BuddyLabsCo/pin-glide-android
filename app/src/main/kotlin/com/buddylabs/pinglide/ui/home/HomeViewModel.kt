@@ -94,11 +94,6 @@ class HomeViewModel(
         }
     }
 
-    fun cancelLogin() {
-        restoration.cancel()
-        loginOperation?.cancel()
-    }
-
     fun leaveLogin() {
         showTestTarget(null)
         restoration.leave()
@@ -108,6 +103,8 @@ class HomeViewModel(
         mutableSmsRecovery.value = SmsRecovery.Idle
         mutableAction.value = TargetAction()
     }
+
+    fun acknowledgeLoginCancellation() = restoration.acknowledgeCancellation()
 
     fun dismissLoginNotice() = restoration.dismissNotice()
 

@@ -1,7 +1,17 @@
 package com.buddylabs.pinglide.domain.pairing
 
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.identity.AuthorizationException
+import com.buddylabs.pinglide.domain.identity.CredentialAccess
+import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.IdentityStorageException
+import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 
 enum class PairingHost { Onboarding, Home }
 
@@ -31,7 +41,10 @@ data class PairingEntryState(
     val duplicatePairingId: String? = null,
     val highlightUntil: Long = 0,
     val stage: PairingStage = PairingStage.Opening,
-    val activatedPairingId: String? = null
+    val activatedPairingId: String? = null,
+    val awaitingRestoration: Boolean = false,
+    val restorationNeedsRetry: Boolean = false,
+    val restoredScanGeneration: Long? = null
 )
 
 class PairingQr(
@@ -67,6 +80,25 @@ class PairingSession(
     val senderConfirmed: Boolean,
     val receiverConfirmed: Boolean
 )
+
+internal fun PairingSession.remainingSeconds(now: Instant): Long =
+    ((expiresAt.toEpochMilli() - now.toEpochMilli() + 999) / 1000).coerceAtLeast(0)
+
+internal fun PairingQr.requireReusable(
+    previous: PairingQr?,
+    session: PairingSession?,
+    releasedSessions: Set<String>,
+    now: Instant
+) {
+    if (sessionId in releasedSessions) throw PairingEntryException(PairingEntryProblem.Closed)
+    if (previous == null || previous.sessionId != sessionId) return
+    if (!previous.matches(this)) throw PairingEntryException(PairingEntryProblem.InvalidQr)
+    if (session?.expiresAt?.isAfter(now) !=
+        true
+    ) {
+        throw PairingEntryException(PairingEntryProblem.Closed)
+    }
+}
 
 internal fun PairingSession.validateConsent(
     scanned: PairingQr,
@@ -110,3 +142,77 @@ interface PairingSessionService {
 }
 
 class PairingEntryException(val problem: PairingEntryProblem) : Exception("Pairing unavailable")
+
+internal suspend fun PairingSessionService.releaseSession(
+    sessionId: String,
+    previousOwner: Pair<String, String>?,
+    store: PairingStore,
+    renewal: CredentialRenewal
+) {
+    try {
+        renewal.withAccess(CredentialAccess.Management) { identity ->
+            if (previousOwner == identity.accountId to identity.senderId) {
+                if (store.readPairings().provisional.any { it.provisionalSessionId == sessionId }) {
+                    return@withAccess
+                }
+                try {
+                    cancel(identity.management.token, sessionId)
+                } catch (failure: PairingServiceException) {
+                    if (failure.failure == PairingFailure.LoginRequired) {
+                        renewal.rejectAccess(identity, RefreshState.LoginRequired)
+                    }
+                }
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: PairingEntryException) {
+        return
+    } catch (_: AuthorizationException) {
+        return
+    } catch (_: IdentityStorageException) {
+        return
+    } catch (_: AccessExpiredException) {
+        return
+    }
+}
+
+internal suspend fun PairingSessionService.authorizeForOwner(
+    sessionId: String,
+    owner: Pair<String, String>?,
+    renewal: CredentialRenewal
+): PairingSession = withContext(NonCancellable) {
+    try {
+        renewal.withAccess(CredentialAccess.Management) { identity ->
+            if (owner != identity.accountId to identity.senderId) {
+                throw PairingEntryException(PairingEntryProblem.Closed)
+            }
+            try {
+                authorize(identity.management.token, sessionId)
+            } catch (failure: PairingServiceException) {
+                if (failure.failure == PairingFailure.LoginRequired) {
+                    renewal.rejectAccess(identity, RefreshState.LoginRequired)
+                }
+                throw PairingEntryException(PairingEntryProblem.Unavailable)
+            }
+        }
+    } catch (_: AccessExpiredException) {
+        throw PairingEntryException(PairingEntryProblem.Unavailable)
+    }
+}
+
+internal suspend fun PairingSessionService.watchForSender(
+    identity: SenderIdentity,
+    sessionId: String,
+    renewal: CredentialRenewal,
+    onSession: suspend (PairingSession) -> Unit
+) {
+    try {
+        watch(identity.management.token, sessionId).collect { onSession(it) }
+    } catch (failure: PairingServiceException) {
+        if (failure.failure == PairingFailure.LoginRequired) {
+            renewal.rejectAccess(identity, RefreshState.LoginRequired)
+        }
+        throw PairingEntryException(PairingEntryProblem.Unavailable)
+    }
+}

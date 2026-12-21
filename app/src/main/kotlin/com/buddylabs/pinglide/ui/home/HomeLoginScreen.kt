@@ -1,6 +1,5 @@
 package com.buddylabs.pinglide.ui.home
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -26,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -34,8 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,42 +45,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.RestorationState
-import com.buddylabs.pinglide.ui.components.QqEmblem
-import com.buddylabs.pinglide.ui.components.QqLoadingEmblem
+import com.buddylabs.pinglide.ui.components.FeedbackPill
+import com.buddylabs.pinglide.ui.components.LoadingEmblem
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
+import com.buddylabs.pinglide.ui.components.TEST_NOTICE_MILLIS
+import kotlinx.coroutines.delay
 
 @Composable
-internal fun HomeLoginScreen(
-    state: RestorationState,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit,
-    onBack: () -> Unit
-) {
+internal fun HomeLoginScreen(state: RestorationState, onRetry: () -> Unit, onBack: () -> Unit) {
     val loading = state == RestorationState.Loading
     val strings = when (state) {
         RestorationState.Loading -> R.string.home_login_loading to R.string.home_login_loading_copy
 
-        RestorationState.Cancelled ->
-            R.string.home_login_cancelled to R.string.home_login_cancelled_copy
+        RestorationState.Unavailable ->
+            R.string.home_login_unavailable to R.string.home_login_unavailable_copy
 
-        RestorationState.AccountMismatch ->
+        RestorationState.CannotRestore ->
             R.string.home_login_mismatch to R.string.home_login_mismatch_copy
 
         else -> R.string.home_login_error to R.string.home_login_error_copy
     }
     val title = stringResource(strings.first)
     val titleFocus = remember { FocusRequester() }
-    BackHandler(onBack = onBack)
+    BackHandler { if (!loading) onBack() }
     LaunchedEffect(state) { titleFocus.requestFocus() }
     ScreenLayout {
-        HomeLoginHeader(onBack)
+        HomeLoginHeader(onBack, loading)
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(
                     when (state) {
                         RestorationState.Loading -> PaddingValues(top = 12.dp, bottom = 53.dp)
-                        RestorationState.Cancelled -> PaddingValues(top = 12.dp, bottom = 58.dp)
                         else -> PaddingValues(top = 12.dp, bottom = 63.dp)
                     }
                 ).semantics {
@@ -102,38 +94,32 @@ internal fun HomeLoginScreen(
                 state
             )
         }
-        HomeLoginAction(state, onCancel, onRetry)
+        if (!loading) HomeLoginAction(onRetry)
     }
 }
 
 @Composable
-private fun HomeLoginAction(state: RestorationState, onCancel: () -> Unit, onRetry: () -> Unit) {
-    val modifier = Modifier.fillMaxWidth().imePadding().heightIn(min = 48.dp)
-    if (state == RestorationState.Loading) {
-        TextButton(onClick = onCancel, modifier = modifier) {
-            Text(
-                stringResource(R.string.setup_cancel),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.14.sp
-                )
-            )
-        }
-    } else {
-        Button(onClick = onRetry, modifier = modifier) {
-            HomeActionLabel(R.drawable.ic_account_circle, R.string.home_login_action)
-        }
+private fun HomeLoginAction(onRetry: () -> Unit) {
+    Button(
+        onClick = onRetry,
+        modifier = Modifier.fillMaxWidth().imePadding().heightIn(min = 48.dp)
+    ) {
+        HomeActionLabel(R.drawable.ic_account_circle, R.string.home_login_action)
     }
 }
 
 @Composable
-private fun HomeLoginHeader(onBack: () -> Unit) {
+private fun HomeLoginHeader(onBack: () -> Unit, loading: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp).heightIn(min = 64.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+        IconButton(
+            onClick = onBack,
+            enabled = !loading,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
             Icon(
                 painterResource(R.drawable.ic_back_chevron),
                 stringResource(R.string.setup_back),
@@ -156,7 +142,14 @@ private fun HomeLoginHeader(onBack: () -> Unit) {
 @Composable
 private fun HomeLoginEmblem(loading: Boolean) {
     if (!loading) {
-        RingedEmblem(RoundedCornerShape(44.dp)) { QqEmblem() }
+        RingedEmblem(RoundedCornerShape(44.dp)) {
+            Icon(
+                painterResource(R.drawable.ic_account_circle),
+                null,
+                Modifier.size(54.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
         return
     }
     val colors = MaterialTheme.colorScheme
@@ -164,13 +157,22 @@ private fun HomeLoginEmblem(loading: Boolean) {
         Modifier.size(222.dp).border(1.dp, colors.primary.copy(alpha = 0.22f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.size(168.dp).background(
-                Brush.linearGradient(listOf(colors.primaryContainer, colors.secondaryContainer)),
-                CircleShape
-            )
-        )
-        QqLoadingEmblem(Modifier.offset(14.dp, 14.dp).size(196.dp))
+        LoadingEmblem(Modifier.size(196.dp)) {
+            Box(
+                Modifier.size(92.dp).background(
+                    colors.surfaceContainerHigh,
+                    RoundedCornerShape(28.dp)
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_account),
+                    null,
+                    Modifier.size(54.dp),
+                    tint = colors.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -182,10 +184,8 @@ private fun HomeLoginText(
     state: RestorationState
 ) {
     val typography = MaterialTheme.typography
-    val cancelled = state == RestorationState.Cancelled
     val titleSpacing = when (state) {
         RestorationState.Loading -> 17.dp
-        RestorationState.Cancelled -> 4.dp
         else -> 7.dp
     }
     Text(
@@ -202,10 +202,9 @@ private fun HomeLoginText(
     )
     Text(
         description,
-        modifier = Modifier.padding(top = if (cancelled) 8.dp else 12.dp).widthIn(max = 305.dp),
+        modifier = Modifier.padding(top = 12.dp).widthIn(max = 305.dp),
         style = typography.bodyMedium.copy(
-            lineHeight = 22.sp,
-            letterSpacing = if (cancelled) 0.sp else typography.bodyMedium.letterSpacing
+            lineHeight = 22.sp
         ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center
@@ -213,17 +212,20 @@ private fun HomeLoginText(
 }
 
 @Composable
-internal fun LoginRestorationNotice(
-    state: RestorationState,
-    refreshing: Boolean,
-    onDismiss: () -> Unit
-) {
-    val message = stringResource(R.string.home_login_restored)
-    val context = LocalContext.current
-    LaunchedEffect(state, refreshing) {
-        if (state == RestorationState.Restored && !refreshing) {
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            onDismiss()
-        }
+internal fun LoginRestorationNotice(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(Unit) {
+        delay(
+            accessibility?.calculateRecommendedTimeoutMillis(
+                TEST_NOTICE_MILLIS,
+                containsText = true
+            ) ?: TEST_NOTICE_MILLIS
+        )
+        onDismiss()
     }
+    FeedbackPill(
+        stringResource(R.string.home_login_restored),
+        accessible = true,
+        modifier = modifier.widthIn(max = 280.dp)
+    )
 }

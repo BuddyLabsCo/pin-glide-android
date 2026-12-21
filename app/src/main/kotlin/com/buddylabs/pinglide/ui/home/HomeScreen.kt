@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,11 +51,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.pairing.HomeReadiness
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.PairingChange
 import com.buddylabs.pinglide.domain.pairing.TargetDevice
-import com.buddylabs.pinglide.ui.components.BrandIcon
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 import com.buddylabs.pinglide.ui.components.WarningInfoCard
 import java.time.Instant
@@ -172,9 +171,10 @@ fun HomeScreen(
         listState,
         highlightedPairingId,
         rememberDuplicateNotice(highlightedPairingId, state.owner),
-        now
+        now,
+        restoration,
+        home::dismissLoginNotice
     )
-    LoginRestorationNotice(restoration, state.refreshing, home::dismissLoginNotice)
     SmsRecoveryNotice(state, smsGranted, smsRecovery, home::dismissSmsFeedback)
     if (selected != null) {
         TargetDetailsSheet(
@@ -223,7 +223,9 @@ private fun HomeContent(
     listState: LazyListState,
     highlightedPairingId: String?,
     showDuplicateNotice: Boolean,
-    now: Instant
+    now: Instant,
+    restoration: RestorationState,
+    onDismissRestoration: () -> Unit
 ) {
     LaunchedEffect(Unit) { headingFocus.requestFocus() }
     val showListProgress = readiness == HomeReadiness.Unknown && state.refreshing &&
@@ -232,6 +234,7 @@ private fun HomeContent(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = maxHeight
             val compact = viewportHeight < 320.dp
+            val addTop = if (compact) 8.dp else HomeAddTop
             val showAdd = state.listed && state.targets.size in 1..4 &&
                 !state.hasCachedListFailure && canAdd(readiness)
             Column(Modifier.fillMaxSize()) {
@@ -284,13 +287,17 @@ private fun HomeContent(
                     showDuplicateNotice,
                     action.result == PairingChange.Removed && action.owner == state.owner,
                     showAdd,
-                    viewportHeight
+                    viewportHeight,
+                    addTop,
+                    restoration,
+                    state,
+                    onDismissRestoration
                 )
                 if (showAdd) {
                     AddDeviceAction(
                         onAdd,
                         Modifier.align(Alignment.End).padding(
-                            top = if (compact) 8.dp else HomeAddTop,
+                            top = addTop,
                             bottom = if (compact) 8.dp else HomeAddBottom
                         )
                     )
@@ -314,45 +321,6 @@ private fun AddDeviceAction(onAdd: () -> Unit, modifier: Modifier) {
             R.string.home_add,
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
         )
-    }
-}
-
-@Composable
-private fun HomeHeader(headingFocus: FocusRequester, onSettings: () -> Unit, compact: Boolean) {
-    Row(
-        modifier = Modifier.padding(vertical = if (compact) 0.dp else 8.dp).heightIn(min = 64.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        BrandIcon(Modifier.size(36.dp))
-        Column(
-            Modifier.weight(1f).focusRequester(headingFocus).focusable()
-                .semantics(mergeDescendants = true) { heading() }
-        ) {
-            Text(
-                stringResource(R.string.app_name),
-                fontSize = 20.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight(740),
-                letterSpacing = (-0.7).sp
-            )
-            Text(
-                stringResource(R.string.brand_wordmark),
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight(650),
-                letterSpacing = 0.88.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        IconButton(onClick = onSettings) {
-            Icon(
-                painterResource(R.drawable.ic_settings_filled),
-                stringResource(R.string.settings_title),
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
 }
 

@@ -45,6 +45,25 @@ enum class AuthorizationState {
     LoggedOut
 }
 
+internal fun IdentitySnapshot.authorizationFailure(
+    loggedOut: Boolean,
+    registrationClosed: Boolean
+): AuthorizationState? = when {
+    loggedOut || refreshState == RefreshState.LoggedOut -> AuthorizationState.LoggedOut
+
+    refreshState == RefreshState.RegistrationClosed -> AuthorizationState.RegistrationClosed
+
+    refreshState == RefreshState.RegistrationRevoked || registrationClosed ->
+        AuthorizationState.RegistrationRevoked
+
+    refreshState == RefreshState.RecoveryRequired -> AuthorizationState.RecoveryRequired
+
+    identity == null || refreshState == RefreshState.LoginRequired ->
+        AuthorizationState.LoginRequired
+
+    else -> null
+}
+
 @Serializable
 enum class RefreshState {
     Active,

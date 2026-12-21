@@ -79,6 +79,7 @@ internal fun AcceptedNavigation(
     val smsRecovery by home.smsRecovery.collectAsState()
     var completed by remember { mutableStateOf(progress.state.completed) }
     val entry by pairing.state.collectAsState()
+    RestorationNavigationNotices(home, entry, state)
     val revoked = state.authorization == AuthorizationState.RegistrationRevoked
     LaunchedEffect(Unit) { home.refresh() }
     val completeEntry = {
@@ -103,9 +104,17 @@ internal fun AcceptedNavigation(
         key(cameraHost) {
             PairingCameraGate(pairing, state, cameraHost) { onScan ->
                 when {
-                    state.needsPairingLogin(onboarding) -> PairingLoginRecovery(home, onBackground)
+                    state.needsPairingLogin(onboarding, entry) ->
+                        PairingRecoveryDestination(
+                            entry,
+                            state,
+                            home,
+                            pairing,
+                            onBackground,
+                            leaveEntry
+                        )
 
-                    entry.page != PairingEntryPage.Idle && !revoked ->
+                    entry.isVisible(state) ->
                         PairingScreen(entry, pairing, onLeave = leaveEntry)
 
                     onboarding -> {
@@ -136,6 +145,28 @@ internal fun AcceptedNavigation(
 }
 
 @Composable
+private fun RestorationNavigationNotices(
+    home: HomeViewModel,
+    entry: PairingEntryState,
+    state: HomeState
+) {
+    val restoration by home.loginRestoration.collectAsState()
+    val context = LocalContext.current
+    LaunchedEffect(restoration, entry.page, state.authorization) {
+        when {
+            restoration == RestorationState.Cancelled -> {
+                Toast.makeText(context, R.string.setup_account_cancelled, Toast.LENGTH_SHORT).show()
+                home.acknowledgeLoginCancellation()
+            }
+
+            restoration == RestorationState.Restored &&
+                state.authorization == AuthorizationState.Ready &&
+                entry.page != PairingEntryPage.Idle -> home.dismissLoginNotice()
+        }
+    }
+}
+
+@Composable
 private fun LoginLossNoticeHost(
     testMessages: PairingTestMessage?,
     state: HomeState,
@@ -149,7 +180,7 @@ private fun LoginLossNoticeHost(
             LoginLossDeliveryNotice(
                 testMessages,
                 state,
-                entry.page == PairingEntryPage.Idle || state.needsPairingLogin(onboarding),
+                !entry.isVisible(state) || state.needsPairingLogin(onboarding, entry),
                 Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -201,7 +232,13 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
     }
 }
 
-private fun HomeState.needsPairingLogin(onboarding: Boolean): Boolean = onboarding && needsLogin()
+private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
+    (onboarding && (needsLogin() || entry.awaitingRestoration)) ||
+        (authorization == AuthorizationState.Ready && entry.awaitingRestoration)
+
+private fun PairingEntryState.isVisible(state: HomeState): Boolean =
+    page != PairingEntryPage.Idle && !awaitingRestoration && !state.needsLogin() &&
+        state.authorization != AuthorizationState.RegistrationRevoked
 
 private fun HomeState.needsLogin(): Boolean = authorization == AuthorizationState.LoginRequired ||
     authorization == AuthorizationState.RecoveryRequired
@@ -215,13 +252,10 @@ private fun PairingEntryNotices(
 ) {
     val context = LocalContext.current
     LaunchedEffect(state.authorization, state.owner, state.generation) {
-        if (state.authorization == AuthorizationState.RegistrationRevoked ||
-            state.authorization == AuthorizationState.LoginRequired ||
-            state.authorization == AuthorizationState.RecoveryRequired
-        ) {
-            pairing.abandon()
-        } else {
-            pairing.foreground(state)
+        when {
+            state.authorization == AuthorizationState.RegistrationRevoked -> pairing.abandon()
+            state.needsLogin() -> pairing.pauseForLogin()
+            else -> pairing.foreground(state)
         }
     }
     LaunchedEffect(entry.highlightUntil) {
@@ -254,16 +288,14 @@ private fun HomeDestination(
 ) {
     val settingsOpen by home.settingsOpen.collectAsState()
     val restoration by home.loginRestoration.collectAsState()
-    when (restoration) {
-        RestorationState.Loading, RestorationState.Cancelled,
-        RestorationState.Error, RestorationState.AccountMismatch -> HomeLoginScreen(
+    if (restoration.showsLoginScreen()) {
+        HomeLoginScreen(
             restoration,
             onRetry = home::restoreLogin,
-            onCancel = home::cancelLogin,
             onBack = home::leaveLogin
         )
-
-        RestorationState.Idle, RestorationState.Restored -> HomeScreen(
+    } else {
+        HomeScreen(
             state,
             smsGranted,
             smsRecovery,
