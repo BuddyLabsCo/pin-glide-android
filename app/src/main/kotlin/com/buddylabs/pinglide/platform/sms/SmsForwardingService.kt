@@ -112,9 +112,12 @@ class SmsForwardingService : Service() {
 
     private fun finishIfIdle() {
         if (operations == 0 && stopSelfResult(latestStartId)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            removeForegroundNotification()
         }
     }
+
+    private fun removeForegroundNotification() =
+        (application as PinGlideApplication).stopSmsForeground(this, STOP_FOREGROUND_REMOVE)
 
     override fun onTimeout(startId: Int) = stopOperations()
 
@@ -123,14 +126,14 @@ class SmsForwardingService : Service() {
     private fun stopOperations() {
         stopping = true
         scope.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        removeForegroundNotification()
         stopSelf()
     }
 
     override fun onDestroy() {
         stopping = true
         scope.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        removeForegroundNotification()
         super.onDestroy()
     }
 
@@ -142,7 +145,7 @@ class SmsForwardingService : Service() {
         const val MESSAGES = "sms_messages"
         const val BODY = "sms_body"
         const val RECEIVED_AT = "sms_received_at"
-        private const val CHANNEL = "sms_forwarding"
-        private const val NOTIFICATION = 1
+        internal const val CHANNEL = "sms_forwarding"
+        internal const val NOTIFICATION = 1
     }
 }

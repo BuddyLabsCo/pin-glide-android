@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.app
 
 import android.app.Application
+import android.app.Service
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.CredentialRenewalService
@@ -93,6 +94,9 @@ open class PinGlideApplication : Application() {
             }
         )
     }
+
+    internal open fun stopSmsForeground(service: Service, flags: Int) =
+        service.stopForeground(flags)
 
     val pairingTestMessage by lazy {
         PairingTestMessage(

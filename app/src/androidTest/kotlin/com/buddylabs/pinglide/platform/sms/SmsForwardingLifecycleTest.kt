@@ -2,6 +2,8 @@ package com.buddylabs.pinglide.platform.sms
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.NotificationManager
+import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
@@ -41,7 +43,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,6 +61,7 @@ class SmsForwardingLifecycleTest {
     private val starts = Channel<Intent>(Channel.UNLIMITED)
     private val forwardingReads = Channel<Unit>(Channel.UNLIMITED)
     private val uploads = Channel<PendingUpload>(Channel.UNLIMITED)
+    private val foregroundStops = Channel<Int>(Channel.UNLIMITED)
     private val forwarding = SmsForwarding(
         store,
         renewal,
@@ -109,6 +111,9 @@ class SmsForwardingLifecycleTest {
             forwardingReads.trySend(Unit)
             forwarding
         }
+        app.foregroundStopObserver = { flags ->
+            check(foregroundStops.trySend(flags).isSuccess)
+        }
         scenario = ActivityScenario.launch(ComponentActivity::class.java)
         ContextCompat.registerReceiver(
             context,
@@ -125,7 +130,9 @@ class SmsForwardingLifecycleTest {
             if (registered) context.unregisterReceiver(receiver)
             context.stopService(serviceIntent)
             awaitStopped()
+            instrumentation.waitForIdleSync()
         } finally {
+            app.foregroundStopObserver = null
             app.forwardingOverride = null
             scenario?.close()
             scope.cancel()
@@ -180,9 +187,7 @@ class SmsForwardingLifecycleTest {
         finish(completionOrder[0])
         assertForeground()
         finish(completionOrder[1])
-        awaitStopped()
-        instrumentation.waitForIdleSync()
-        assertFalse(serviceDump().contains("foregroundNoti=Notification("))
+        awaitForegroundRemoval()
         assertEquals(listOf(4L, 2L, 2L), store.items.map { it.encryptions })
         assertTrue(uploads.tryReceive().isFailure)
     }
@@ -233,9 +238,7 @@ class SmsForwardingLifecycleTest {
 
     private suspend fun assertStaleStart(intent: Intent) {
         start(intent)
-        awaitStopped()
-        instrumentation.waitForIdleSync()
-        assertFalse(serviceDump().contains("foregroundNoti=Notification("))
+        awaitForegroundRemoval()
         assertTrue(uploads.tryReceive().isFailure)
         assertEquals(listOf(2L, 2L, 2L), store.items.map { it.encryptions })
     }
@@ -248,8 +251,35 @@ class SmsForwardingLifecycleTest {
 
     private fun assertForeground() {
         assertTrue(runningService()?.foreground == true)
+        assertTrue(foregroundStops.tryReceive().isFailure)
         // Android retains the notification object even when the user has not granted notification permission.
         assertTrue(serviceDump().contains("foregroundNoti=Notification("))
+    }
+
+    private suspend fun awaitForegroundRemoval() {
+        // A removal request is observable even if Android suppressed or deferred posting.
+        assertEquals(
+            Service.STOP_FOREGROUND_REMOVE,
+            withTimeout(10_000) {
+                foregroundStops.receive()
+            }
+        )
+        awaitStopped()
+        instrumentation.waitForIdleSync()
+        while (true) {
+            val flags = foregroundStops.tryReceive().getOrNull() ?: break
+            assertEquals(Service.STOP_FOREGROUND_REMOVE, flags)
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        withTimeout(10_000) {
+            while (manager.activeNotifications.any {
+                    it.id == SmsForwardingService.NOTIFICATION &&
+                        it.notification.channelId == SmsForwardingService.CHANNEL
+                }
+            ) {
+                delay(25)
+            }
+        }
     }
 
     private suspend fun awaitStopped() = withTimeout(10_000) {
