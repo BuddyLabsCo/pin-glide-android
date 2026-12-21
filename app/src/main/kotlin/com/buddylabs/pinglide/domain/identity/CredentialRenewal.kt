@@ -156,6 +156,11 @@ class CredentialRenewal(
     suspend fun <Result> withAccess(
         access: CredentialAccess,
         work: suspend (SenderIdentity) -> Result
+    ): Result = withAccessSnapshot(access) { work(checkNotNull(it.identity)) }
+
+    internal suspend fun <Result> withAccessSnapshot(
+        access: CredentialAccess,
+        work: suspend (IdentitySnapshot) -> Result
     ): Result {
         val session = sessionGeneration
         val authorized = authorize(access)
@@ -181,12 +186,12 @@ class CredentialRenewal(
     private suspend fun <Result> execute(
         authorized: IdentitySnapshot,
         session: Long,
-        work: suspend (SenderIdentity) -> Result
+        work: suspend (IdentitySnapshot) -> Result
     ): Result {
         requireSession(session)
         val identity = checkNotNull(authorized.identity)
         val result = try {
-            work(identity)
+            work(authorized)
         } catch (_: CurrentSenderRevokedException) {
             requireSession(session)
             rejectAccess(identity, RefreshState.RegistrationRevoked, session)
@@ -486,11 +491,8 @@ class CredentialRenewal(
     }
 
     @Synchronized
-    private fun publish(outcome: AuthorizationState): AuthorizationState {
-        val destination = if (loggedOut) AuthorizationState.LoggedOut else outcome
-        mutableState.value = destination
-        return destination
-    }
+    private fun publish(outcome: AuthorizationState): AuthorizationState =
+        (if (loggedOut) AuthorizationState.LoggedOut else outcome).also { mutableState.value = it }
 
     private fun unavailable(outcome: AuthorizationState): Nothing =
         throw AuthorizationException(publish(outcome)).also { onAuthorityReset() }

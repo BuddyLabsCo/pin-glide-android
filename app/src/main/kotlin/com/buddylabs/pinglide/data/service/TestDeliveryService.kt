@@ -34,38 +34,27 @@ class TestDeliveryService(private val baseUrl: String, client: OkHttpClient) :
         messageId: String,
         selectItems: suspend () -> List<DeliveryItem>
     ): List<TestMessageResult>? {
-        val items = selectItems()
-        if (items.isEmpty()) return emptyList()
-        val request = UploadRequest(
-            items.map { item ->
-                UploadItem(
-                    item.encrypted.ciphertext,
-                    1,
-                    item.encrypted.nonce,
-                    item.target.pairingId,
-                    item.target.receiverId
-                )
-            },
-            messageId
-        )
         val received = AtomicBoolean(false)
         val observed = client.newBuilder().addNetworkInterceptor { chain ->
             chain.proceed(chain.request()).also { received.set(true) }
         }.build()
-        val api = DeliveryApi(baseUrl, identityCalls(observed)).apply {
+        val api = DeliveryApi(baseUrl, identityCalls(observed) { received.set(true) }).apply {
             accessTokenProvider =
                 { token }
         }
+        val request = UploadRequest(selectItems().map(::uploadItem), messageId)
+        if (request.items.isEmpty()) return emptyList()
+        val uncertain = List(request.items.size) { TestMessageResult.Uncertain }
         repeat(2) { attempt ->
-            if (attempt > 0 && selectItems() != items) return null
+            if (attempt > 0 && selectItems().map(::uploadItem) != request.items) return null
             received.set(false)
             val response = try {
                 api.postMessagesWithHttpInfo(request)
             } catch (_: IOException) {
                 if (attempt == 0 && !received.get()) return@repeat
-                return List(items.size) { TestMessageResult.Uncertain }
+                return uncertain
             } catch (_: SerializationException) {
-                return List(items.size) { TestMessageResult.Uncertain }
+                return uncertain
             }
             val code = responseCode(response)
             if (attempt == 0 && response.statusCode == 503 &&
@@ -73,13 +62,18 @@ class TestDeliveryService(private val baseUrl: String, client: OkHttpClient) :
             ) {
                 return@repeat
             }
-            if (requestError(response.statusCode, code)) {
-                return List(items.size) { TestMessageResult.RequestError }
-            }
-            return result(response, request)
+            return result(response, request, code, recovered = attempt > 0)
         }
-        return List(items.size) { TestMessageResult.Uncertain }
+        return uncertain
     }
+
+    private fun uploadItem(item: DeliveryItem) = UploadItem(
+        ciphertext = item.encrypted.ciphertext,
+        cryptoVersion = 1,
+        nonce = item.encrypted.nonce,
+        pairingId = item.pairingId,
+        receiverId = item.receiverId
+    )
 
     private fun requestError(status: Int, code: String?): Boolean =
         status in setOf(400, 422) && code in setOf("invalid_request", "validation_failed")
@@ -110,23 +104,27 @@ class TestDeliveryService(private val baseUrl: String, client: OkHttpClient) :
 
     private fun result(
         response: ApiResponse<UploadResponse?>,
-        request: UploadRequest
+        request: UploadRequest,
+        code: String?,
+        recovered: Boolean
     ): List<TestMessageResult> {
         val uncertain = List(request.items.size) { TestMessageResult.Uncertain }
+        if (requestError(response.statusCode, code)) {
+            return if (recovered) {
+                uncertain
+            } else {
+                List(request.items.size) {
+                    TestMessageResult.RequestError
+                }
+            }
+        }
         if (response !is Success || response.statusCode != 207) return uncertain
         val result = response.data ?: return uncertain
-        if (result.messageId != request.messageId || result.results.size != request.items.size ||
-            result.results.map { it.index }.toSet() !=
-            request.items.indices.map { it.toLong() }.toSet()
-        ) {
-            return uncertain
-        }
-        val indexed = result.results.associateBy { it.index }
+        if (result.messageId != request.messageId) return uncertain
+        val indexed = result.results.groupBy { it.index }
         return request.items.mapIndexed { index, item ->
-            val outcome = indexed.getValue(index.toLong())
-            if (outcome.receiverId ==
-                item.receiverId
-            ) {
+            val outcome = indexed[index.toLong()]?.singleOrNull()
+            if (outcome != null && outcome.receiverId == item.receiverId) {
                 status(outcome)
             } else {
                 TestMessageResult.Uncertain

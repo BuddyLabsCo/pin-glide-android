@@ -1,18 +1,9 @@
 package com.buddylabs.pinglide.domain.forwarding
 
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
-import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
-import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
-import com.buddylabs.pinglide.domain.identity.ManagementCredential
-import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.RenewalService
-import com.buddylabs.pinglide.domain.identity.SenderIdentity
-import com.buddylabs.pinglide.domain.identity.UploadCredential
-import com.buddylabs.pinglide.domain.pairing.OwnPairing
-import com.buddylabs.pinglide.domain.pairing.PairingSnapshot
-import com.buddylabs.pinglide.domain.pairing.PairingStore
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
@@ -58,7 +49,7 @@ class ForwardingTimestampTest {
     @Test
     fun delayedExtractionKeepsTheSmsTimeAcrossTargetsAndIdenticalHttpRecovery() = runBlocking {
         withTimeout(5_000) {
-            val store = MessageStore(identity())
+            val store = MessageStore(messageIdentity(now))
             val renewal =
                 CredentialRenewal(
                     store,
@@ -143,7 +134,7 @@ class ForwardingTimestampTest {
 
     @Test
     fun missingOrInvalidSmsTimeStillDeliversTheOriginalTextWithEmptyOtp() = runBlocking {
-        val store = MessageStore(identity())
+        val store = MessageStore(messageIdentity(now))
         val renewal =
             CredentialRenewal(
                 store,
@@ -160,7 +151,15 @@ class ForwardingTimestampTest {
             TestDeliveryService { _, _, select ->
                 delivered.addAll(
                     select().map {
-                        decrypt(it.encrypted, checkNotNull(it.target.key))
+                        decrypt(
+                            it.encrypted,
+                            checkNotNull(
+                                store.items.single { target ->
+                                    target.pairingId ==
+                                        it.pairingId
+                                }.key
+                            )
+                        )
                     }
                 )
                 listOf(TestMessageResult.Received, TestMessageResult.Received)
@@ -188,7 +187,7 @@ class ForwardingTimestampTest {
     fun testCreationTimePrecedesCredentialWorkAndChangesOnTheNextDeliberateSend() = runBlocking {
         withTimeout(5_000) {
             val clock = MessageClock(now)
-            val store = MessageStore(identity(expiry = now.minusSeconds(1)))
+            val store = MessageStore(messageIdentity(now, expiry = now.minusSeconds(1)))
             val renewing = CompletableDeferred<Unit>()
             val renewed = CompletableDeferred<Unit>()
             val renewal = CredentialRenewal(
@@ -199,7 +198,7 @@ class ForwardingTimestampTest {
                     RenewalReply(
                         operation.operationId,
                         operation.attempt.toLong(),
-                        identity("renewed")
+                        messageIdentity(now, "renewed")
                     )
                 },
                 this,
@@ -213,7 +212,15 @@ class ForwardingTimestampTest {
                 TestDeliveryService { _, _, select ->
                     delivered.addAll(
                         select().map {
-                            decrypt(it.encrypted, checkNotNull(it.target.key))
+                            decrypt(
+                                it.encrypted,
+                                checkNotNull(
+                                    store.items.single { target ->
+                                        target.pairingId ==
+                                            it.pairingId
+                                    }.key
+                                )
+                            )
                         }
                     )
                     listOf(TestMessageResult.Received)
@@ -237,11 +244,15 @@ class ForwardingTimestampTest {
     @Test
     fun homeConfirmsRemovalWithTheManagementCredentialRenewedAfterUpload() = runTest {
         val clock = MessageClock(now)
-        val store = MessageStore(identity(managementExpiry = now.plusSeconds(301)))
+        val store = MessageStore(messageIdentity(now, managementExpiry = now.plusSeconds(301)))
         val renewal = CredentialRenewal(
             store,
             RenewalService { _, operation ->
-                RenewalReply(operation.operationId, operation.attempt.toLong(), identity("renewed"))
+                RenewalReply(
+                    operation.operationId,
+                    operation.attempt.toLong(),
+                    messageIdentity(now, "renewed")
+                )
             },
             this,
             clock
@@ -253,7 +264,7 @@ class ForwardingTimestampTest {
             ::encryptTestMessage,
             TestDeliveryService { token, _, select ->
                 assertEquals("upload-initial", token)
-                assertEquals("pairing-0", select().single().target.pairingId)
+                assertEquals("pairing-0", select().single().pairingId)
                 uploads++
                 clock.current = now.plusSeconds(2)
                 listOf(TestMessageResult.InvalidPairing)
@@ -274,7 +285,7 @@ class ForwardingTimestampTest {
 
     @Test
     fun switchingAuthorityDuringInventoryDiscardsTheRejectedOutcome() = runTest {
-        val store = MessageStore(identity())
+        val store = MessageStore(messageIdentity(now))
         val renewal = CredentialRenewal(
             store,
             { _, _ -> error("Unexpected renewal") },
@@ -287,7 +298,13 @@ class ForwardingTimestampTest {
         val outcome = message.sendFromHome("pairing-0") {
             inventoryReads++
             val generation = store.read().generation
-            assertTrue(store.accept(generation, identity(senderId = "replacement"), LoginAttempt()))
+            assertTrue(
+                store.accept(
+                    generation,
+                    messageIdentity(now, senderId = "replacement"),
+                    LoginAttempt()
+                )
+            )
             assertTrue(renewal.resumeSession(renewal.sessionGeneration))
             emptyList()
         }
@@ -298,7 +315,7 @@ class ForwardingTimestampTest {
 
     @Test
     fun aPresentPairingRetainsTheAuthorizationError() = runTest {
-        val store = MessageStore(identity())
+        val store = MessageStore(messageIdentity(now))
         val clock = MessageClock(now)
         val renewal = CredentialRenewal(
             store,
@@ -324,7 +341,7 @@ class ForwardingTimestampTest {
 
     @Test
     fun removalCannotBeConfirmedByAnInventoryResponseFromASupersededGeneration() = runTest {
-        val store = MessageStore(identity())
+        val store = MessageStore(messageIdentity(now))
         val renewal = CredentialRenewal(
             store,
             { _, _ -> error("Unexpected renewal") },
@@ -340,7 +357,7 @@ class ForwardingTimestampTest {
                     authorized,
                     authorized.copy(
                         generation = authorized.generation + 1,
-                        identity = identity("new")
+                        identity = messageIdentity(now, "new")
                     )
                 )
             )
@@ -353,7 +370,7 @@ class ForwardingTimestampTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun stalledInventoryReturnsTheSpecificErrorAtTheLookupDeadline() = runTest {
-        val store = MessageStore(identity())
+        val store = MessageStore(messageIdentity(now))
         val clock = MessageClock(now)
         val renewal = CredentialRenewal(
             store,
@@ -385,23 +402,10 @@ class ForwardingTimestampTest {
     }
 
     private fun rejectedDelivery(onUpload: () -> Unit = {}) = TestDeliveryService { _, _, select ->
-        assertEquals("pairing-0", select().single().target.pairingId)
+        assertEquals("pairing-0", select().single().pairingId)
         onUpload()
         listOf(TestMessageResult.InvalidPairing)
     }
-
-    private fun identity(
-        token: String = "initial",
-        expiry: Instant = now.plusSeconds(3_600),
-        managementExpiry: Instant = expiry,
-        senderId: String = "sender"
-    ) = SenderIdentity(
-        "account",
-        senderId,
-        ManagementCredential("management-$token", managementExpiry.toString()),
-        UploadCredential("upload-$token", expiry.toString()),
-        RefreshCredential("refresh-$token", now.plusSeconds(86_400).toString())
-    )
 
     private fun decrypt(encrypted: TestCiphertext, key: ByteArray): JsonObject {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -423,72 +427,5 @@ class ForwardingTimestampTest {
         override fun getZone(): ZoneId = ZoneOffset.UTC
 
         override fun withZone(zone: ZoneId): Clock = Clock.fixed(current, zone)
-    }
-
-    private class MessageStore(identity: SenderIdentity) :
-        IdentityStore,
-        PairingStore {
-        private var authority = IdentitySnapshot(1, identity)
-        var items = List(2) { index ->
-            OwnPairing(
-                "pairing-$index",
-                "receiver-$index",
-                "Target $index",
-                key = ByteArray(32) {
-                    (
-                        it +
-                            index
-                        ).toByte()
-                }
-            )
-        }
-            private set
-
-        override suspend fun read(): IdentitySnapshot = authority
-
-        override suspend fun readPairings(): PairingSnapshot =
-            PairingSnapshot(authority, items = items)
-
-        override suspend fun updateRenewal(
-            expected: IdentitySnapshot,
-            replacement: IdentitySnapshot,
-            attempt: LoginAttempt
-        ): Boolean = authority === expected && attempt.commit { authority = replacement }
-
-        override suspend fun reserveEncryption(
-            expected: PairingSnapshot,
-            pairingId: String
-        ): Boolean {
-            check(authority === expected.authority)
-            items =
-                items.map {
-                    if (it.pairingId ==
-                        pairingId
-                    ) {
-                        it.copy(encryptions = it.encryptions + 1)
-                    } else {
-                        it
-                    }
-                }
-            return true
-        }
-
-        override suspend fun accept(
-            expectedGeneration: Long,
-            identity: SenderIdentity,
-            attempt: LoginAttempt
-        ): Boolean = authority.generation == expectedGeneration &&
-            attempt.commit { authority = IdentitySnapshot(expectedGeneration + 1, identity) }
-
-        override suspend fun reconcile(
-            expected: PairingSnapshot,
-            items: List<RemotePairing>
-        ): Boolean = error("Unexpected reconciliation")
-
-        override suspend fun select(
-            expected: PairingSnapshot,
-            pairingId: String,
-            enabled: Boolean
-        ): Boolean = error("Unexpected preference change")
     }
 }

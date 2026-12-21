@@ -51,7 +51,7 @@ internal fun pairingTestMessageWithSimulatedReceipt(
     ::encryptTestMessage,
     TestDeliveryService { _, _, selectItems ->
         val items = selectItems()
-        testedPairings.addAll(items.map { it.target.pairingId })
+        testedPairings.addAll(items.map { it.pairingId })
         items.map { TestMessageResult.Received }
     }
 )
