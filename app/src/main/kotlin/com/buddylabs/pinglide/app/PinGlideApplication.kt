@@ -38,7 +38,6 @@ import com.buddylabs.pinglide.platform.crypto.PairingCryptography
 import com.buddylabs.pinglide.platform.crypto.PairingQrReader
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
-import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 import com.buddylabs.pinglide.platform.qq.QqConnectAuthorization
 import java.util.concurrent.TimeUnit
@@ -49,15 +48,11 @@ import kotlinx.coroutines.launch
 
 class PinGlideApplication : Application() {
     val qqAuthorization by lazy { QqConnectAuthorization(this) }
-    val oidcAuthorization by lazy { OidcAuthorization(this) }
     private val identityStore by lazy { ProtectedIdentityStore(this) }
     private val providerCache = ProviderCredentialCache()
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val identityClient by lazy { serviceHttpClient(BuildConfig.DEBUG) }
     private val loginService by lazy { QqLoginService(BuildConfig.SERVICE_URL, identityClient) }
-    private val senderRevocationService by lazy {
-        ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient)
-    }
     private val authorization = QqAuthorization {
         check(BuildConfig.SERVICE_URL.isNotBlank())
         qqAuthorization.authorize()
@@ -154,12 +149,8 @@ class PinGlideApplication : Application() {
             accountSenders,
             credentialRenewal,
             authorization,
-            senderRevocationService,
-            processScope,
-            ownerChallenges = { identity, senderId ->
-                senderRevocationService.challenge(identity, senderId)
-            },
-            challengeAuthorization = oidcAuthorization
+            ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient),
+            processScope
         )
     }
 
@@ -194,8 +185,7 @@ class PinGlideApplication : Application() {
         authorization = authorization,
         service = loginService,
         renewal = credentialRenewal,
-        deviceName = DeviceInfo(this)::senderName,
-        challengeAuthorization = oidcAuthorization
+        deviceName = DeviceInfo(this)::senderName
     )
 
     fun senderRestoration() = SenderRestoration(
@@ -203,8 +193,7 @@ class PinGlideApplication : Application() {
         authorization = authorization,
         service = loginService,
         renewal = credentialRenewal,
-        deviceName = DeviceInfo(this)::senderName,
-        challengeAuthorization = oidcAuthorization
+        deviceName = DeviceInfo(this)::senderName
     )
 
     fun pairingEntry(scope: CoroutineScope) = PairingEntry(

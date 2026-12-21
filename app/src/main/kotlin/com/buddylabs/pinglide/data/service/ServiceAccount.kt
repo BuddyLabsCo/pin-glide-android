@@ -15,16 +15,16 @@ class ServiceAccount(private val baseUrl: String, private val client: Call.Facto
     override suspend fun profile(identity: SenderIdentity): String? {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
-            accessTokenProvider = { identity.management.token }
+            accessTokenProvider = { identity.upload.token }
         }
         val response = api.getSelfAccountWithHttpInfo()
         if (response is ClientError) requireCurrentSenderAccess(response.statusCode, response.body)
         if (response !is Success || response.statusCode != 200 ||
-            response.data?.sub != identity.accountId
+            response.data?.accountId != identity.accountId
         ) {
             throw AuthorizationCheckException()
         }
-        return response.data.displayName()
+        return response.data.nickname?.takeIf { it.isNotBlank() }
     }
 
     override suspend fun logout(credential: RefreshCredential) {

@@ -1,8 +1,6 @@
 package com.buddylabs.pinglide.data.storage
 
-import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.pairing.OwnPairing
-import com.buddylabs.pinglide.domain.pairing.PairingSnapshot
 import com.buddylabs.pinglide.platform.crypto.ProtectedSnapshot
 import com.buddylabs.pinglide.platform.crypto.SnapshotProtection
 import java.security.GeneralSecurityException
@@ -13,7 +11,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.int
@@ -21,7 +18,6 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 
 internal fun Json.readPairing(
     document: JsonObject,
@@ -51,32 +47,6 @@ internal fun Json.readPairing(
         null
     }
     return metadata.copy(key = key)
-}
-
-internal fun IdentitySnapshot.retainedPairingOwner() = identity?.let { it.accountId to it.senderId }
-    ?: restoration?.let { it.accountId to it.senderId }
-
-internal fun Json.readPairings(
-    document: JsonObject,
-    authority: IdentitySnapshot,
-    protection: SnapshotProtection
-): PairingSnapshot {
-    val items = document["pairings"]?.jsonArray?.map { entry ->
-        readPairing(document, entry.jsonObject, protection)
-    }.orEmpty()
-    val owner = authority.retainedPairingOwner()
-    if (items.isNotEmpty()) {
-        require(document["pairingsAccountId"]?.jsonPrimitive?.content == owner?.first)
-        require(document["pairingsSenderId"]?.jsonPrimitive?.content == owner?.second)
-        require(items.map { it.pairingId }.distinct().size == items.size)
-    }
-    return PairingSnapshot(
-        authority,
-        document["pairingsRevision"]?.jsonPrimitive?.long ?: 0,
-        document["pairingsListed"]?.jsonPrimitive?.boolean ?: false,
-        items.filter { it.provisionalSessionId == null },
-        items.filter { it.provisionalSessionId != null }
-    )
 }
 
 internal fun Json.protectPairingKeys(

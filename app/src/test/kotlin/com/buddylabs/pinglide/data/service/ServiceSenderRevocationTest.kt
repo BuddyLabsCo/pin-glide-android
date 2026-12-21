@@ -1,7 +1,6 @@
 package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
-import com.buddylabs.pinglide.domain.identity.OwnerProof
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -14,7 +13,6 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -41,7 +39,7 @@ class ServiceSenderRevocationTest {
 
         assertEquals(
             RevocationReply.CurrentSenderRevoked,
-            service.revoke(identity, "sender", OwnerProof("context", "fresh-proof"))
+            service.revoke(identity, "sender", "fresh-proof")
         )
         assertEquals(1, calls)
     }
@@ -49,23 +47,18 @@ class ServiceSenderRevocationTest {
     @Test
     fun otherTargetClosureAndMismatchedProblemsRemainUnconfirmed() = runBlocking {
         val cases = listOf(
-            Triple("other-sender", 404, "resource_not_found"),
-            Triple("sender", 401, "credential_invalid"),
-            Triple("sender", 503, "service_unavailable")
+            Triple("other-sender", 409, "device_registration_revoked"),
+            Triple("sender", 403, "device_registration_revoked"),
+            Triple("sender", 409, "unknown_problem")
         )
-        for ((index, case) in cases.withIndex()) {
-            val (target, status, code) = case
+        for ((target, status, code) in cases) {
             val service = ServiceSenderRevocation(
                 "https://example.invalid",
                 Call.Factory { request -> responseCall(request, status, code, status) }
             )
             assertEquals(
-                when (index) {
-                    0 -> RevocationReply.WrongAccount
-                    1 -> RevocationReply.ProofFailed
-                    else -> RevocationReply.Unconfirmed
-                },
-                service.revoke(identity, target, OwnerProof("context", "fresh-proof"))
+                RevocationReply.Unconfirmed,
+                service.revoke(identity, target, "fresh-proof")
             )
         }
         val mismatched = ServiceSenderRevocation(
@@ -76,7 +69,7 @@ class ServiceSenderRevocationTest {
         )
         assertEquals(
             RevocationReply.Unconfirmed,
-            mismatched.revoke(identity, "sender", OwnerProof("context", "fresh-proof"))
+            mismatched.revoke(identity, "sender", "fresh-proof")
         )
     }
 
@@ -86,74 +79,14 @@ class ServiceSenderRevocationTest {
             "https://example.invalid",
             Call.Factory { request -> responseCall(request, 204, "", 204) }
         )
-        assertEquals(
-            RevocationReply.Revoked,
-            service.revoke(identity, "sender", OwnerProof("context", "fresh-proof"))
-        )
-    }
-
-    @Test
-    fun requestUsesDistinctOwnerContextAndIdToken() = runBlocking {
-        var requestBody = ""
-        val service = ServiceSenderRevocation(
-            "https://example.invalid",
-            Call.Factory { request ->
-                val buffer = Buffer()
-                request.body?.writeTo(buffer)
-                requestBody = buffer.readUtf8()
-                responseCall(request, 204, "", 204)
-            }
-        )
-
-        assertEquals(
-            RevocationReply.Revoked,
-            service.revoke(identity, "sender", OwnerProof("owner-context", "signed-id-token"))
-        )
-        org.junit.Assert.assertTrue(requestBody.contains("\"contextId\":\"owner-context\""))
-        org.junit.Assert.assertTrue(requestBody.contains("\"idToken\":\"signed-id-token\""))
-    }
-
-    @Test
-    fun emptyOwnerContextStartsOwnerChallengeBeforeRevocation() = runBlocking {
-        var calls = 0
-        val service = ServiceSenderRevocation(
-            "https://example.invalid",
-            Call.Factory { request ->
-                calls++
-                if (calls == 1) {
-                    responseCall(
-                        request,
-                        200,
-                        "",
-                        200,
-                        body = """{
-                            "clientId":"pin-glide",
-                            "contextId":"issued-context",
-                            "discoveryUrl":"https://id.example/.well-known/openid-configuration",
-                            "expiresAt":"2030-01-01T00:05:00Z",
-                            "issuer":"https://id.example",
-                            "nonce":"nonce"
-                        }"""
-                    )
-                } else {
-                    responseCall(request, 204, "", 204)
-                }
-            }
-        )
-
-        assertEquals(
-            RevocationReply.Revoked,
-            service.revoke(identity, "sender", OwnerProof("", "signed-id-token"))
-        )
-        assertEquals(2, calls)
+        assertEquals(RevocationReply.Revoked, service.revoke(identity, "sender", "fresh-proof"))
     }
 
     private fun responseCall(
         request: Request,
         status: Int,
         code: String,
-        problemStatus: Int,
-        body: String? = null
+        problemStatus: Int
     ): Call = object : Call by client.newCall(request) {
         override fun enqueue(responseCallback: Callback) {
             responseCallback.onResponse(
@@ -164,14 +97,12 @@ class ServiceSenderRevocationTest {
                     .code(status)
                     .message("Response")
                     .body(
-                        (
-                            body ?: """{
+                        """{
                                 "status":$problemStatus,"code":"$code",
                                 "detail":"Closed","requestId":"request",
                                 "title":"Closed","type":"/problems/$code"
                             }
-                            """.trimIndent()
-                            ).toResponseBody()
+                        """.trimIndent().toResponseBody()
                     )
                     .build()
             )

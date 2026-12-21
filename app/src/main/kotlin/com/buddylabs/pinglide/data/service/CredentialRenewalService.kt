@@ -2,12 +2,15 @@ package com.buddylabs.pinglide.data.service
 
 import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.CurrentSenderRevokedException
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RenewalFailure
 import com.buddylabs.pinglide.domain.identity.RenewalOperation
 import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.RenewalService
 import com.buddylabs.pinglide.domain.identity.RenewalServiceException
+import com.buddylabs.pinglide.domain.identity.SenderIdentity
+import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.generated.http.api.IdentityApi
 import com.buddylabs.pinglide.generated.http.infrastructure.ClientError
 import com.buddylabs.pinglide.generated.http.infrastructure.ServerError
@@ -51,7 +54,17 @@ class CredentialRenewalService(baseUrl: String, client: Call.Factory) : RenewalS
 
             else -> throw RenewalServiceException(RenewalFailure.Uncertain)
         } ?: throw RenewalServiceException(RenewalFailure.Uncertain)
-        return bundle.toRenewalReply()
+        return RenewalReply(
+            bundle.operationId,
+            bundle.attempt,
+            SenderIdentity(
+                bundle.accountId,
+                bundle.senderId,
+                ManagementCredential(bundle.userSession.token, bundle.userSession.expiresAt),
+                UploadCredential(bundle.uploader.token, bundle.uploader.expiresAt),
+                RefreshCredential(bundle.refresh.token, bundle.refresh.expiresAt)
+            )
+        )
     }
 }
 
