@@ -34,7 +34,8 @@ class SmsForwarding(
         return try {
             val authority = store.readPairings().authority
             authority.identity?.let { identity ->
-                authority.refreshState == RefreshState.Active &&
+                !authority.refreshState.closesRegistration &&
+                    authority.refreshState != RefreshState.LoggedOut &&
                     !renewal.isRegistrationClosed(identity) && intakeSession() == session
             } == true
         } catch (_: IdentityStorageException) {

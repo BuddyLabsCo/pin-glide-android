@@ -17,6 +17,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.domain.identity.AccountNoticeSource
 import com.buddylabs.pinglide.domain.identity.AccountPresentation
 import com.buddylabs.pinglide.domain.identity.AccountService
 import com.buddylabs.pinglide.domain.identity.AccountSession
@@ -92,7 +93,7 @@ internal class AccountScreenFixture(
                         failOnDisposal = false
                         check(account.state.value.loading)
                         sendFailure()
-                        check(account.state.value.failed)
+                        check(account.state.value.notice?.source == AccountNoticeSource.Profile)
                     }
                 }
             }

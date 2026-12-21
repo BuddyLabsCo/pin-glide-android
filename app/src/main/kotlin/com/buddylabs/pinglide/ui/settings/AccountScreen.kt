@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.AccountNoticeSource
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.AccountState
 import com.buddylabs.pinglide.domain.identity.AccountSwitchState
@@ -55,8 +56,8 @@ internal fun AccountScreen(account: AccountSession, onBack: () -> Unit, onLogout
     val state by account.state.collectAsState()
     val switchState by account.switchState.collectAsState()
     LaunchedEffect(account) { account.open() }
-    val noticeGeneration = rememberFailureNotice(state.failureGeneration)
-    val message = if (state.switchFailure) {
+    val noticeGeneration = rememberFailureNotice(state.notice?.generation)
+    val message = if (state.notice?.source == AccountNoticeSource.Switch) {
         R.string.account_switch_failed
     } else {
         R.string.account_error
@@ -118,6 +119,12 @@ private enum class AccountExitAction(
     )
 }
 
+private data class AccountExitSelection(
+    val action: AccountExitAction,
+    val focus: FocusRequester,
+    val confirm: () -> Unit
+)
+
 @Composable
 private fun AccountScreenContent(
     state: AccountState,
@@ -125,35 +132,29 @@ private fun AccountScreenContent(
     onLogout: () -> Unit,
     onSwitch: () -> Unit
 ) {
-    var selected by remember { mutableStateOf<AccountExitAction?>(null) }
+    var selected by remember { mutableStateOf<AccountExitSelection?>(null) }
     val logoutFocus = remember { FocusRequester() }
     val switchFocus = remember { FocusRequester() }
     val pending = switchState == AccountSwitchState.Pending
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AccountProfileCard(state)
         AccountExitRow(AccountExitAction.Logout, logoutFocus, pending) {
-            selected = AccountExitAction.Logout
+            selected = AccountExitSelection(AccountExitAction.Logout, logoutFocus, onLogout)
         }
         AccountExitRow(AccountExitAction.Switch, switchFocus, pending) {
-            selected = AccountExitAction.Switch
+            selected = AccountExitSelection(AccountExitAction.Switch, switchFocus, onSwitch)
         }
     }
-    selected?.let { action ->
+    selected?.let { selection ->
         AccountExitConfirmationDialog(
-            action,
+            selection.action,
             onCancel = {
                 selected = null
-                when (action) {
-                    AccountExitAction.Logout -> logoutFocus.requestFocus()
-                    AccountExitAction.Switch -> switchFocus.requestFocus()
-                }
+                selection.focus.requestFocus()
             },
             onConfirm = {
                 selected = null
-                when (action) {
-                    AccountExitAction.Logout -> onLogout()
-                    AccountExitAction.Switch -> onSwitch()
-                }
+                selection.confirm()
             }
         )
     }

@@ -45,6 +45,20 @@ enum class AuthorizationState {
     LoggedOut
 }
 
+internal val AuthorizationState.allowsAccountFeedback: Boolean
+    get() = when (this) {
+        AuthorizationState.LoginRequired,
+        AuthorizationState.RecoveryRequired,
+        AuthorizationState.RegistrationRevoked,
+        AuthorizationState.RegistrationClosed,
+        AuthorizationState.LoggedOut -> false
+
+        else -> true
+    }
+
+internal fun CredentialRenewal.canReportAccountFeedback(session: Long): Boolean =
+    isSessionCurrent(session) && state.value.allowsAccountFeedback
+
 internal fun IdentitySnapshot.authorizationFailure(
     loggedOut: Boolean,
     registrationClosed: Boolean

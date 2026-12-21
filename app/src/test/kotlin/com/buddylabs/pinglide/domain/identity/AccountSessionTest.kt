@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,9 +51,8 @@ class AccountSessionTest {
         refresh.response.completeExceptionally(AuthorizationCheckException())
         refresh.job.join()
         val failure = account.state.value
-        assertTrue(failure.failed)
+        assertEquals(AccountNoticeSource.Profile, failure.notice?.source)
         assertEquals("Example", failure.nickname)
-        assertTrue(failure.failureGeneration != null)
         assertEquals(identity, store.read().identity)
 
         account.close()
@@ -65,7 +65,7 @@ class AccountSessionTest {
         restored.job.join()
         val backgroundFailure = account.state.value
         assertEquals("Example", backgroundFailure.nickname)
-        assertEquals(backgroundFailure.failureGeneration, account.backgroundFailures.first())
+        assertEquals(backgroundFailure.notice?.generation, account.backgroundFailures.first())
         assertNoBackgroundFeedback()
     }
 
@@ -79,8 +79,7 @@ class AccountSessionTest {
         pending.job.join()
         assertEquals("Example", account.state.value.nickname)
         assertFalse(account.state.value.loading)
-        assertFalse(account.state.value.failed)
-        assertNull(account.state.value.failureGeneration)
+        assertNull(account.state.value.notice)
         assertNoBackgroundFeedback()
     }
 
@@ -92,8 +91,7 @@ class AccountSessionTest {
             account.open()
             account.state.first { !it.loading }
             assertEquals("Example", account.state.value.nickname)
-            assertFalse(account.state.value.failed)
-            assertNull(account.state.value.failureGeneration)
+            assertNull(account.state.value.notice)
             assertTrue(calls.tryReceive().isFailure)
             assertNoBackgroundFeedback()
             account.close()
@@ -110,7 +108,7 @@ class AccountSessionTest {
         outstanding.job.join()
         assertNull(account.state.value.presentation)
         assertFalse(account.state.value.established)
-        assertNull(account.state.value.failureGeneration)
+        assertNull(account.state.value.notice)
         assertEquals(AuthorizationState.LoggedOut, renewal.state.value)
         assertNoBackgroundFeedback()
     }
@@ -173,7 +171,7 @@ class AccountSessionTest {
         openAccount()
         account.switchAccount()
         switches.receive().second.completeExceptionally(AuthorizationCheckException())
-        account.state.first { it.switchFailure }
+        account.state.first { it.notice?.source == AccountNoticeSource.Switch }
         assertEquals(identity, store.snapshot.identity)
         assertEquals(listOf("pairing-key"), store.pairingKeys)
         assertEquals("Example", account.state.value.nickname)
@@ -189,15 +187,12 @@ class AccountSessionTest {
         account.close()
         pending.second.completeExceptionally(AuthorizationCheckException())
         account.switchState.first { it == AccountSwitchState.Idle }
-        assertFalse(account.state.value.switchFailure)
-        assertNull(account.state.value.failureGeneration)
+        assertNull(account.state.value.notice)
         account.open()
         val refresh = calls.receive()
         refresh.response.completeExceptionally(AuthorizationCheckException())
         refresh.job.join()
-        assertFalse(account.state.value.switchFailure)
-        assertTrue(account.state.value.failed)
-        assertTrue(account.state.value.failureGeneration != null)
+        assertEquals(AccountNoticeSource.Profile, account.state.value.notice?.source)
         assertEquals("Example", account.state.value.nickname)
     }
 
@@ -236,21 +231,122 @@ class AccountSessionTest {
         )
         check.check()
         val first = account.backgroundFailures.first()
-        assertEquals(account.state.value.failureGeneration, first)
+        assertEquals(AccountNoticeSource.Authorization, account.state.value.notice?.source)
+        assertEquals(account.state.value.notice?.generation, first)
         assertEquals("Example", account.state.value.nickname)
         available = true
         check.check()
-        assertFalse(account.state.value.failed)
-        assertNull(account.state.value.failureGeneration)
+        assertNull(account.state.value.notice)
         available = false
         check.check()
         val later = account.backgroundFailures.first()
+        assertEquals(AccountNoticeSource.Authorization, account.state.value.notice?.source)
         assertTrue(later > first)
-        assertEquals(later, account.state.value.failureGeneration)
+        assertEquals(later, account.state.value.notice?.generation)
         assertEquals(AuthorizationState.Ready, renewal.state.value)
         assertEquals(identity, store.snapshot.identity)
         assertEquals(listOf("pairing-key"), store.pairingKeys)
         assertEquals("Example", account.state.value.nickname)
+    }
+
+    @Test
+    fun concurrentSuccessfulCheckPreservesProfileFailureOnPageAndInBackground() {
+        for (fromPage in listOf(true, false)) {
+            withFixture {
+                cacheProfile()
+                if (!fromPage) {
+                    assertTrue(renewal.resumeSession(renewal.sessionGeneration))
+                    renewal.recover()
+                }
+                val entered = CompletableDeferred<Unit>()
+                val response = CompletableDeferred<Unit>()
+                val checking = scope.async {
+                    authorizationCheck {
+                        entered.complete(Unit)
+                        response.await()
+                    }.check()
+                }
+                entered.await()
+                if (fromPage) account.open() else account.refreshSession()
+                val profile = calls.receive()
+                profile.response.completeExceptionally(AuthorizationCheckException())
+                profile.job.join()
+                val notice = checkNotNull(account.state.value.notice)
+                assertEquals(AccountNoticeSource.Profile, notice.source)
+                response.complete(Unit)
+                checking.await()
+                assertEquals(notice, account.state.value.notice)
+                assertEquals("Example", account.state.value.nickname)
+                if (!fromPage) {
+                    assertEquals(notice.generation, account.backgroundFailures.first())
+                    assertTrue(account.isBackgroundFailureCurrent(notice.generation))
+                }
+                assertNoBackgroundFeedback()
+                authorizationCheck { throw AuthorizationCheckException() }.check()
+                val later = checkNotNull(account.state.value.notice)
+                assertEquals(AccountNoticeSource.Authorization, later.source)
+                assertTrue(later.generation > notice.generation)
+                assertEquals("Example", account.state.value.nickname)
+                if (!fromPage) assertEquals(later.generation, account.backgroundFailures.first())
+                assertNoBackgroundFeedback()
+            }
+        }
+    }
+
+    @Test
+    fun lateForegroundOutageAfterProfileRejectionCannotPublishFeedback() = withFixture {
+        cacheProfile()
+        val entered = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        val checking = scope.async {
+            authorizationCheck {
+                entered.complete(Unit)
+                response.await()
+            }.check()
+        }
+        entered.await()
+        account.open()
+        val profile = calls.receive()
+        renewalFailure = RenewalFailure.CredentialRevoked
+        profile.response.completeExceptionally(AccountAccessRejectedException())
+        profile.job.join()
+        assertEquals(AuthorizationState.LoginRequired, renewal.state.value)
+        response.completeExceptionally(AuthorizationCheckException())
+        checking.await()
+        assertNull(account.state.value.notice)
+        assertEquals("Example", account.state.value.nickname)
+        assertNoBackgroundFeedback()
+    }
+
+    @Test
+    fun lateProfileOutageAfterForegroundRejectionCannotPublishFeedback() = withFixture {
+        cacheProfile()
+        account.open()
+        val profile = calls.receive()
+        renewalFailure = RenewalFailure.CredentialRevoked
+        authorizationCheck { throw AccountAccessRejectedException() }.check()
+        assertEquals(AuthorizationState.LoginRequired, renewal.state.value)
+        profile.response.completeExceptionally(AuthorizationCheckException())
+        profile.job.join()
+        assertNull(account.state.value.notice)
+        assertFalse(account.state.value.loading)
+        assertEquals("Example", account.state.value.nickname)
+        assertNoBackgroundFeedback()
+    }
+
+    @Test
+    fun queuedBackgroundNoticeIsObsoleteWhenAuthorityEntersHomeRecovery() = withFixture {
+        cacheProfile()
+        authorizationCheck { throw AuthorizationCheckException() }.check()
+        val notice = account.backgroundFailures.first()
+        assertTrue(account.isBackgroundFailureCurrent(notice))
+        renewalFailure = RenewalFailure.CredentialRevoked
+        authorizationCheck { throw AccountAccessRejectedException() }.check()
+        assertEquals(AuthorizationState.LoginRequired, renewal.state.value)
+        assertFalse(account.isBackgroundFailureCurrent(notice))
+        account.state.first { it.notice == null }
+        assertEquals("Example", account.state.value.nickname)
+        assertNoBackgroundFeedback()
     }
 
     @Test
@@ -291,7 +387,7 @@ class AccountSessionTest {
 
     private class PendingRead(val job: Job, val response: CompletableDeferred<AccountPresentation>)
 
-    private class Fixture(scope: CoroutineScope) {
+    private class Fixture(val scope: CoroutineScope) {
         val clock = Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneOffset.UTC)
         val identity = SenderIdentity(
             "account",
@@ -344,6 +440,13 @@ class AccountSessionTest {
                 scope
             )
         }
+
+        fun authorizationCheck(work: suspend () -> Unit) = CurrentSenderAuthorization(
+            renewal,
+            { work() },
+            account::reportAuthorizationUnavailable,
+            account::reportAuthorizationAvailable
+        )
 
         suspend fun cacheProfile() {
             renewal.recover()

@@ -16,7 +16,7 @@ class CurrentSenderAuthorization(
         try {
             // v1.0.3 conflates inactive Accounts and unusable M; retain Home recovery.
             renewal.withAccess(CredentialAccess.Management, service::check)
-            if (renewal.isSessionCurrent(session)) onAvailable(session)
+            if (renewal.canReportAccountFeedback(session)) onAvailable(session)
         } catch (_: AccessExpiredException) {
             return
         } catch (_: AuthorizationException) {
@@ -24,7 +24,7 @@ class CurrentSenderAuthorization(
         } catch (_: IdentityStorageException) {
             return
         } catch (_: AuthorizationCheckException) {
-            if (renewal.isSessionCurrent(session)) onUnavailable(session)
+            if (renewal.canReportAccountFeedback(session)) onUnavailable(session)
         } finally {
             gate.unlock()
         }

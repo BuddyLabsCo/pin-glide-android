@@ -487,7 +487,9 @@ class CredentialRenewal(
         requireSession(session)
         requireAuthority(store.read())
         val replacement = original.copy(refreshState = refreshState)
-        if (updateAuthority(original, replacement)) replacement else store.read()
+        val current = if (updateAuthority(original, replacement)) replacement else store.read()
+        requireAuthority(current)
+        current
     }
 
     @Synchronized
