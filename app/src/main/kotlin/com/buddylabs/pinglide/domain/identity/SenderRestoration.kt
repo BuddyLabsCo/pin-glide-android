@@ -9,7 +9,7 @@ enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, 
 
 class SenderRestoration(
     private val store: IdentityStore,
-    private val authorization: QqAuthorization,
+    private val authorization: OwnerAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
@@ -62,7 +62,14 @@ class SenderRestoration(
             name.isNotBlank() && name == name.trim() &&
                 name.codePointCount(0, name.length) <= 64
         )
-        val code = authorization.authorize()
+        val code = authorization.authorize(
+            OwnerAuthorizationRequest(
+                purpose = AuthorizationPurpose.Restoration,
+                contextBinding = current.contextBinding,
+                senderBinding = saved.senderId,
+                fresh = true
+            )
+        )
         if (!isCurrent(original, current, expectedSession)) {
             return RestorationState.Idle
         }

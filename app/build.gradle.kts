@@ -90,6 +90,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.buddylabs.pinglide"
     }
 
     signingConfigs {
@@ -237,6 +238,7 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.mlkit)
     implementation(libs.barcode.scanning)
+    implementation(libs.appauth)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.tls)

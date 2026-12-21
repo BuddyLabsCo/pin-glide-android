@@ -21,7 +21,7 @@ enum class LoginState {
 
 class ExplicitLogin(
     private val store: IdentityStore,
-    private val authorization: QqAuthorization,
+    private val authorization: OwnerAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
@@ -84,7 +84,14 @@ class ExplicitLogin(
         mutableState.value = LoginState.Loading
         try {
             val name = senderName()
-            val code = authorization.authorize()
+            val code = authorization.authorize(
+                OwnerAuthorizationRequest(
+                    purpose = AuthorizationPurpose.Login,
+                    contextBinding = current.contextBinding,
+                    senderBinding = retained?.senderId,
+                    fresh = registerNew
+                )
+            )
             if (attempt !== current) return
             require(code.isNotBlank())
             check(store.read().generation == snapshot.generation)

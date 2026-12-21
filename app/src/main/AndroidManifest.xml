@@ -36,6 +36,9 @@
             android:name=".platform.sms.SmsForwardingService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+        <receiver
+            android:name=".platform.oidc.OidcAuthorizationReceiver"
+            android:exported="false" />
         <activity
             android:name=".platform.qq.QqAuthorizationActivity"
             android:exported="false"

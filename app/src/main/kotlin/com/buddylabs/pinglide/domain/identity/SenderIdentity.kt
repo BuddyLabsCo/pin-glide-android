@@ -63,9 +63,13 @@ interface IdentityStore {
     ): Boolean
 }
 
-fun interface QqAuthorization {
+fun interface OwnerAuthorization {
     suspend fun authorize(): String
+
+    suspend fun authorize(request: OwnerAuthorizationRequest): String = authorize()
 }
+
+typealias QqAuthorization = OwnerAuthorization
 
 fun interface LoginService {
     suspend fun login(code: String, deviceName: String, senderId: String?): SenderIdentity
@@ -73,14 +77,18 @@ fun interface LoginService {
 
 class IdentityStorageException : Exception("Protected identity is unavailable")
 
-class QqAuthorizationException(val cancelled: Boolean = false) :
-    Exception("QQ authorization did not complete")
+class OwnerAuthorizationException(val cancelled: Boolean = false) :
+    Exception("Owner authorization did not complete")
+
+typealias QqAuthorizationException = OwnerAuthorizationException
 
 class LoginServiceException(val registrationRevoked: Boolean = false) :
     Exception("QQ login did not complete")
 
 class LoginAttempt {
     private var active = true
+
+    val contextBinding: String = java.util.UUID.randomUUID().toString()
 
     @Volatile
     var accepted: Boolean = false

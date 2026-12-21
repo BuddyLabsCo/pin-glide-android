@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.domain.identity
 
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,7 +38,7 @@ class SenderRevocation(
     private val store: IdentityStore,
     private val inventory: AccountSenders,
     private val renewal: CredentialRenewal,
-    private val authorization: QqAuthorization,
+    private val authorization: OwnerAuthorization,
     private val service: SenderRevocationService,
     private val scope: CoroutineScope
 ) {
@@ -95,7 +96,14 @@ class SenderRevocation(
             check(identity.accountId == selection.owner.accountId)
             check(identity.senderId == selection.owner.senderId)
             if (!isCurrent(selection)) return
-            val code = authorization.authorize()
+            val code = authorization.authorize(
+                OwnerAuthorizationRequest(
+                    purpose = AuthorizationPurpose.OwnerProof,
+                    contextBinding = UUID.randomUUID().toString(),
+                    senderBinding = selection.senderId,
+                    fresh = true
+                )
+            )
             if (!isCurrent(selection)) return
             require(code.isNotBlank() && code.length <= 512)
             val current = store.read()
