@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.data.storage
 
+import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
 import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
@@ -37,6 +38,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -210,24 +213,44 @@ class ProtectedIdentityStoreTest {
         )
         val retained = file.readBytes()
         val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
-        var failure = LoginFailure.InvalidAuthentication
-        val restoration = SenderRestoration(
-            store,
-            { error("Unexpected authorization") },
-            { _, _, _, _ -> throw LoginServiceException(failure) },
-            renewal,
-            { "Phone" }
-        )
-        restoration.restore()
-        assertEquals(RestorationState.Error, restoration.state.value)
-        failure = LoginFailure.Unavailable
-        restoration.restore()
-        assertEquals(RestorationState.Unavailable, restoration.state.value)
-        failure = LoginFailure.SenderUnavailable
-        restoration.restore()
-        assertEquals(RestorationState.Error, restoration.state.value)
-        assertArrayEquals(retained, file.readBytes())
-        assertEquals(before.generation, reopened().read().generation)
+        MockWebServer().use { server ->
+            server.start()
+            val restoration = SenderRestoration(
+                store,
+                { challenge ->
+                    assertEquals("sender", challenge.senderId)
+                    "signed-id-token"
+                },
+                ServiceLogin(server.url("/").toString(), OkHttpClient()),
+                renewal,
+                { "Phone" }
+            )
+            for ((status, code, expected) in listOf(
+                Triple(401, "credential_invalid", RestorationState.Error),
+                Triple(503, "service_unavailable", RestorationState.Unavailable),
+                Triple(404, "resource_not_found", RestorationState.CannotRestore)
+            )) {
+                server.enqueueLogin(
+                    status,
+                    """{"status":$status,"code":"$code","requestId":"request",
+                        "title":"Problem","detail":"Problem","type":"/problems/problem"}"""
+                )
+                restoration.restore()
+                assertEquals(expected, restoration.state.value)
+                assertArrayEquals(retained, file.readBytes())
+            }
+            server.enqueueLogin(
+                200,
+                """{"accountId":"account","senderId":"sender",
+                    "userSession":{"token":"new-m","expiresAt":"2099-01-01T00:00:00Z"},
+                    "uploader":{"token":"new-u","expiresAt":"2099-01-01T00:00:00Z"},
+                    "refresh":{"token":"new-f","expiresAt":"2099-01-01T00:00:00Z"}}"""
+            )
+            restoration.restore()
+            assertEquals(RestorationState.Restored, restoration.state.value)
+            assertEquals(8, server.requestCount)
+        }
+        assertEquals(before.generation + 1, reopened().read().generation)
         val pairing = reopened().readPairings().items.single()
         assertArrayEquals(key, pairing.key)
         assertFalse(pairing.enabled)

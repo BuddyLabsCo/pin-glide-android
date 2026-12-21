@@ -145,3 +145,42 @@ internal class HomePairingStore(
         attempt: LoginAttempt
     ): Boolean = authority == expected && attempt.commit { authority = replacement }
 }
+
+internal object LoginRequiredStore : IdentityStore {
+    override suspend fun read(): IdentitySnapshot = IdentitySnapshot(
+        identity = identity("account"),
+        refreshState = RefreshState.LoginRequired
+    )
+
+    fun identity(accountId: String) = SenderIdentity(
+        accountId,
+        "sender",
+        ManagementCredential("management", EXPIRY),
+        UploadCredential("upload", EXPIRY),
+        RefreshCredential("refresh", EXPIRY)
+    )
+
+    override suspend fun updateRenewal(
+        expected: IdentitySnapshot,
+        replacement: IdentitySnapshot,
+        attempt: LoginAttempt
+    ): Boolean = error("Unsuccessful restoration must not update credentials")
+
+    override suspend fun accept(
+        expectedGeneration: Long,
+        identity: SenderIdentity,
+        attempt: LoginAttempt
+    ): Boolean = error("Unsuccessful restoration must not replace the Sender")
+
+    private const val EXPIRY = "2099-01-01T00:00:00Z"
+}
+
+internal fun restorationChallenge() = com.buddylabs.pinglide.domain.identity.IdentityChallenge(
+    "context",
+    "client",
+    "https://id.example/discovery",
+    "https://id.example",
+    "2099-01-01T00:00:00Z",
+    "nonce",
+    com.buddylabs.pinglide.domain.identity.IdentityPurpose.SenderRestoration
+)

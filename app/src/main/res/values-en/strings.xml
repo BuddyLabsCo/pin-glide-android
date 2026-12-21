@@ -107,7 +107,7 @@
     <string name="home_sms_restored">SMS permission is on. Forwarding has resumed.</string>
     <string name="home_login_title">Sign in again</string>
     <string name="home_login_badge">Sign-in expired</string>
-    <string name="home_login_copy">Your sign-in credentials have expired and cannot be renewed automatically. Signing in with the original Account preserves this Sender?s Pairings.</string>
+    <string name="home_login_copy">Your sign-in credentials have expired and cannot be renewed automatically. Signing in with the original Account preserves this Sender’s Pairings.</string>
     <string name="home_revoked_title">Device registration revoked</string>
     <string name="home_revoked_copy">This Sender registration is permanently closed. Forwarding has stopped.</string>
     <string name="home_details">Open target details</string>
@@ -156,7 +156,7 @@
     <string name="home_login_error">Sign-in failed</string>
     <string name="home_login_error_copy">Unable to complete sign-in. Please sign in again. Your existing Pairings and names are unchanged.</string>
     <string name="home_login_mismatch">Unable to restore this device</string>
-    <string name="home_login_mismatch_copy">This sign-in cannot restore this device?s original registration. To switch accounts, return to Settings.</string>
+    <string name="home_login_mismatch_copy">This sign-in cannot restore this device’s original registration. To switch accounts, return to Settings.</string>
     <string name="home_login_restored">Sign-in restored. Your existing Pairings are retained.</string>
     <string name="pairing_scan_title">Scan QR code</string>
     <string name="pairing_scan_instruction">Scan the QR code on your target device</string>

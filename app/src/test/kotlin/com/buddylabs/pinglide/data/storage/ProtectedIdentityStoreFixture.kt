@@ -9,6 +9,8 @@ import com.buddylabs.pinglide.platform.crypto.SnapshotProtection
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 
 internal fun testSenderIdentity(account: String, sender: String, token: String): SenderIdentity {
     val expiry = "2099-01-01T00:00:00Z"
@@ -50,4 +52,27 @@ internal class TestSnapshotProtection : SnapshotProtection() {
         check(!failOpen || context != "identity")
         return snapshot.ciphertext.copyOf()
     }
+}
+
+internal fun MockWebServer.enqueueLogin(status: Int, body: String) {
+    enqueue(
+        MockResponse.Builder().code(200).addHeader("Content-Type", "application/json")
+            .body(
+                """{"clientId":"client","contextId":"context","nonce":"nonce",
+                    "issuer":"https://id.example","discoveryUrl":"https://id.example/discovery",
+                    "expiresAt":"2099-01-01T00:00:00Z"}"""
+            ).build()
+    )
+    enqueue(
+        MockResponse.Builder().code(status).addHeader(
+            "Content-Type",
+            if (status ==
+                200
+            ) {
+                "application/json"
+            } else {
+                "application/problem+json"
+            }
+        ).body(body).build()
+    )
 }

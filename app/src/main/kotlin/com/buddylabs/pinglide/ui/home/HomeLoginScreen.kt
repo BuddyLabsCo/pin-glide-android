@@ -61,7 +61,7 @@ internal fun HomeLoginScreen(state: RestorationState, onRetry: () -> Unit, onBac
         RestorationState.Unavailable ->
             R.string.home_login_unavailable to R.string.home_login_unavailable_copy
 
-        RestorationState.AccountMismatch ->
+        RestorationState.CannotRestore ->
             R.string.home_login_mismatch to R.string.home_login_mismatch_copy
 
         else -> R.string.home_login_error to R.string.home_login_error_copy
@@ -212,15 +212,9 @@ private fun HomeLoginText(
 }
 
 @Composable
-internal fun LoginRestorationNotice(
-    state: RestorationState,
-    ready: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (state != RestorationState.Restored || !ready) return
+internal fun LoginRestorationNotice(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(state) {
+    LaunchedEffect(Unit) {
         delay(
             accessibility?.calculateRecommendedTimeoutMillis(
                 TEST_NOTICE_MILLIS,

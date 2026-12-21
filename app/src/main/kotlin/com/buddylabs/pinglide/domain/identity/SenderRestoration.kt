@@ -11,7 +11,7 @@ enum class RestorationState {
     Cancelled,
     Error,
     Unavailable,
-    AccountMismatch,
+    CannotRestore,
     Restored
 }
 
@@ -68,14 +68,16 @@ class SenderRestoration(
             IdentityAuthorizationFailure.InvalidAuthentication -> RestorationState.Error
         }
 
-        is LoginServiceException -> if (failure.failure == LoginFailure.Unavailable) {
-            RestorationState.Unavailable
-        } else {
-            RestorationState.Error
-        }
+        is LoginServiceException -> failure.failure.restorationState()
 
         is IdentityStorageException -> RestorationState.Unavailable
 
+        else -> RestorationState.Error
+    }
+
+    private fun LoginFailure.restorationState(): RestorationState = when (this) {
+        LoginFailure.Unavailable -> RestorationState.Unavailable
+        LoginFailure.SenderUnavailable -> RestorationState.CannotRestore
         else -> RestorationState.Error
     }
 
@@ -107,7 +109,7 @@ class SenderRestoration(
         }
         identity.validate(clock.instant(), requireFresh = true)
         if (identity.accountId to identity.senderId != saved.accountId to saved.senderId) {
-            return RestorationState.AccountMismatch
+            return RestorationState.CannotRestore
         }
         if (!store.accept(original.generation, identity, current)) return RestorationState.Idle
         return RestorationState.Restored

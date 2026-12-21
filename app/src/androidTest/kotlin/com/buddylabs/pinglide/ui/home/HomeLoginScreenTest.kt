@@ -15,8 +15,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -69,6 +71,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -138,6 +141,33 @@ class HomeLoginScreenTest {
 
     @Test
     fun mismatchedAccountShowsOriginalAccountGuidanceAndRetriesAuthorization() {
+        verifyMismatch(
+            AppLanguage.SimplifiedChinese,
+            "无法恢复当前设备",
+            "本次登录无法恢复当前设备的原注册。若要切换账户，请返回设置操作。",
+            "重新登录",
+            "返回"
+        )
+    }
+
+    @Test
+    fun mismatchedAccountShowsOriginalAccountGuidanceInEnglish() {
+        verifyMismatch(
+            AppLanguage.English,
+            "Unable to restore this device",
+            "This sign-in cannot restore this device’s original registration. To switch accounts, return to Settings.",
+            "Sign in again",
+            "Back"
+        )
+    }
+
+    private fun verifyMismatch(
+        language: AppLanguage,
+        title: String,
+        copy: String,
+        retryLabel: String,
+        back: String
+    ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = checkNotNull(context.applicationContext as? PinGlideApplication)
         val renewalScope = CoroutineScope(Dispatchers.Main)
@@ -162,7 +192,7 @@ class HomeLoginScreenTest {
                 val state by home.loginRestoration.collectAsState()
                 LaunchedEffect(Unit) { home.restoreLogin() }
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    LocalizedContent(AppLanguage.SimplifiedChinese) {
+                    LocalizedContent(language) {
                         PinGlideTheme {
                             HomeLoginScreen(
                                 state,
@@ -176,20 +206,17 @@ class HomeLoginScreenTest {
 
             val heading = compose.onNode(
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
-                    hasText("无法恢复当前设备")
+                    hasText(title)
             )
             heading.assertIsDisplayed()
-            compose.onNodeWithText(
-                "本次登录无法恢复当前设备的原注册。若要切换账户，请返回设置操作。"
-            ).assertIsDisplayed()
-            val retryLabel = "重新登录"
+            compose.onNodeWithText(copy).assertIsDisplayed()
             val retry = compose.onNodeWithText(retryLabel).assertIsDisplayed()
             compose.assertAccountActionIcon(retry, retryLabel, context.getColor(R.color.on_primary))
-            captureSettledUiEvidence("239-mismatch.png", compose.onRoot())
+            captureSettledUiEvidence("239-mismatch-${language.name}.png", compose.onRoot())
             retry.assertHeightIsEqualTo(48.dp).performClick()
             heading.assertIsDisplayed()
             compose.runOnIdle { assertEquals(2, authorizations) }
-            compose.onNodeWithContentDescription("返回").performClick()
+            compose.onNodeWithContentDescription(back).performClick()
             compose.runOnIdle { assertEquals(RestorationState.Idle, home.loginRestoration.value) }
         } finally {
             home.viewModelScope.cancel()
@@ -346,7 +373,11 @@ class HomeLoginScreenTest {
                             AcceptedNavigation(
                                 HomeSetup, true, { true }, LoginState.FirstDevice, home, pairing,
                                 onRestoreSms = {}, onBackground = {}, onNewRegistration = {},
-                                settings = {}, setup = { error("Unexpected setup") }
+                                settings = { close ->
+                                    androidx.compose.material3.TextButton(onClick = close) {
+                                        androidx.compose.material3.Text("关闭设置")
+                                    }
+                                }, setup = { error("Unexpected setup") }
                             )
                         }
                     }
@@ -373,16 +404,39 @@ class HomeLoginScreenTest {
             retry.performClick()
             val notice = compose.onNodeWithText("登录已恢复，原有配对已保留")
             notice.assertIsDisplayed()
+            val add = compose.onNodeWithText("添加设备")
+            val gap = add.getUnclippedBoundsInRoot().top - notice.getUnclippedBoundsInRoot().bottom
+            assertTrue("Restored notice must clear the Add device action: $gap", gap >= 84.dp)
             captureSettledUiEvidence("239-restored.png", notice)
             compose.onNodeWithText("我的电脑").assertIsDisplayed()
-            compose.onNodeWithText("添加设备").performClick()
+            add.performClick()
             compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
-            compose.runOnIdle { pairing.scan("old-session", "新设备") }
+            compose.runOnIdle { pairing.scan("old-session", "旧名称") }
             compose.onNodeWithText("确认配对").assertIsDisplayed()
             expire()
-            retry.assertIsDisplayed().performClick()
+            fun assertExpiredHome() {
+                retry.assertIsDisplayed()
+                compose.onNodeWithText("我的电脑").assertIsDisplayed().assertIsNotEnabled()
+                compose.onNodeWithText("办公电脑").assertIsDisplayed().assertIsNotEnabled()
+                compose.onNodeWithContentDescription("设置").assertIsDisplayed().assertIsEnabled()
+                compose.onNodeWithTag("pairing-scanner").assertDoesNotExist()
+            }
+            assertExpiredHome()
+            compose.onNodeWithContentDescription("设置").performClick()
+            compose.onNodeWithText("关闭设置").assertIsDisplayed().performClick()
+            cancel = true
+            compose.assertSingleNativeToast("登录取消") { retry.performClick() }
+            assertExpiredHome()
+            cancel = false
+            retry.performClick()
             compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
+            compose.runOnIdle { pairing.scan("old-session", "旧名称") }
+            compose.onNodeWithText("扫描新二维码").assertIsDisplayed().performClick()
             compose.onNodeWithText("确认配对").assertDoesNotExist()
+            compose.runOnIdle { pairing.scan("fresh-session", "新名称") }
+            compose.onNodeWithText("确认配对").assertIsDisplayed()
+            compose.onNodeWithText("新名称").assertIsDisplayed()
+            compose.onNodeWithText("旧名称").assertDoesNotExist()
             compose.runOnIdle { assertEquals(2, logins) }
         } finally {
             pairing.viewModelScope.cancel()
@@ -409,42 +463,3 @@ class HomeLoginScreenTest {
         captureSettledUiEvidence("239-failed.png", compose.onRoot())
     }
 }
-
-private object LoginRequiredStore : IdentityStore {
-    override suspend fun read(): IdentitySnapshot = IdentitySnapshot(
-        identity = identity("account"),
-        refreshState = RefreshState.LoginRequired
-    )
-
-    fun identity(accountId: String) = SenderIdentity(
-        accountId,
-        "sender",
-        ManagementCredential("management", EXPIRY),
-        UploadCredential("upload", EXPIRY),
-        RefreshCredential("refresh", EXPIRY)
-    )
-
-    override suspend fun updateRenewal(
-        expected: IdentitySnapshot,
-        replacement: IdentitySnapshot,
-        attempt: LoginAttempt
-    ): Boolean = error("Unsuccessful restoration must not update credentials")
-
-    override suspend fun accept(
-        expectedGeneration: Long,
-        identity: SenderIdentity,
-        attempt: LoginAttempt
-    ): Boolean = error("Unsuccessful restoration must not replace the Sender")
-
-    private const val EXPIRY = "2099-01-01T00:00:00Z"
-}
-
-private fun restorationChallenge() = com.buddylabs.pinglide.domain.identity.IdentityChallenge(
-    "context",
-    "client",
-    "https://id.example/discovery",
-    "https://id.example",
-    "2099-01-01T00:00:00Z",
-    "nonce",
-    com.buddylabs.pinglide.domain.identity.IdentityPurpose.SenderRestoration
-)

@@ -94,17 +94,19 @@ class PairingEntryViewModel(
     }
 
     fun pauseForLogin() {
-        testMessage.leave()
-        operation?.cancel()
-        cancelCameraRequest()
+        cancelPending()
         entry.pauseForLogin()
     }
 
     fun abandon() {
+        cancelPending()
+        entry.leave()
+    }
+
+    private fun cancelPending() {
         testMessage.leave()
         operation?.cancel()
         cancelCameraRequest()
-        entry.leave()
     }
 
     fun freshScan() {
@@ -137,7 +139,7 @@ class PairingEntryViewModel(
             try {
                 action()
             } catch (_: IdentityStorageException) {
-                entry.leave()
+                if (!state.value.awaitingRestoration) entry.leave()
             }
         }
     }

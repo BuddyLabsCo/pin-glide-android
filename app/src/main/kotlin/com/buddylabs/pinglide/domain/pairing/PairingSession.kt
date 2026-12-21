@@ -38,7 +38,8 @@ data class PairingEntryState(
     val duplicatePairingId: String? = null,
     val highlightUntil: Long = 0,
     val stage: PairingStage = PairingStage.Opening,
-    val activatedPairingId: String? = null
+    val activatedPairingId: String? = null,
+    val awaitingRestoration: Boolean = false
 )
 
 class PairingQr(
@@ -74,6 +75,22 @@ class PairingSession(
     val senderConfirmed: Boolean,
     val receiverConfirmed: Boolean
 )
+
+internal fun PairingQr.requireReusable(
+    previous: PairingQr?,
+    session: PairingSession?,
+    releasedSessions: Set<String>,
+    now: Instant
+) {
+    if (sessionId in releasedSessions) throw PairingEntryException(PairingEntryProblem.Closed)
+    if (previous == null || previous.sessionId != sessionId) return
+    if (!previous.matches(this)) throw PairingEntryException(PairingEntryProblem.InvalidQr)
+    if (session?.expiresAt?.isAfter(now) !=
+        true
+    ) {
+        throw PairingEntryException(PairingEntryProblem.Closed)
+    }
+}
 
 internal fun PairingSession.validateConsent(
     scanned: PairingQr,

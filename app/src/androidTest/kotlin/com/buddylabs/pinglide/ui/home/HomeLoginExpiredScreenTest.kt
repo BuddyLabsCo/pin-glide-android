@@ -56,6 +56,15 @@ class HomeLoginExpiredScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun englishExpiryExplainsOriginalAccountRestoration() {
+        renderHome(language = AppLanguage.English) { expiredState() }
+        compose.onNodeWithText(
+            "Your sign-in credentials have expired and cannot be renewed automatically. " +
+                "Signing in with the original Account preserves this Sender’s Pairings."
+        ).assertIsDisplayed()
+    }
+
+    @Test
     fun lightHomeShowsRecoveryAndLocksCachedTargets() {
         val state = expiredState().copy(listRefreshFailed = true)
         verifyRecovery(Configuration.UI_MODE_NIGHT_NO, state)
@@ -134,6 +143,7 @@ class HomeLoginExpiredScreenTest {
     private fun renderHome(
         nightMode: Int = Configuration.UI_MODE_NIGHT_NO,
         modifier: Modifier = Modifier,
+        language: AppLanguage = AppLanguage.SimplifiedChinese,
         state: () -> HomeState
     ): Context {
         val app = InstrumentationRegistry.getInstrumentation()
@@ -147,7 +157,7 @@ class HomeLoginExpiredScreenTest {
         }
         compose.setContent {
             CompositionLocalProvider(LocalConfiguration provides configuration) {
-                LocalizedContent(AppLanguage.SimplifiedChinese) {
+                LocalizedContent(language) {
                     PinGlideTheme {
                         Box(modifier) {
                             HomeScreen(

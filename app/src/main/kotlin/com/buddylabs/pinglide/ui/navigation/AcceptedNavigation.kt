@@ -107,7 +107,7 @@ internal fun AcceptedNavigation(
                     state.needsPairingLogin(onboarding, entry) ->
                         PairingLoginRecovery(home, onBackground)
 
-                    entry.page != PairingEntryPage.Idle && !revoked ->
+                    entry.isVisible(state) ->
                         PairingScreen(entry, pairing, onLeave = leaveEntry)
 
                     onboarding -> {
@@ -173,7 +173,7 @@ private fun LoginLossNoticeHost(
             LoginLossDeliveryNotice(
                 testMessages,
                 state,
-                entry.page == PairingEntryPage.Idle || state.needsPairingLogin(onboarding, entry),
+                !entry.isVisible(state) || state.needsPairingLogin(onboarding, entry),
                 Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -226,7 +226,11 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
 }
 
 private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
-    (onboarding || entry.page != PairingEntryPage.Idle) && needsLogin()
+    onboarding && (needsLogin() || entry.awaitingRestoration)
+
+private fun PairingEntryState.isVisible(state: HomeState): Boolean =
+    page != PairingEntryPage.Idle && !awaitingRestoration && !state.needsLogin() &&
+        state.authorization != AuthorizationState.RegistrationRevoked
 
 private fun HomeState.needsLogin(): Boolean = authorization == AuthorizationState.LoginRequired ||
     authorization == AuthorizationState.RecoveryRequired
@@ -276,15 +280,14 @@ private fun HomeDestination(
 ) {
     val settingsOpen by home.settingsOpen.collectAsState()
     val restoration by home.loginRestoration.collectAsState()
-    when (restoration) {
-        RestorationState.Loading, RestorationState.Unavailable,
-        RestorationState.Error, RestorationState.AccountMismatch -> HomeLoginScreen(
+    if (restoration.showsLoginScreen()) {
+        HomeLoginScreen(
             restoration,
             onRetry = home::restoreLogin,
             onBack = home::leaveLogin
         )
-
-        RestorationState.Idle, RestorationState.Cancelled, RestorationState.Restored -> HomeScreen(
+    } else {
+        HomeScreen(
             state,
             smsGranted,
             smsRecovery,

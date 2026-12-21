@@ -3,7 +3,6 @@ package com.buddylabs.pinglide.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,7 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
-import com.buddylabs.pinglide.domain.identity.AuthorizationState
+import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.pairing.HomeReadiness
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.PairingChange
@@ -150,40 +149,32 @@ fun HomeScreen(
         return
     }
     val now by rememberPresenceTime(state.targets)
-    Box(Modifier.fillMaxSize()) {
-        HomeContent(
-            state, readiness, action, smsGranted, smsRecovery, onRestoreSms,
-            home::refresh, { pairingId, enabled ->
-                home.select(state, pairingId, enabled)
-            },
-            onOpen = {
-                home.clearAction()
-                lastSelectedId = it
-                selectedId = it
-            },
-            onAdd,
-            home::restoreLogin,
-            {
-                dismiss()
-                onSettings()
-            },
-            lastSelectedId,
-            rowFocus,
-            headingFocus,
-            listState,
-            highlightedPairingId,
-            rememberDuplicateNotice(highlightedPairingId, state.owner),
-            now
-        )
-        LoginRestorationNotice(
-            restoration,
-            state.authorization == AuthorizationState.Ready && !state.refreshing,
-            home::dismissLoginNotice,
-            Modifier.align(
-                Alignment.BottomCenter
-            ).padding(bottom = 126.dp, start = 24.dp, end = 24.dp)
-        )
-    }
+    HomeContent(
+        state, readiness, action, smsGranted, smsRecovery, onRestoreSms,
+        home::refresh, { pairingId, enabled ->
+            home.select(state, pairingId, enabled)
+        },
+        onOpen = {
+            home.clearAction()
+            lastSelectedId = it
+            selectedId = it
+        },
+        onAdd,
+        home::restoreLogin,
+        {
+            dismiss()
+            onSettings()
+        },
+        lastSelectedId,
+        rowFocus,
+        headingFocus,
+        listState,
+        highlightedPairingId,
+        rememberDuplicateNotice(highlightedPairingId, state.owner),
+        now,
+        restoration,
+        home::dismissLoginNotice
+    )
     SmsRecoveryNotice(state, smsGranted, smsRecovery, home::dismissSmsFeedback)
     if (selected != null) {
         TargetDetailsSheet(
@@ -232,7 +223,9 @@ private fun HomeContent(
     listState: LazyListState,
     highlightedPairingId: String?,
     showDuplicateNotice: Boolean,
-    now: Instant
+    now: Instant,
+    restoration: RestorationState,
+    onDismissRestoration: () -> Unit
 ) {
     LaunchedEffect(Unit) { headingFocus.requestFocus() }
     val showListProgress = readiness == HomeReadiness.Unknown && state.refreshing &&
@@ -293,7 +286,10 @@ private fun HomeContent(
                     showDuplicateNotice,
                     action.result == PairingChange.Removed && action.owner == state.owner,
                     showAdd,
-                    viewportHeight
+                    viewportHeight,
+                    restoration,
+                    state,
+                    onDismissRestoration
                 )
                 if (showAdd) {
                     AddDeviceAction(
