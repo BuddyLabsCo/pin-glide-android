@@ -46,6 +46,6 @@
     <string name="pairing_recheck">Check again</string>
     <string name="pairing_later">Pair later</string>
     <string name="pairing_login_title">Sign in again</string>
-    <string name="pairing_login_copy">Pairing has not been established. Sign in with QQ, then scan a new QR code.</string>
-    <string name="pairing_login_action">Sign in with QQ again</string>
+    <string name="pairing_login_copy">Pairing has not been established. Sign in with the original Account, then scan a new QR code.</string>
+    <string name="pairing_login_action">Sign in again</string>
 </resources>

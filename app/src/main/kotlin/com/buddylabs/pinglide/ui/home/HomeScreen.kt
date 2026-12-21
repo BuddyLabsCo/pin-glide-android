@@ -3,6 +3,7 @@ package com.buddylabs.pinglide.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,11 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.pairing.HomeReadiness
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.PairingChange
 import com.buddylabs.pinglide.domain.pairing.TargetDevice
-import com.buddylabs.pinglide.ui.components.BrandIcon
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 import com.buddylabs.pinglide.ui.components.WarningInfoCard
 import java.time.Instant
@@ -150,31 +150,40 @@ fun HomeScreen(
         return
     }
     val now by rememberPresenceTime(state.targets)
-    HomeContent(
-        state, readiness, action, smsGranted, smsRecovery, onRestoreSms,
-        home::refresh, { pairingId, enabled ->
-            home.select(state, pairingId, enabled)
-        },
-        onOpen = {
-            home.clearAction()
-            lastSelectedId = it
-            selectedId = it
-        },
-        onAdd,
-        home::restoreLogin,
-        {
-            dismiss()
-            onSettings()
-        },
-        lastSelectedId,
-        rowFocus,
-        headingFocus,
-        listState,
-        highlightedPairingId,
-        rememberDuplicateNotice(highlightedPairingId, state.owner),
-        now
-    )
-    LoginRestorationNotice(restoration, state.refreshing, home::dismissLoginNotice)
+    Box(Modifier.fillMaxSize()) {
+        HomeContent(
+            state, readiness, action, smsGranted, smsRecovery, onRestoreSms,
+            home::refresh, { pairingId, enabled ->
+                home.select(state, pairingId, enabled)
+            },
+            onOpen = {
+                home.clearAction()
+                lastSelectedId = it
+                selectedId = it
+            },
+            onAdd,
+            home::restoreLogin,
+            {
+                dismiss()
+                onSettings()
+            },
+            lastSelectedId,
+            rowFocus,
+            headingFocus,
+            listState,
+            highlightedPairingId,
+            rememberDuplicateNotice(highlightedPairingId, state.owner),
+            now
+        )
+        LoginRestorationNotice(
+            restoration,
+            state.authorization == AuthorizationState.Ready && !state.refreshing,
+            home::dismissLoginNotice,
+            Modifier.align(
+                Alignment.BottomCenter
+            ).padding(bottom = 126.dp, start = 24.dp, end = 24.dp)
+        )
+    }
     SmsRecoveryNotice(state, smsGranted, smsRecovery, home::dismissSmsFeedback)
     if (selected != null) {
         TargetDetailsSheet(
@@ -314,45 +323,6 @@ private fun AddDeviceAction(onAdd: () -> Unit, modifier: Modifier) {
             R.string.home_add,
             Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
         )
-    }
-}
-
-@Composable
-private fun HomeHeader(headingFocus: FocusRequester, onSettings: () -> Unit, compact: Boolean) {
-    Row(
-        modifier = Modifier.padding(vertical = if (compact) 0.dp else 8.dp).heightIn(min = 64.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        BrandIcon(Modifier.size(36.dp))
-        Column(
-            Modifier.weight(1f).focusRequester(headingFocus).focusable()
-                .semantics(mergeDescendants = true) { heading() }
-        ) {
-            Text(
-                stringResource(R.string.app_name),
-                fontSize = 20.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight(740),
-                letterSpacing = (-0.7).sp
-            )
-            Text(
-                stringResource(R.string.brand_wordmark),
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight(650),
-                letterSpacing = 0.88.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        IconButton(onClick = onSettings) {
-            Icon(
-                painterResource(R.drawable.ic_settings_filled),
-                stringResource(R.string.settings_title),
-                modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
 }
 

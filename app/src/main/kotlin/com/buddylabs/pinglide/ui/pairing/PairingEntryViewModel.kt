@@ -93,6 +93,13 @@ class PairingEntryViewModel(
         abandon()
     }
 
+    fun pauseForLogin() {
+        testMessage.leave()
+        operation?.cancel()
+        cancelCameraRequest()
+        entry.pauseForLogin()
+    }
+
     fun abandon() {
         testMessage.leave()
         operation?.cancel()

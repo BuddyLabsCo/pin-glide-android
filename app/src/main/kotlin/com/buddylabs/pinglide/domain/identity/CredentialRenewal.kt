@@ -318,10 +318,13 @@ class CredentialRenewal(
         access: CredentialAccess,
         rejectedGeneration: Long? = null
     ): IdentitySnapshot {
+        val session = sessionGeneration
         try {
             while (true) {
                 val pending = gate.withLock {
+                    requireSession(session)
                     val current = readAuthority()
+                    requireSession(session)
                     requireAuthority(current)
                     if (current.renewal == null &&
                         !current.needsRenewal(access, rejectedGeneration, clock.instant())
@@ -331,7 +334,7 @@ class CredentialRenewal(
                     }
                     publish(AuthorizationState.Renewing)
                     flight?.takeUnless { it.isCompleted } ?: scope.async {
-                        runRenewal(current)
+                        runRenewal(current, session)
                     }.also { flight = it }
                 }
                 pending.await()
@@ -342,31 +345,18 @@ class CredentialRenewal(
     }
 
     private fun requireAuthority(snapshot: IdentitySnapshot) {
-        when {
-            loggedOut || snapshot.refreshState == RefreshState.LoggedOut ->
-                unavailable(AuthorizationState.LoggedOut)
-
-            snapshot.refreshState == RefreshState.RegistrationClosed ->
-                unavailable(AuthorizationState.RegistrationClosed)
-
-            snapshot.refreshState == RefreshState.RegistrationRevoked ->
-                unavailable(AuthorizationState.RegistrationRevoked)
-
-            snapshot.identity?.let(::isRegistrationClosed) == true ->
-                unavailable(AuthorizationState.RegistrationRevoked)
-
-            snapshot.refreshState == RefreshState.RecoveryRequired ->
-                unavailable(AuthorizationState.RecoveryRequired)
-
-            snapshot.identity == null || snapshot.refreshState == RefreshState.LoginRequired ->
-                unavailable(AuthorizationState.LoginRequired)
-        }
+        snapshot.authorizationFailure(
+            loggedOut,
+            snapshot.identity?.let(::isRegistrationClosed) == true
+        )
+            ?.let { unavailable(it) }
     }
 
-    private suspend fun runRenewal(original: IdentitySnapshot): IdentitySnapshot {
+    private suspend fun runRenewal(original: IdentitySnapshot, session: Long): IdentitySnapshot {
         val failure = try {
-            val result = renew(original)
+            val result = renew(original, session)
             gate.withLock {
+                requireSession(session)
                 val current = store.read()
                 requireAuthority(current)
                 if (current.renewal == null) publish(AuthorizationState.Ready)
@@ -378,6 +368,8 @@ class CredentialRenewal(
             AuthorizationState.StorageUnavailable
         }
         return gate.withLock {
+            // Obsolete flights wake their waiters without cancelling the shared process scope.
+            if (!isSessionCurrent(session)) return@withLock original
             val current = try {
                 store.read()
             } catch (_: IdentityStorageException) {
@@ -389,26 +381,27 @@ class CredentialRenewal(
         }
     }
 
-    private suspend fun renew(original: IdentitySnapshot): IdentitySnapshot {
+    private suspend fun renew(original: IdentitySnapshot, session: Long): IdentitySnapshot {
         val identity = checkNotNull(original.identity)
         if (!Instant.parse(identity.refresh.expiresAt).isAfter(clock.instant())) {
-            return invalidate(original, RefreshState.LoginRequired)
+            return invalidate(original, RefreshState.LoginRequired, session)
         }
         val operation = original.nextRenewalOperation(clock.instant())
         val pending = original.copy(renewal = operation)
         val saved = gate.withLock {
+            requireSession(session)
             requireAuthority(store.read())
             updateAuthority(original, pending)
         }
         if (!saved) return store.read()
-        return send(pending)
+        return send(pending, session)
     }
 
-    private suspend fun send(pending: IdentitySnapshot): IdentitySnapshot {
-        val session = sessionGeneration
+    private suspend fun send(pending: IdentitySnapshot, session: Long): IdentitySnapshot {
         val operation = checkNotNull(pending.renewal)
         val identity = checkNotNull(pending.identity)
         gate.withLock {
+            requireSession(session)
             val current = store.read()
             requireAuthority(current)
             if (current.generation != pending.generation || current.renewal != operation) {
@@ -417,7 +410,7 @@ class CredentialRenewal(
         }
         val now = clock.instant()
         if (!Instant.parse(operation.originalExpiresAt).isAfter(now)) {
-            return invalidate(pending, RefreshState.LoginRequired)
+            return invalidate(pending, RefreshState.LoginRequired, session)
         }
         if (operation.attempt == 1 && !operation.withinRecoveryWindow(now)) {
             throw AuthorizationException(AuthorizationState.RecoveryRequired)
@@ -432,6 +425,7 @@ class CredentialRenewal(
                 renewal = null
             )
             gate.withLock {
+                requireSession(session)
                 requireAuthority(store.read())
                 onAuthorityReset()
                 if (updateAuthority(pending, accepted)) accepted else store.read()
@@ -458,17 +452,19 @@ class CredentialRenewal(
         return when (failure) {
             RenewalFailure.Uncertain -> {
                 if (checkNotNull(pending.renewal).canRetransmit(clock.instant())) {
-                    renew(pending)
+                    renew(pending, session)
                 } else {
                     throw AuthorizationException(AuthorizationState.TemporarilyUnavailable)
                 }
             }
 
-            RenewalFailure.Unavailable -> invalidate(pending, RefreshState.RecoveryRequired)
+            RenewalFailure.Unavailable, RenewalFailure.RecoveryRequired -> invalidate(
+                pending,
+                RefreshState.RecoveryRequired,
+                session
+            )
 
-            RenewalFailure.RecoveryRequired -> invalidate(pending, RefreshState.RecoveryRequired)
-
-            RenewalFailure.LoginRequired -> invalidate(pending, RefreshState.LoginRequired)
+            RenewalFailure.LoginRequired -> invalidate(pending, RefreshState.LoginRequired, session)
 
             RenewalFailure.Revoked -> {
                 rejectAccess(
@@ -483,8 +479,10 @@ class CredentialRenewal(
 
     private suspend fun invalidate(
         original: IdentitySnapshot,
-        refreshState: RefreshState
+        refreshState: RefreshState,
+        session: Long
     ): IdentitySnapshot = gate.withLock {
+        requireSession(session)
         requireAuthority(store.read())
         val replacement = original.copy(refreshState = refreshState)
         if (updateAuthority(original, replacement)) replacement else store.read()

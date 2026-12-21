@@ -1,6 +1,13 @@
 package com.buddylabs.pinglide.domain.pairing
 
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.identity.AuthorizationException
+import com.buddylabs.pinglide.domain.identity.CredentialAccess
+import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.IdentityStorageException
+import com.buddylabs.pinglide.domain.identity.RefreshState
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
 enum class PairingHost { Onboarding, Home }
@@ -110,3 +117,37 @@ interface PairingSessionService {
 }
 
 class PairingEntryException(val problem: PairingEntryProblem) : Exception("Pairing unavailable")
+
+internal suspend fun PairingSessionService.releaseSession(
+    sessionId: String,
+    previousOwner: Pair<String, String>?,
+    store: PairingStore,
+    renewal: CredentialRenewal
+) {
+    try {
+        renewal.withAccess(CredentialAccess.Management) { identity ->
+            if (previousOwner == identity.accountId to identity.senderId) {
+                if (store.readPairings().provisional.any { it.provisionalSessionId == sessionId }) {
+                    return@withAccess
+                }
+                try {
+                    cancel(identity.management.token, sessionId)
+                } catch (failure: PairingServiceException) {
+                    if (failure.failure == PairingFailure.LoginRequired) {
+                        renewal.rejectAccess(identity, RefreshState.LoginRequired)
+                    }
+                }
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: PairingEntryException) {
+        return
+    } catch (_: AuthorizationException) {
+        return
+    } catch (_: IdentityStorageException) {
+        return
+    } catch (_: AccessExpiredException) {
+        return
+    }
+}

@@ -45,6 +45,7 @@ import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.TargetDevice
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -78,7 +79,7 @@ class HomeLoginExpiredScreenTest {
             state.value = ready.copy(authorization = AuthorizationState.LoginRequired)
         }
         details.assertDoesNotExist()
-        compose.onNodeWithText("使用 QQ 重新登录").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("重新登录").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("我的电脑接收短信").assertIsNotEnabled().assertIsOn()
 
         compose.runOnIdle { state.value = ready }
@@ -171,9 +172,9 @@ class HomeLoginExpiredScreenTest {
         compose.onNodeWithText("需要重新登录").assertIsDisplayed()
         compose.onNodeWithText("登录失效").assertIsDisplayed()
         compose.onNodeWithText(
-            "登录凭据已失效，无法自动续期。使用原 QQ 账号重新登录，可保留当前设备已有的配对。"
+            "登录凭据已失效，无法自动续期。重新登录原账户，可保留当前设备已有的配对。"
         ).assertIsDisplayed()
-        val retryLabel = "使用 QQ 重新登录"
+        val retryLabel = "重新登录"
         val action = compose.onNodeWithText(retryLabel).assertIsDisplayed().assertIsEnabled()
         compose.assertWarningHeroArtwork(hasText("需要重新登录"))
         compose.assertAccountActionIcon(action, retryLabel, colors.getColor(R.color.on_primary))
@@ -187,6 +188,7 @@ class HomeLoginExpiredScreenTest {
             if (target.enabled) receive.assertIsOn() else receive.assertIsOff()
         }
         assertDisabledArtwork(colors)
+        captureSettledUiEvidence("239-expired-$nightMode.png", compose.onNodeWithText(retryLabel))
     }
 
     private fun assertDisabledArtwork(colors: Context) = with(compose.density) {

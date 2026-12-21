@@ -202,6 +202,38 @@ class ProtectedIdentityStoreTest {
     }
 
     @Test
+    fun restorationClassifiesFailuresAndRetainsPairingUntilVerifiedRetry() = runBlocking {
+        seedPairing()
+        val before = store.read()
+        assertTrue(
+            store.updateRenewal(before, before.copy(refreshState = RefreshState.LoginRequired))
+        )
+        val retained = file.readBytes()
+        val renewal = CredentialRenewal(store, { _, _ -> error("Unexpected renewal") }, this)
+        var failure = LoginFailure.InvalidAuthentication
+        val restoration = SenderRestoration(
+            store,
+            { error("Unexpected authorization") },
+            { _, _, _, _ -> throw LoginServiceException(failure) },
+            renewal,
+            { "Phone" }
+        )
+        restoration.restore()
+        assertEquals(RestorationState.Error, restoration.state.value)
+        failure = LoginFailure.Unavailable
+        restoration.restore()
+        assertEquals(RestorationState.Unavailable, restoration.state.value)
+        failure = LoginFailure.SenderUnavailable
+        restoration.restore()
+        assertEquals(RestorationState.Error, restoration.state.value)
+        assertArrayEquals(retained, file.readBytes())
+        assertEquals(before.generation, reopened().read().generation)
+        val pairing = reopened().readPairings().items.single()
+        assertArrayEquals(key, pairing.key)
+        assertFalse(pairing.enabled)
+    }
+
+    @Test
     fun failedProtectionPreservesOriginalAndLogoutMarkerPreventsResurrection() = runBlocking {
         seedPairing()
         val original = file.readBytes()
@@ -426,46 +458,4 @@ class ProtectedIdentityStoreTest {
     }
 
     private fun reopened() = ProtectedIdentityStore(directory, protection)
-}
-
-internal fun testSenderIdentity(account: String, sender: String, token: String): SenderIdentity {
-    val expiry = "2099-01-01T00:00:00Z"
-    return SenderIdentity(
-        account,
-        sender,
-        ManagementCredential("$token-management", expiry),
-        UploadCredential("$token-upload", expiry),
-        RefreshCredential("$token-refresh", expiry)
-    )
-}
-
-internal class TestSnapshotProtection : SnapshotProtection() {
-    var failSeal = false
-    var failPairingSeal = false
-    var failOpen = false
-    var document = JsonObject(emptyMap())
-        private set
-
-    override fun seal(
-        plaintext: ByteArray,
-        existingAlias: String?,
-        context: String
-    ): ProtectedSnapshot {
-        check(!failSeal || context != "identity")
-        check(!failPairingSeal || context == "identity")
-        if (context == "identity") {
-            document = Json.parseToJsonElement(plaintext.toString(Charsets.UTF_8)).jsonObject
-        }
-        return ProtectedSnapshot(
-            2,
-            existingAlias ?: "test-key",
-            ByteArray(12),
-            plaintext.copyOf()
-        )
-    }
-
-    override fun open(snapshot: ProtectedSnapshot, context: String): ByteArray {
-        check(!failOpen || context != "identity")
-        return snapshot.ciphertext.copyOf()
-    }
 }

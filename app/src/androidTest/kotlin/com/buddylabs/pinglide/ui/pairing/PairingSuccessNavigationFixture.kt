@@ -258,7 +258,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.assertLoginLossNotice(
         renewal.state.value == AuthorizationState.LoginRequired &&
             model.state.value.page == PairingEntryPage.Idle
     }
-    onNodeWithText("使用 QQ 重新登录").assertIsDisplayed()
+    onNodeWithText("重新登录").assertIsDisplayed()
     onNodeWithText("发送测试消息").assertDoesNotExist()
     waitUntil(5_000) {
         onAllNodesWithText("投递未确认：无法获取投递结果").fetchSemanticsNodes().isNotEmpty()

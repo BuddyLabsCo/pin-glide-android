@@ -6,6 +6,7 @@ import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
+import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
 import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.domain.pairing.OwnPairing
@@ -120,7 +121,23 @@ internal class HomePairingStore(
         expectedGeneration: Long,
         identity: SenderIdentity,
         attempt: LoginAttempt
-    ): Boolean = error("Unexpected login")
+    ): Boolean {
+        val current = authority
+        if (current.generation != expectedGeneration ||
+            current.identity?.accountId != identity.accountId ||
+            current.identity.senderId != identity.senderId
+        ) {
+            return false
+        }
+        return attempt.commit {
+            authority = current.copy(
+                generation = current.generation + 1,
+                identity = identity,
+                refreshState = RefreshState.Active,
+                renewal = null
+            )
+        }
+    }
 
     override suspend fun updateRenewal(
         expected: IdentitySnapshot,

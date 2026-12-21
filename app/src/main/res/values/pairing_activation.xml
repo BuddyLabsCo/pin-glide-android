@@ -46,6 +46,6 @@
     <string name="pairing_recheck">重新检查</string>
     <string name="pairing_later">稍后配对</string>
     <string name="pairing_login_title">需要重新登录</string>
-    <string name="pairing_login_copy">配对尚未建立。重新登录 QQ 后，从扫描二维码重新开始。</string>
-    <string name="pairing_login_action">重新登录 QQ</string>
+    <string name="pairing_login_copy">配对尚未建立。重新登录原账户后，从扫描二维码重新开始。</string>
+    <string name="pairing_login_action">重新登录</string>
 </resources>

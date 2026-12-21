@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.domain.pairing
 
 import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
@@ -68,7 +69,7 @@ class PairingEntry(
         } catch (failure: PairingEntryException) {
             if (expected == epoch) fail(failure.problem)
         } catch (_: AuthorizationException) {
-            if (expected == epoch) leave()
+            if (expected == epoch) pauseForLogin()
         } catch (_: IdentityStorageException) {
             if (expected == epoch) fail(PairingEntryProblem.Unavailable)
         } finally {
@@ -205,7 +206,7 @@ class PairingEntry(
         } catch (failure: PairingEntryException) {
             failCurrent(expected, failure.problem)
         } catch (_: AuthorizationException) {
-            if (expected == epoch) leave()
+            if (expected == epoch) pauseForLogin()
         } catch (_: IdentityStorageException) {
             failCurrent(expected, PairingEntryProblem.Unavailable)
         } catch (_: AccessExpiredException) {
@@ -256,6 +257,18 @@ class PairingEntry(
             confirmed = false,
             remainingSeconds = 0
         )
+    }
+
+    fun pauseForLogin() {
+        if (renewal.state.value in
+            setOf(AuthorizationState.LoginRequired, AuthorizationState.RecoveryRequired) &&
+            owner != null && state.value.page != PairingEntryPage.Idle &&
+            state.value.page != PairingEntryPage.Success
+        ) {
+            freshScan()
+        } else {
+            leave()
+        }
     }
 
     fun leave() {
@@ -354,10 +367,17 @@ class PairingEntry(
         val identity = current.authority.identity
         if (identity == null || owner != identity.accountId to identity.senderId ||
             renewal.state.value ==
-            com.buddylabs.pinglide.domain.identity.AuthorizationState.LoggedOut ||
+            AuthorizationState.LoggedOut ||
             current.authority.refreshState != RefreshState.Active
         ) {
-            leave()
+            if (identity != null && owner == identity.accountId to identity.senderId &&
+                current.authority.refreshState in
+                setOf(RefreshState.LoginRequired, RefreshState.RecoveryRequired)
+            ) {
+                pauseForLogin()
+            } else {
+                leave()
+            }
             return null
         }
         return current
@@ -381,7 +401,7 @@ class PairingEntry(
             } catch (failure: PairingEntryException) {
                 if (expected == epoch) fail(failure.problem)
             } catch (_: AuthorizationException) {
-                if (expected == epoch) leave()
+                if (expected == epoch) pauseForLogin()
             } catch (_: IdentityStorageException) {
                 if (expected == epoch) fail(PairingEntryProblem.Unavailable)
             } catch (_: AccessExpiredException) {
@@ -463,36 +483,6 @@ class PairingEntry(
 
     private fun releaseSession(sessionId: String, previousOwner: Pair<String, String>?) {
         if (!releasedSessions.add(sessionId)) return
-        scope.launch {
-            try {
-                renewal.withAccess(CredentialAccess.Management) { identity ->
-                    if (previousOwner == identity.accountId to identity.senderId) {
-                        if (store.readPairings().provisional.any {
-                                it.provisionalSessionId == sessionId
-                            }
-                        ) {
-                            return@withAccess
-                        }
-                        try {
-                            service.cancel(identity.management.token, sessionId)
-                        } catch (failure: PairingServiceException) {
-                            if (failure.failure == PairingFailure.LoginRequired) {
-                                renewal.rejectAccess(identity, RefreshState.LoginRequired)
-                            }
-                        }
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: PairingEntryException) {
-                return@launch
-            } catch (_: AuthorizationException) {
-                return@launch
-            } catch (_: IdentityStorageException) {
-                return@launch
-            } catch (_: AccessExpiredException) {
-                return@launch
-            }
-        }
+        scope.launch { service.releaseSession(sessionId, previousOwner, store, renewal) }
     }
 }
