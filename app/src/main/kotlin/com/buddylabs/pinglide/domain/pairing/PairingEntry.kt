@@ -202,17 +202,17 @@ class PairingEntry(
         val binding = recoveryBinding ?: return
         if (state.value.pending || !releasedSessions.add(binding.sessionId)) return
         val expected = ++epoch
-        val authoritySession = renewal.sessionGeneration
+        val sessionGeneration = renewal.sessionGeneration
         mutableState.value = state.value.copy(pending = true)
         val result = checkNotNull(recovery).attempt(binding)
-        if (!recoveryResultCurrent(expected, authoritySession, result.generation)) return
+        if (!recoveryResultCurrent(expected, sessionGeneration, result.generation)) return
         if (result.problem != null) {
             recoveryBinding = null
             mutableState.value = state.value.recoveryFailed(result.problem)
             return
         }
         pairings.synchronize()
-        if (!recoveryResultCurrent(expected, authoritySession, result.generation)) return
+        if (!recoveryResultCurrent(expected, sessionGeneration, result.generation)) return
         mutableState.value =
             state.value.copy(recoveringReceiver = pairings.state.value.targets.size >= 5)
         freshScan()
@@ -220,14 +220,14 @@ class PairingEntry(
 
     private suspend fun recoveryResultCurrent(
         expected: Long,
-        authority: Long,
-        generation: Long
+        sessionGeneration: Long,
+        identityGeneration: Long
     ): Boolean {
         if (expected != epoch) return false
         val current = currentSnapshot() ?: return false
-        if (!recoveryCurrent(expected, authority)) {
+        if (!recoveryCurrent(expected, sessionGeneration)) {
             if (expected == epoch) leave()
-        } else if (current.authority.generation == generation) {
+        } else if (current.authority.generation == identityGeneration) {
             return true
         } else {
             freshScan()

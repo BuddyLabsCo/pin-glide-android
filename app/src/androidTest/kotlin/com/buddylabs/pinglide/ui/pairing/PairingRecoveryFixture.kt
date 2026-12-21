@@ -220,9 +220,19 @@ internal class PairingRecoveryFixture(
             )
         }
 
-        override suspend fun authorize(token: String, sessionId: String) = initial
+        override suspend fun authorize(token: String, sessionId: String) =
+            if (sessionId == "fresh-ordinary-session") {
+                PairingSession(
+                    sessionId, "ordinary-receiver", "sender", "ordinary-pairing", "new_receiver",
+                    "awaiting_confirmation", Instant.now().plusSeconds(240), false, false
+                )
+            } else {
+                initial
+            }
         override suspend fun cancel(token: String, sessionId: String) = Unit
         override fun watch(token: String, sessionId: String) = when {
+            sessionId == "fresh-ordinary-session" -> emptyFlow()
+
             recoveryResult != null -> flow {
                 emit(
                     PairingSession(
@@ -262,12 +272,10 @@ internal class PairingRecoveryFixture(
                 pairings,
                 sessions,
                 {
-                    val receiver = if (it ==
-                        "fresh-recovery-session"
-                    ) {
-                        "fresh-receiver"
-                    } else {
-                        "receiver"
+                    val receiver = when (it) {
+                        "fresh-recovery-session" -> "fresh-receiver"
+                        "fresh-ordinary-session" -> "ordinary-receiver"
+                        else -> "receiver"
                     }
                     PairingQr(it, receiver, ByteArray(65), ByteArray(32))
                 },

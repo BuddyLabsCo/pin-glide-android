@@ -11,7 +11,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,6 +18,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,7 +27,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,10 +37,15 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.assertSingleNativeToast
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
+import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
+import com.buddylabs.pinglide.ui.settings.assertDp
+import com.buddylabs.pinglide.ui.settings.textLayout
 import java.util.Locale
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -222,41 +226,35 @@ class PairingRecoveryNavigationTest {
             assertFailureAndRescan(result, dark, large)
         }
         compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
-        val claims = when (result) {
-            RecoveryResult.Success, RecoveryResult.Rejected, RecoveryResult.SessionExpired,
-            RecoveryResult.Unconfirmed -> 1
-
-            else -> 0
+        if (result == RecoveryResult.Success) {
+            assertFreshOrdinaryConsent(fixture, large)
+        } else {
+            assertFreshRecoveryConsent(fixture, large, 1)
+        }
+        val (claims, reports, browsers) = when (result) {
+            RecoveryResult.Success, RecoveryResult.Unconfirmed -> Triple(1, 1, 1)
+            RecoveryResult.Rejected, RecoveryResult.SessionExpired -> Triple(1, 0, 1)
+            RecoveryResult.Expired, RecoveryResult.Mismatch -> Triple(0, 0, 0)
+            RecoveryResult.Cancelled -> Triple(0, 0, 1)
         }
         compose.runOnIdle {
             assertEquals(1, fixture.recoveryChallenges)
             assertEquals(claims, fixture.recoveryClaims)
-            val reports = if (result in
-                setOf(RecoveryResult.Success, RecoveryResult.Unconfirmed)
-            ) {
-                1
-            } else {
-                0
-            }
             assertEquals(reports, fixture.recoveryReports)
-            val browsers = if (result in
-                setOf(RecoveryResult.Expired, RecoveryResult.Mismatch)
-            ) {
-                0
-            } else {
-                1
-            }
             assertEquals(browsers, fixture.browserCalls)
             if (result != RecoveryResult.Success) {
-                assertEquals(
-                    listOf("Retained"),
-                    fixture.home.state.value.targets.map {
-                        it.alias
-                    }
-                )
+                assertEquals(listOf("Retained"), fixture.home.state.value.targets.map { it.alias })
             }
         }
-        if (result != RecoveryResult.Success) assertFreshRecoveryConsent(fixture, large, 1)
+    }
+
+    private fun assertFreshOrdinaryConsent(fixture: PairingRecoveryFixture, large: Boolean) {
+        compose.onNodeWithText(label(R.string.pairing_scan_title, large)).assertIsDisplayed()
+        compose.runOnIdle { fixture.pairing.scan("fresh-ordinary-session", "Fresh target") }
+        compose.onNodeWithText(label(R.string.pairing_consent_title, large)).assertIsDisplayed()
+        compose.onNodeWithText("Fresh target").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.pairing_confirm_first, large)).assertIsEnabled()
+        compose.onNodeWithText(label(R.string.pairing_recover_confirm, large)).assertDoesNotExist()
     }
 
     private fun startRecovery(
@@ -289,12 +287,49 @@ class PairingRecoveryNavigationTest {
         compose.onNode(
             hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         ).assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.pairing_recover_confirm_copy, large, receiverId))
-            .assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.pairing_recover_confirm, large))
-            .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText(label(R.string.pairing_cancel, large))
-            .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val message = label(R.string.pairing_recover_confirm_copy, large, receiverId)
+        val confirm = label(R.string.pairing_recover_confirm, large)
+        val cancel = label(R.string.pairing_cancel, large)
+        listOf(title, message, confirm, cancel).forEach { text ->
+            assertReadableConfirmationText(text, if (large) 2f else 1f)
+        }
+        compose.onNodeWithText(
+            confirm
+        ).assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText(
+            cancel
+        ).assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+    }
+
+    private fun assertReadableConfirmationText(text: String, fontScale: Float) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+        val layout = compose.textLayout(text)
+        assertEquals(fontScale, layout.layoutInput.density.fontScale)
+        assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        for (line in 0 until layout.lineCount) {
+            assertFalse("Confirmation line $line is ellipsized", layout.isLineEllipsized(line))
+            assertTrue(
+                "Confirmation line $line extends outside ${layout.size}: $text",
+                layout.getLineLeft(line) >= -1f &&
+                    layout.getLineRight(line) <= layout.size.width + 1f &&
+                    layout.getLineTop(line) >= -1f &&
+                    layout.getLineBottom(line) <= layout.size.height + 1f
+            )
+        }
+        val bounds = node.getUnclippedBoundsInRoot()
+        val clipped = node.fetchSemanticsNode().boundsInRoot
+        with(compose.density) {
+            assertDp(
+                "Unclipped confirmation text width",
+                clipped.width.toDp(),
+                bounds.right - bounds.left
+            )
+            assertDp(
+                "Unclipped confirmation text height",
+                clipped.height.toDp(),
+                bounds.bottom - bounds.top
+            )
+        }
     }
 
     private fun assertFreshRecoveryConsent(
@@ -375,7 +410,7 @@ class PairingRecoveryNavigationTest {
         dark: Boolean = false,
         large: Boolean = false,
         verify: (PairingRecoveryFixture) -> Unit
-    ) {
+    ) = compose.withSystemFontScale(if (large) 2f else 1f) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
             instrumentation.targetContext.packageName,
@@ -408,15 +443,11 @@ private fun RecoveryNavigationContent(
     large: Boolean
 ) {
     val language = if (large) AppLanguage.English else AppLanguage.SimplifiedChinese
-    val fontScale = if (large) 2f else 1f
     val nightMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
     val configuration = Configuration(LocalConfiguration.current).apply {
         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
     }
-    CompositionLocalProvider(
-        LocalConfiguration provides configuration,
-        LocalDensity provides Density(LocalDensity.current.density, fontScale)
-    ) {
+    CompositionLocalProvider(LocalConfiguration provides configuration) {
         LocalizedContent(language) {
             PinGlideTheme {
                 AcceptedNavigation(
