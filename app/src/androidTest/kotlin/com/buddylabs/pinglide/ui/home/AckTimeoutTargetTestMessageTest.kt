@@ -14,9 +14,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.buddylabs.pinglide.data.service.TestDeliveryService
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.generated.http.model.UploadRequest
@@ -56,7 +56,7 @@ class AckTimeoutTargetTestMessageTest {
             ),
             scope,
             accessibilityManager = textTimeoutAccessibility(RECOMMENDED_TIMEOUT),
-            testDelivery = TestDeliveryService("https://delivery.test", timeoutUpload())
+            testDelivery = MessageDeliveryService("https://delivery.test", timeoutUpload())
         ) { error("Unexpected Pairing removal") }
 
         compose.onNodeWithText(TARGET).performClick()
@@ -112,7 +112,7 @@ class AckTimeoutTargetTestMessageTest {
     @Test
     fun overlayExpiresAtTheExactRecommendedTimeout() = assertNoticeExpiresAtRecommendedTimeout(
         compose,
-        TestMessageOutcome(TARGET, TestMessageResult.AckTimeout),
+        TestMessageOutcome(TARGET, DeliveryResult.AckTimeout),
         UNCONFIRMED,
         RECOMMENDED_TIMEOUT
     )

@@ -23,15 +23,30 @@ private const val REMOVAL_LOOKUP_TIMEOUT_MILLIS = 2_000L
 
 data class TestMessageOutcome(
     val targetAlias: String,
-    val result: TestMessageResult,
-    val pairingRemoved: Boolean = false
-)
+    val result: DeliveryResult,
+    val pairingRemoved: Boolean = false,
+    val priorUncertainty: Boolean = false
+) {
+    val feedbackResult: DeliveryResult
+        get() = when {
+            !priorUncertainty -> result
+
+            result in setOf(
+                DeliveryResult.Received,
+                DeliveryResult.SendFailed,
+                DeliveryResult.AckTimeout,
+                DeliveryResult.Interrupted
+            ) -> result
+
+            else -> DeliveryResult.Uncertain
+        }
+}
 
 class PairingTestMessage(
     private val store: PairingStore,
     private val renewal: CredentialRenewal,
-    private val encrypt: (ByteArray, Long) -> TestCiphertext,
-    private val service: TestDeliveryService,
+    private val encrypt: (ByteArray, Long) -> DeliveryCiphertext,
+    private val service: DeliveryService,
     private val clock: Clock = Clock.systemUTC()
 ) {
     suspend fun send(pairingId: String): TestMessageOutcome? = sendTest(pairingId, inventory = null)
@@ -48,10 +63,12 @@ class PairingTestMessage(
         val receivedAt = clock.millis()
         val session = renewal.sessionGeneration
         var alias = ""
-        var authorizedSender: SenderIdentity? = null
+        var authorizedSnapshot: IdentitySnapshot? = null
+        var originalTarget: OwnPairing? = null
         val result = try {
             val origin = store.readPairings()
-            alias = origin.items.find { it.pairingId == pairingId }?.alias.orEmpty()
+            originalTarget = origin.items.find { it.pairingId == pairingId }
+            alias = originalTarget?.alias.orEmpty()
             renewal.withAccessSnapshot(CredentialAccess.Upload) { authorized ->
                 val identity = checkNotNull(authorized.identity)
                 if (!renewal.isSessionCurrent(session) ||
@@ -59,39 +76,64 @@ class PairingTestMessage(
                 ) {
                     return@withAccessSnapshot null
                 }
-                authorizedSender = identity
+                authorizedSnapshot = authorized
                 sendAuthorized(origin, pairingId, authorized, session, receivedAt)
             }
         } catch (failure: AuthorizationException) {
             when {
-                authorizedSender != null || !renewal.isSessionCurrent(session) -> null
+                authorizedSnapshot != null || !renewal.isSessionCurrent(session) -> null
 
                 failure.outcome in
                     setOf(AuthorizationState.LoginRequired, AuthorizationState.RecoveryRequired) ->
-                    TestMessageResult.LoginRequired
+                    DeliveryOutcome(DeliveryResult.LoginRequired)
 
-                else -> TestMessageResult.Uncertain
+                else -> DeliveryOutcome(DeliveryResult.Uncertain)
             }
         } catch (_: AccessExpiredException) {
-            TestMessageResult.LoginRequired
+            DeliveryOutcome(DeliveryResult.LoginRequired)
         } catch (_: IdentityStorageException) {
-            TestMessageResult.NoKey
+            DeliveryOutcome(DeliveryResult.NoKey)
         } catch (failure: PairingServiceException) {
             if (failure.failure == PairingFailure.LoginRequired) {
-                TestMessageResult.LoginRequired
+                DeliveryOutcome(DeliveryResult.LoginRequired)
             } else {
-                TestMessageResult.Uncertain
+                DeliveryOutcome(DeliveryResult.Uncertain)
             }
         }
-        return result?.takeIf { renewal.isSessionCurrent(session) }?.let {
-            verifyOutcome(
-                TestMessageOutcome(alias, it),
-                inventory,
-                pairingId,
-                authorizedSender,
-                session
-            )
+        if (result == null ||
+            !completeAccess(result, authorizedSnapshot, originalTarget, session)
+        ) {
+            return null
         }
+        return verifyOutcome(
+            TestMessageOutcome(alias, result.result, priorUncertainty = result.priorUncertainty),
+            inventory,
+            pairingId,
+            authorizedSnapshot?.identity,
+            session
+        )
+    }
+
+    private suspend fun completeAccess(
+        result: DeliveryOutcome,
+        authorized: IdentitySnapshot?,
+        target: OwnPairing?,
+        session: Long
+    ): Boolean {
+        if (!renewal.isSessionCurrent(session)) return false
+        val failure = result.accessFailure ?: return true
+        val snapshot = checkNotNull(authorized)
+        renewal.handleDeliveryAccess(failure, snapshot, session)
+        return renewal.isSessionCurrent(session) &&
+            stillSelected(checkNotNull(target), checkNotNull(snapshot.identity))
+    }
+
+    private suspend fun stillSelected(target: OwnPairing, sender: SenderIdentity): Boolean = try {
+        val latest = store.readPairings()
+        latest.authority.identity?.sameSender(sender) == true &&
+            latest.items.any { it.sameTarget(target) }
+    } catch (_: IdentityStorageException) {
+        false
     }
 
     private suspend fun verifyOutcome(
@@ -101,7 +143,7 @@ class PairingTestMessage(
         authorizedSender: SenderIdentity?,
         session: Long
     ): TestMessageOutcome? {
-        if (outcome.result != TestMessageResult.InvalidPairing || inventory == null) return outcome
+        if (outcome.result != DeliveryResult.InvalidPairing || inventory == null) return outcome
         val sender = checkNotNull(authorizedSender)
         val removed = withTimeoutOrNull(REMOVAL_LOOKUP_TIMEOUT_MILLIS) {
             isRemovalConfirmed(pairingId, inventory, sender, session)
@@ -149,16 +191,25 @@ class PairingTestMessage(
         authorized: IdentitySnapshot,
         session: Long,
         receivedAt: Long
-    ): TestMessageResult? {
+    ): DeliveryOutcome? {
         val initial = store.readPairings()
         if (!initial.authority.canSubmitDelivery(authorized, renewal, session)) return null
         val target = initial.items.find { it.pairingId == pairingId && it.keyUsable }
         if (target == null || target.encryptions !in 2 until 4294967296L) {
-            return TestMessageResult.NoKey
+            return DeliveryOutcome(DeliveryResult.NoKey)
         }
         if (origin.items.none { it.sameTarget(target) }) return null
         if (!store.reserveEncryption(initial, pairingId)) {
-            return if (current(initial, target, session)) TestMessageResult.Uncertain else null
+            return if (current(
+                    initial,
+                    target,
+                    session
+                )
+            ) {
+                DeliveryOutcome(DeliveryResult.Uncertain)
+            } else {
+                null
+            }
         }
         val key = checkNotNull(target.key).copyOf()
         val encrypted = try {
@@ -178,10 +229,10 @@ class PairingTestMessage(
     private suspend fun upload(
         initial: PairingSnapshot,
         target: OwnPairing,
-        encrypted: TestCiphertext,
+        encrypted: DeliveryCiphertext,
         token: String,
         session: Long
-    ): TestMessageResult? {
+    ): DeliveryOutcome? {
         val messageId = UUID.randomUUID().toString()
         if (!current(initial, target, session)) return null
         val result = try {
@@ -190,17 +241,7 @@ class PairingTestMessage(
                 if (current(initial, target, session)) listOf(item) else emptyList()
             }?.singleOrNull()
         } catch (_: AccessExpiredException) {
-            TestMessageResult.LoginRequired
-        } catch (failure: PairingServiceException) {
-            if (failure.failure == PairingFailure.LoginRequired) {
-                renewal.rejectAccess(
-                    checkNotNull(initial.authority.identity),
-                    RefreshState.LoginRequired,
-                    session,
-                    expectedGeneration = initial.authority.generation
-                )
-            }
-            throw failure
+            DeliveryOutcome(DeliveryResult.LoginRequired)
         }
         return if (current(initial, target, session)) result else null
     }

@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import kotlin.math.roundToInt
 
 private const val TEST_NOTICE_MILLIS = 4_000L
@@ -132,8 +132,10 @@ internal fun PairingTestFeedback(outcome: TestMessageOutcome?, modifier: Modifie
 
 @Composable
 private fun testMessageFeedbackText(delivery: TestMessageOutcome): String {
-    val label = testMessageLabels.getValue(delivery.result)
-    return if (delivery.result == TestMessageResult.Received || delivery.targetAlias.isBlank()) {
+    val label = testMessageLabels.getValue(delivery.feedbackResult)
+    return if (delivery.feedbackResult == DeliveryResult.Received ||
+        delivery.targetAlias.isBlank()
+    ) {
         stringResource(label)
     } else {
         stringResource(
@@ -161,9 +163,9 @@ internal fun AnchoredPairingTestAction(
     val notice = state.outcome?.takeIf { active }
     val label = notice?.detailsNoticeLabel
     val removed = notice?.pairingRemoved == true
-    val alignNoticeBottom = notice?.result == TestMessageResult.Offline ||
-        notice?.result == TestMessageResult.AckTimeout
-    val uncertain = notice?.result == TestMessageResult.Uncertain
+    val alignNoticeBottom = notice?.feedbackResult == DeliveryResult.Offline ||
+        notice?.feedbackResult == DeliveryResult.AckTimeout
+    val uncertain = notice?.feedbackResult == DeliveryResult.Uncertain
     val message = if (label == null) "" else stringResource(label)
     val status = if (removed) {
         val alias = notice.targetAlias.ifBlank { stringResource(R.string.home_target_device) }
@@ -254,18 +256,18 @@ private fun PairingTestNotice(
 }
 
 private val testMessageLabels = mapOf(
-    TestMessageResult.Received to R.string.pairing_test_received,
-    TestMessageResult.Offline to R.string.pairing_test_offline,
-    TestMessageResult.Rejected to R.string.pairing_test_rejected,
-    TestMessageResult.SendFailed to R.string.pairing_test_send_failed,
-    TestMessageResult.AckTimeout to R.string.pairing_test_ack_timeout,
-    TestMessageResult.Interrupted to R.string.pairing_test_interrupted,
-    TestMessageResult.RequestError to R.string.pairing_test_request_error,
-    TestMessageResult.InvalidPairing to R.string.pairing_test_invalid_pairing,
-    TestMessageResult.InvalidPayload to R.string.pairing_test_invalid_payload,
-    TestMessageResult.UnsupportedEncryption to R.string.pairing_test_unsupported_encryption,
-    TestMessageResult.DuplicateTarget to R.string.pairing_test_duplicate_target,
-    TestMessageResult.Uncertain to R.string.pairing_test_uncertain,
-    TestMessageResult.NoKey to R.string.pairing_test_no_key,
-    TestMessageResult.LoginRequired to R.string.pairing_test_login
+    DeliveryResult.Received to R.string.pairing_test_received,
+    DeliveryResult.Offline to R.string.pairing_test_offline,
+    DeliveryResult.Rejected to R.string.pairing_test_rejected,
+    DeliveryResult.SendFailed to R.string.pairing_test_send_failed,
+    DeliveryResult.AckTimeout to R.string.pairing_test_ack_timeout,
+    DeliveryResult.Interrupted to R.string.pairing_test_interrupted,
+    DeliveryResult.RequestError to R.string.pairing_test_request_error,
+    DeliveryResult.InvalidPairing to R.string.pairing_test_invalid_pairing,
+    DeliveryResult.InvalidPayload to R.string.pairing_test_invalid_payload,
+    DeliveryResult.UnsupportedEncryption to R.string.pairing_test_unsupported_encryption,
+    DeliveryResult.DuplicateTarget to R.string.pairing_test_duplicate_target,
+    DeliveryResult.Uncertain to R.string.pairing_test_uncertain,
+    DeliveryResult.NoKey to R.string.pairing_test_no_key,
+    DeliveryResult.LoginRequired to R.string.pairing_test_login
 )

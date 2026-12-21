@@ -1,12 +1,12 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.forwarding.DeliveryAccessFailure
+import com.buddylabs.pinglide.domain.forwarding.DeliveryCiphertext
 import com.buddylabs.pinglide.domain.forwarding.DeliveryItem
-import com.buddylabs.pinglide.domain.forwarding.TestCiphertext
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
-import com.buddylabs.pinglide.domain.identity.AccessExpiredException
+import com.buddylabs.pinglide.domain.forwarding.DeliveryOutcome
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
+import com.buddylabs.pinglide.domain.forwarding.send
 import com.buddylabs.pinglide.domain.identity.CurrentSenderRevokedException
-import com.buddylabs.pinglide.domain.pairing.PairingFailure
-import com.buddylabs.pinglide.domain.pairing.PairingServiceException
 import com.buddylabs.pinglide.generated.http.infrastructure.Serializer
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -38,14 +38,19 @@ class MessageDeliveryWireTest {
                           {"index":0,"status":"received","receiverId":"one"}]}"""
                     ).build()
             )
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
             val results = service.send("upload", "message") {
                 listOf(
-                    DeliveryItem("p1", "one", TestCiphertext("n1", "c1")),
-                    DeliveryItem("p2", "two", TestCiphertext("n2", "c2"))
+                    DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")),
+                    DeliveryItem("p2", "two", DeliveryCiphertext("n2", "c2"))
                 )
             }
-            assertEquals(listOf(TestMessageResult.Received, TestMessageResult.Offline), results)
+            assertEquals(
+                listOf(DeliveryResult.Received, DeliveryResult.Offline),
+                results?.map {
+                    it.result
+                }
+            )
             val request = server.takeRequest()
             assertEquals("/v2/messages", request.target)
             assertEquals("Bearer upload", request.headers["Authorization"])
@@ -68,16 +73,15 @@ class MessageDeliveryWireTest {
             server.start()
             server.enqueue(deliveryUnavailable())
             server.enqueue(deliveryUnavailable())
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
             val items = mutableListOf(
-                DeliveryItem("p1", "one", TestCiphertext("n1", "c1")),
-                DeliveryItem("p2", "two", TestCiphertext("n2", "c2"))
+                DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")),
+                DeliveryItem("p2", "two", DeliveryCiphertext("n2", "c2"))
             )
-            var selections = 0
-            val results = service.send("upload", "message") {
-                if (++selections == 2) items.removeAt(0)
-                items
-            }
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                chain.proceed(chain.request()).also { items.removeAt(0) }
+            }.build()
+            val service = MessageDeliveryService(server.url("/").toString(), client)
+            val results = service.send("upload", "message") { items }
             assertNull(results)
             assertEquals(1, server.requestCount)
         }
@@ -93,11 +97,11 @@ class MessageDeliveryWireTest {
                 server.start()
                 server.enqueue(first)
                 server.enqueue(deliveryUnavailable())
-                val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+                val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
                 val results = service.send("upload", "message") {
-                    listOf(DeliveryItem("p1", "one", TestCiphertext("n1", "c1")))
+                    listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
                 }
-                assertEquals(listOf(TestMessageResult.Uncertain), results)
+                assertEquals(listOf(DeliveryResult.Uncertain), results?.map { it.result })
                 assertEquals(2, server.requestCount)
                 val initial = server.takeRequest()
                 val recovery = server.takeRequest()
@@ -121,21 +125,21 @@ class MessageDeliveryWireTest {
                           "error":{"code":"duplicate_receiver","detail":"Duplicate"}}"""
                 )
             )
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
             val results = service.send("upload", "message") {
                 listOf(
-                    DeliveryItem("p1", "same", TestCiphertext("n1", "c1")),
-                    DeliveryItem("p2", "same", TestCiphertext("n2", "c2")),
-                    DeliveryItem("p3", "other", TestCiphertext("n3", "c3"))
+                    DeliveryItem("p1", "same", DeliveryCiphertext("n1", "c1")),
+                    DeliveryItem("p2", "same", DeliveryCiphertext("n2", "c2")),
+                    DeliveryItem("p3", "other", DeliveryCiphertext("n3", "c3"))
                 )
             }
             assertEquals(
                 listOf(
-                    TestMessageResult.DuplicateTarget,
-                    TestMessageResult.DuplicateTarget,
-                    TestMessageResult.AckTimeout
+                    DeliveryResult.DuplicateTarget,
+                    DeliveryResult.DuplicateTarget,
+                    DeliveryResult.AckTimeout
                 ),
-                results
+                results?.map { it.result }
             )
             assertEquals(1, server.requestCount)
         }
@@ -153,21 +157,21 @@ class MessageDeliveryWireTest {
                        {"index":2,"receiverId":"wrong","status":"received"}"""
                 )
             )
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
             val results = service.send("upload", "message") {
                 listOf(
-                    DeliveryItem("p1", "one", TestCiphertext("n1", "c1")),
-                    DeliveryItem("p2", "two", TestCiphertext("n2", "c2")),
-                    DeliveryItem("p3", "three", TestCiphertext("n3", "c3"))
+                    DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")),
+                    DeliveryItem("p2", "two", DeliveryCiphertext("n2", "c2")),
+                    DeliveryItem("p3", "three", DeliveryCiphertext("n3", "c3"))
                 )
             }
             assertEquals(
                 listOf(
-                    TestMessageResult.Received,
-                    TestMessageResult.Uncertain,
-                    TestMessageResult.Uncertain
+                    DeliveryResult.Received,
+                    DeliveryResult.Uncertain,
+                    DeliveryResult.Uncertain
                 ),
-                results
+                results?.map { it.result }
             )
             assertEquals(1, server.requestCount)
         }
@@ -183,11 +187,11 @@ class MessageDeliveryWireTest {
                 deliveryResults("malformed")
             )) {
                 server.enqueue(response)
-                val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+                val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
                 val results = service.send("upload", "message") {
-                    listOf(DeliveryItem("p1", "one", TestCiphertext("n1", "c1")))
+                    listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
                 }
-                assertEquals(listOf(TestMessageResult.Uncertain), results)
+                assertEquals(listOf(DeliveryResult.Uncertain), results?.map { it.result })
             }
             assertEquals(2, server.requestCount)
         }
@@ -204,11 +208,11 @@ class MessageDeliveryWireTest {
                 .body("Unsupported response".toResponseBody())
                 .build()
         }.build()
-        val service = TestDeliveryService("https://delivery.test", client)
+        val service = MessageDeliveryService("https://delivery.test", client)
         val results = service.send("upload", "message") {
-            listOf(DeliveryItem("p1", "one", TestCiphertext("n1", "c1")))
+            listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
         }
-        assertEquals(listOf(TestMessageResult.Uncertain), results)
+        assertEquals(listOf(DeliveryResult.Uncertain), results?.map { it.result })
         assertEquals(1, calls)
     }
 
@@ -216,33 +220,37 @@ class MessageDeliveryWireTest {
     fun wholeRequestErrorsUseStableCodesAndNeverResend() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
             suspend fun send() = service.send("upload", "message") {
-                listOf(DeliveryItem("p1", "one", TestCiphertext("n1", "c1")))
+                listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
             }
             for ((status, code) in listOf(400 to "invalid_request", 422 to "validation_failed")) {
-                server.enqueue(problem(status, code))
-                assertEquals(listOf(TestMessageResult.RequestError), send())
+                server.enqueue(deliveryProblem(status, code))
+                assertEquals(listOf(DeliveryOutcome(DeliveryResult.RequestError)), send())
             }
-            server.enqueue(problem(503, "service_unavailable"))
-            assertEquals(listOf(TestMessageResult.Uncertain), send())
-            server.enqueue(problem(401, "credential_expired"))
+            server.enqueue(deliveryProblem(503, "service_unavailable"))
+            assertEquals(listOf(DeliveryOutcome(DeliveryResult.Uncertain)), send())
+            server.enqueue(deliveryProblem(401, "credential_expired"))
             assertEquals(
-                AccessExpiredException::class.java,
-                runCatching {
-                    send()
-                }.exceptionOrNull()?.javaClass
+                listOf(
+                    DeliveryOutcome(
+                        DeliveryResult.LoginRequired,
+                        accessFailure = DeliveryAccessFailure.Expired
+                    )
+                ),
+                send()
             )
-            server.enqueue(problem(401, "credential_invalid"))
+            server.enqueue(deliveryProblem(401, "credential_invalid"))
             assertEquals(
-                PairingFailure.LoginRequired,
-                (
-                    runCatching {
-                        send()
-                    }.exceptionOrNull() as PairingServiceException
-                    ).failure
+                listOf(
+                    DeliveryOutcome(
+                        DeliveryResult.LoginRequired,
+                        accessFailure = DeliveryAccessFailure.LoginRequired
+                    )
+                ),
+                send()
             )
-            server.enqueue(problem(409, "device_registration_revoked"))
+            server.enqueue(deliveryProblem(409, "device_registration_revoked"))
             assertEquals(
                 CurrentSenderRevokedException::class.java,
                 runCatching {
@@ -258,29 +266,121 @@ class MessageDeliveryWireTest {
         MockWebServer().use { server ->
             server.start()
             server.enqueue(deliveryUnavailable())
-            server.enqueue(problem(422, "validation_failed"))
-            val service = TestDeliveryService(server.url("/").toString(), OkHttpClient())
+            server.enqueue(deliveryProblem(422, "validation_failed"))
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
             val results = service.send("upload", "message") {
-                listOf(DeliveryItem("p1", "one", TestCiphertext("n1", "c1")))
+                listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
             }
-            assertEquals(listOf(TestMessageResult.Uncertain), results)
+            assertEquals(
+                listOf(DeliveryOutcome(DeliveryResult.RequestError, priorUncertainty = true)),
+                results
+            )
             assertEquals(2, server.requestCount)
         }
     }
 
-    private fun deliveryUnavailable() = problem(503, "delivery_status_unavailable")
+    @Test
+    fun malformedEntryRetainsOtherReceivedResultAndCannotHideDuplicateIndex() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
+            val items = listOf(
+                DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")),
+                DeliveryItem("p2", "two", DeliveryCiphertext("n2", "c2"))
+            )
+            server.enqueue(
+                deliveryResults(
+                    """{"index":0,"receiverId":"one","status":"received"},{"index":1,"receiverId":"two"}"""
+                )
+            )
+            assertEquals(
+                listOf(DeliveryResult.Received, DeliveryResult.Uncertain),
+                service.send("upload", "message") { items }?.map { it.result }
+            )
+            assertEquals(1, server.requestCount)
+            server.enqueue(
+                deliveryResults(
+                    """{"index":0,"receiverId":"one","status":"received"},{"index":0,"receiverId":"one"},
+                   {"index":1,"receiverId":"two","status":"received"}"""
+                )
+            )
+            assertEquals(
+                listOf(DeliveryResult.Uncertain, DeliveryResult.Received),
+                service.send("upload", "message") { items }?.map { it.result }
+            )
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun recoveryOfflineAndRejectionRetainPriorUncertainty() = runBlocking {
+        for (first in listOf(
+            deliveryUnavailable(),
+            MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()
+        )) {
+            for ((status, code, expected) in listOf(
+                Triple("offline", "receiver_offline", DeliveryResult.Offline),
+                Triple("rejected", "receiver_not_authorized", DeliveryResult.InvalidPairing)
+            )) {
+                MockWebServer().use { server ->
+                    server.start()
+                    server.enqueue(first)
+                    server.enqueue(
+                        deliveryResults(
+                            """{"index":0,"receiverId":"one","status":"$status","error":{"code":"$code","detail":"Failure"}}"""
+                        )
+                    )
+                    val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
+                    val results = service.send("upload", "message") {
+                        listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
+                    }
+                    assertEquals(
+                        listOf(DeliveryOutcome(expected, priorUncertainty = true)),
+                        results
+                    )
+                    assertEquals(2, server.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun expiredAccessDuringRecoveryRetainsPriorUncertainty() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(deliveryUnavailable())
+            server.enqueue(deliveryProblem(401, "credential_expired"))
+            val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
+            val result = service.send("upload", "message") {
+                listOf(DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")))
+            }
+            assertEquals(
+                listOf(
+                    DeliveryOutcome(
+                        DeliveryResult.LoginRequired,
+                        true,
+                        DeliveryAccessFailure.Expired
+                    )
+                ),
+                result
+            )
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    private fun deliveryUnavailable() = deliveryProblem(503, "delivery_status_unavailable")
 
     private fun deliveryResults(results: String) = MockResponse.Builder()
         .code(207)
         .addHeader("Content-Type", "application/json")
         .body("""{"messageId":"message","requestId":"request","results":[$results]}""")
         .build()
-
-    private fun problem(status: Int, code: String) = MockResponse.Builder()
-        .code(status)
-        .addHeader("Content-Type", "application/problem+json")
-        .body(
-            """{"status":$status,"code":"$code","requestId":"request",
-               "title":"Problem","detail":"Problem","type":"/problems/problem"}"""
-        ).build()
 }
+
+internal fun deliveryProblem(status: Int, code: String) = MockResponse.Builder()
+    .code(status)
+    .addHeader("Content-Type", "application/problem+json")
+    .body(
+        """{"status":$status,"code":"$code","requestId":"request",
+           "title":"Problem","detail":"Problem","type":"/problems/problem"}"""
+    ).build()

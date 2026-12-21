@@ -6,9 +6,7 @@ import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
-import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.pairing.OwnPairing
-import com.buddylabs.pinglide.domain.pairing.PairingFailure
 import com.buddylabs.pinglide.domain.pairing.PairingServiceException
 import com.buddylabs.pinglide.domain.pairing.PairingSnapshot
 import com.buddylabs.pinglide.domain.pairing.PairingStore
@@ -17,8 +15,8 @@ import java.util.UUID
 class SmsForwarding(
     private val store: PairingStore,
     private val renewal: CredentialRenewal,
-    private val service: TestDeliveryService,
-    private val encrypt: (ByteArray, String, String, Long?) -> TestCiphertext,
+    private val service: DeliveryService,
+    private val encrypt: (ByteArray, String, String, Long?) -> DeliveryCiphertext,
     private val permitted: () -> Boolean,
     private val extraction: OtpExtraction
 ) {
@@ -83,7 +81,7 @@ class SmsForwarding(
         if (encrypted.isEmpty()) return
         val messageId = UUID.randomUUID().toString()
         try {
-            service.send(identity.upload.token, messageId) {
+            val result = service.send(identity.upload.token, messageId) {
                 val latest = store.readPairings()
                 if (latest.authorized(initial, session)) {
                     encrypted.filter { (target, _) ->
@@ -93,18 +91,9 @@ class SmsForwarding(
                     emptyList()
                 }
             }
+            renewal.handleDeliveryAccess(result?.firstOrNull()?.accessFailure, authorized, session)
         } catch (_: AccessExpiredException) {
             return
-        } catch (failure: PairingServiceException) {
-            if (failure.failure == PairingFailure.LoginRequired) {
-                renewal.rejectAccess(
-                    identity,
-                    RefreshState.LoginRequired,
-                    session,
-                    expectedGeneration = authorized.generation
-                )
-            }
-            throw failure
         }
     }
 

@@ -83,7 +83,7 @@ class ForwardingTimestampTest {
                 val forwarding = SmsForwarding(
                     store,
                     renewal,
-                    com.buddylabs.pinglide.data.service.TestDeliveryService(
+                    com.buddylabs.pinglide.data.service.MessageDeliveryService(
                         "https://delivery.test",
                         client
                     ),
@@ -110,7 +110,7 @@ class ForwardingTimestampTest {
                 for ((index, item) in items.withIndex()) {
                     val envelope = item.jsonObject
                     val payload = decrypt(
-                        TestCiphertext(
+                        DeliveryCiphertext(
                             envelope.getValue("nonce").jsonPrimitive.content,
                             envelope.getValue("ciphertext").jsonPrimitive.content
                         ),
@@ -148,21 +148,10 @@ class ForwardingTimestampTest {
         val forwarding = SmsForwarding(
             store,
             renewal,
-            TestDeliveryService { _, _, select ->
-                delivered.addAll(
-                    select().map {
-                        decrypt(
-                            it.encrypted,
-                            checkNotNull(
-                                store.items.single { target ->
-                                    target.pairingId ==
-                                        it.pairingId
-                                }.key
-                            )
-                        )
-                    }
-                )
-                listOf(TestMessageResult.Received, TestMessageResult.Received)
+            DeliveryService { _, messageId, items, canSubmit ->
+                assertTrue(canSubmit())
+                delivered.addAll(items.map { decrypt(it, store) })
+                deliveryResults(messageId, items, DeliveryResult.Received)
             },
             ::encryptMessage,
             { true },
@@ -209,21 +198,10 @@ class ForwardingTimestampTest {
                 store,
                 renewal,
                 ::encryptTestMessage,
-                TestDeliveryService { _, _, select ->
-                    delivered.addAll(
-                        select().map {
-                            decrypt(
-                                it.encrypted,
-                                checkNotNull(
-                                    store.items.single { target ->
-                                        target.pairingId ==
-                                            it.pairingId
-                                    }.key
-                                )
-                            )
-                        }
-                    )
-                    listOf(TestMessageResult.Received)
+                DeliveryService { _, messageId, items, canSubmit ->
+                    assertTrue(canSubmit())
+                    delivered.addAll(items.map { decrypt(it, store) })
+                    deliveryResults(messageId, items, DeliveryResult.Received)
                 },
                 clock
             )
@@ -231,8 +209,8 @@ class ForwardingTimestampTest {
             renewing.await()
             clock.current = now.plusSeconds(120)
             renewed.complete(Unit)
-            assertEquals(TestMessageResult.Received, first.await()?.result)
-            assertEquals(TestMessageResult.Received, sender.send("pairing-0")?.result)
+            assertEquals(DeliveryResult.Received, first.await()?.result)
+            assertEquals(DeliveryResult.Received, sender.send("pairing-0")?.result)
 
             assertEquals(
                 listOf("2026-11-12T14:00:09.123Z", "2026-11-12T14:02:09.123Z"),
@@ -262,12 +240,13 @@ class ForwardingTimestampTest {
             store,
             renewal,
             ::encryptTestMessage,
-            TestDeliveryService { token, _, select ->
+            DeliveryService { token, messageId, items, canSubmit ->
+                assertTrue(canSubmit())
                 assertEquals("upload-initial", token)
-                assertEquals("pairing-0", select().single().pairingId)
+                assertEquals("pairing-0", items.single().pairingId)
                 uploads++
                 clock.current = now.plusSeconds(2)
-                listOf(TestMessageResult.InvalidPairing)
+                deliveryResults(messageId, items, DeliveryResult.InvalidPairing)
             },
             clock
         )
@@ -277,7 +256,7 @@ class ForwardingTimestampTest {
         }
 
         assertEquals(
-            TestMessageOutcome("Target 0", TestMessageResult.InvalidPairing, true),
+            TestMessageOutcome("Target 0", DeliveryResult.InvalidPairing, true),
             outcome
         )
         assertEquals(1, uploads)
@@ -336,7 +315,7 @@ class ForwardingTimestampTest {
             )
         }
 
-        assertEquals(TestMessageOutcome("Target 0", TestMessageResult.InvalidPairing), outcome)
+        assertEquals(TestMessageOutcome("Target 0", DeliveryResult.InvalidPairing), outcome)
     }
 
     @Test
@@ -364,7 +343,7 @@ class ForwardingTimestampTest {
             emptyList()
         }
 
-        assertEquals(TestMessageOutcome("Target 0", TestMessageResult.InvalidPairing), outcome)
+        assertEquals(TestMessageOutcome("Target 0", DeliveryResult.InvalidPairing), outcome)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -395,19 +374,39 @@ class ForwardingTimestampTest {
         runCurrent()
         assertTrue(feedback.isCompleted)
         assertEquals(
-            TestMessageOutcome("Target 0", TestMessageResult.InvalidPairing),
+            TestMessageOutcome("Target 0", DeliveryResult.InvalidPairing),
             feedback.await()
         )
         assertEquals(1, uploads)
     }
 
-    private fun rejectedDelivery(onUpload: () -> Unit = {}) = TestDeliveryService { _, _, select ->
-        assertEquals("pairing-0", select().single().pairingId)
+    private fun rejectedDelivery(
+        onUpload: () -> Unit = {
+        }
+    ) = DeliveryService { _, messageId, items, canSubmit ->
+        assertTrue(canSubmit())
+        assertEquals("pairing-0", items.single().pairingId)
         onUpload()
-        listOf(TestMessageResult.InvalidPairing)
+        deliveryResults(messageId, items, DeliveryResult.InvalidPairing)
     }
 
-    private fun decrypt(encrypted: TestCiphertext, key: ByteArray): JsonObject {
+    private fun decrypt(item: DeliveryItem, store: MessageStore): JsonObject {
+        val key = checkNotNull(store.items.single { it.pairingId == item.pairingId }.key)
+        return decrypt(item.encrypted, key)
+    }
+
+    private fun deliveryResults(
+        messageId: String,
+        items: List<DeliveryItem>,
+        result: DeliveryResult
+    ) = DeliveryAttempt.Results(
+        messageId,
+        items.mapIndexed { index, item ->
+            IndexedDeliveryResult(index.toLong(), item.receiverId, result)
+        }
+    )
+
+    private fun decrypt(encrypted: DeliveryCiphertext, key: ByteArray): JsonObject {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
             Cipher.DECRYPT_MODE,

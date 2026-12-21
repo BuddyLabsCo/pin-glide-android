@@ -17,9 +17,11 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.app.LocalizedContent
+import com.buddylabs.pinglide.domain.forwarding.DeliveryAttempt
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
+import com.buddylabs.pinglide.domain.forwarding.DeliveryService
+import com.buddylabs.pinglide.domain.forwarding.IndexedDeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
-import com.buddylabs.pinglide.domain.forwarding.TestDeliveryService
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginState
@@ -49,10 +51,15 @@ internal fun pairingTestMessageWithSimulatedReceipt(
     store,
     renewal,
     ::encryptTestMessage,
-    TestDeliveryService { _, _, selectItems ->
-        val items = selectItems()
+    DeliveryService { _, messageId, items, canSubmit ->
+        check(canSubmit())
         testedPairings.addAll(items.map { it.pairingId })
-        items.map { TestMessageResult.Received }
+        DeliveryAttempt.Results(
+            messageId,
+            items.mapIndexed { index, item ->
+                IndexedDeliveryResult(index.toLong(), item.receiverId, DeliveryResult.Received)
+            }
+        )
     }
 )
 

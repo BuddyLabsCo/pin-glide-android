@@ -33,8 +33,8 @@ import androidx.core.graphics.ColorUtils
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
-import com.buddylabs.pinglide.domain.forwarding.TestMessageResult
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.pairing.TargetDevice
@@ -89,7 +89,7 @@ class OfflineTargetDetailsTest {
         assertPlainTrailingSlot(sending)
         compose.runOnIdle {
             assertEquals(listOf("home"), sentTo)
-            delivery.complete(TestMessageOutcome("我的电脑", TestMessageResult.Offline))
+            delivery.complete(TestMessageOutcome("我的电脑", DeliveryResult.Offline))
         }
         val notice = sheetText("测试消息未发送：目标设备离线").assertIsDisplayed()
             .fetchSemanticsNode().boundsInWindow
@@ -106,7 +106,7 @@ class OfflineTargetDetailsTest {
         val sentTo = mutableListOf<String>()
         openHome(Configuration.UI_MODE_NIGHT_NO) { pairingId ->
             sentTo += pairingId
-            TestMessageOutcome("办公室电脑", TestMessageResult.Offline)
+            TestMessageOutcome("办公室电脑", DeliveryResult.Offline)
         }
         val send = openOfflineDetails()
         assertChevron(send, lightTint, lightSurface)

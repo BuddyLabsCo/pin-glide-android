@@ -4,12 +4,12 @@ import android.app.Application
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.CredentialRenewalService
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
 import com.buddylabs.pinglide.data.service.OwnPairingService
 import com.buddylabs.pinglide.data.service.PairingSessionService
 import com.buddylabs.pinglide.data.service.ServiceAccount
 import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
-import com.buddylabs.pinglide.data.service.TestDeliveryService
 import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
@@ -79,7 +79,7 @@ class PinGlideApplication : Application() {
     }
 
     private val deliveryService by lazy {
-        TestDeliveryService(BuildConfig.SERVICE_URL, identityClient)
+        MessageDeliveryService(BuildConfig.SERVICE_URL, identityClient)
     }
 
     val smsForwarding by lazy {
