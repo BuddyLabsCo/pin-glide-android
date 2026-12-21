@@ -125,7 +125,10 @@ class HomeLoginScreenTest {
         val restoration = SenderRestoration(
             store = LoginRequiredStore,
             authorization = { "qq-code-${++authorizations}" },
-            service = { _, _, _ -> LoginRequiredStore.identity("other-account") },
+            service = { _, _, authorize ->
+                authorize(restorationChallenge())
+                LoginRequiredStore.identity("other-account")
+            },
             renewal = CredentialRenewal(
                 LoginRequiredStore,
                 { _, _ -> error("Restoration requires QQ authorization") },
@@ -192,7 +195,10 @@ class HomeLoginScreenTest {
                     authorizationCancelled.complete(Unit)
                 }
             },
-            service = { _, _, _ -> error("QQ authorization is still pending") },
+            service = { _, _, authorize ->
+                authorize(restorationChallenge())
+                error("Authorization is still pending")
+            },
             renewal = CredentialRenewal(
                 LoginRequiredStore,
                 { _, _ -> error("Restoration requires QQ authorization") },
@@ -356,3 +362,12 @@ private object LoginRequiredStore : IdentityStore {
 
     private const val EXPIRY = "2099-01-01T00:00:00Z"
 }
+
+private fun restorationChallenge() = com.buddylabs.pinglide.domain.identity.IdentityChallenge(
+    "context",
+    "client",
+    "https://id.example/discovery",
+    "https://id.example",
+    "2099-01-01T00:00:00Z",
+    "nonce"
+)

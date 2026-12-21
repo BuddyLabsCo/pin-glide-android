@@ -21,7 +21,7 @@ enum class LoginState {
 
 class ExplicitLogin(
     private val store: IdentityStore,
-    private val authorization: QqAuthorization,
+    private val authorization: ChallengeAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
@@ -84,11 +84,15 @@ class ExplicitLogin(
         mutableState.value = LoginState.Loading
         try {
             val name = senderName()
-            val code = authorization.authorize()
-            if (attempt !== current) return
-            require(code.isNotBlank())
             check(store.read().generation == snapshot.generation)
-            val identity = service.login(code, name, senderId = retained?.senderId)
+            val identity = service.login(name, senderId = retained?.senderId) { challenge ->
+                check(attempt === current && renewal.sessionGeneration == expectedSession)
+                check(store.read().generation == snapshot.generation)
+                authorization.authorize(challenge).also {
+                    check(attempt === current && renewal.sessionGeneration == expectedSession)
+                    check(store.read().generation == snapshot.generation)
+                }
+            }
             acceptLogin(identity, current, retained, expectedSession)
         } catch (cancelled: CancellationException) {
             current.cancel()
@@ -106,7 +110,7 @@ class ExplicitLogin(
 
     private fun loginFailure(failure: Exception, retained: SenderContext?): LoginState = when {
         failure is IdentityStorageException -> LoginState.StorageError
-        failure is QqAuthorizationException && failure.cancelled -> LoginState.Entry
+        failure is IdentityAuthorizationException && failure.cancelled -> LoginState.Entry
         retained != null -> LoginState.RestorationError
         else -> LoginState.Error
     }

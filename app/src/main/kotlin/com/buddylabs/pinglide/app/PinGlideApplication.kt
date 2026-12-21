@@ -2,32 +2,28 @@ package com.buddylabs.pinglide.app
 
 import android.app.Application
 import com.buddylabs.pinglide.BuildConfig
-import com.buddylabs.pinglide.data.bailian.BailianChat
-import com.buddylabs.pinglide.data.bailian.BailianCredentials
-import com.buddylabs.pinglide.data.bailian.BailianOtpInference
 import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.CredentialRenewalService
 import com.buddylabs.pinglide.data.service.CurrentSenderAuthorizationService
 import com.buddylabs.pinglide.data.service.OwnPairingService
 import com.buddylabs.pinglide.data.service.PairingSessionService
-import com.buddylabs.pinglide.data.service.ProviderCredentialService
-import com.buddylabs.pinglide.data.service.QqLoginService
 import com.buddylabs.pinglide.data.service.ServiceAccount
+import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
 import com.buddylabs.pinglide.data.service.TestDeliveryService
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
-import com.buddylabs.pinglide.data.storage.ProviderCredentialCache
 import com.buddylabs.pinglide.data.storage.SetupPreferences
 import com.buddylabs.pinglide.domain.forwarding.OtpExtraction
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
 import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AccountSenders
 import com.buddylabs.pinglide.domain.identity.AccountSession
+import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorization
 import com.buddylabs.pinglide.domain.identity.ExplicitLogin
-import com.buddylabs.pinglide.domain.identity.QqAuthorization
+import com.buddylabs.pinglide.domain.identity.IdentityAuthorizationException
 import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
@@ -49,14 +45,15 @@ import kotlinx.coroutines.launch
 class PinGlideApplication : Application() {
     val qqAuthorization by lazy { QqConnectAuthorization(this) }
     private val identityStore by lazy { ProtectedIdentityStore(this) }
-    private val providerCache = ProviderCredentialCache()
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val identityClient by lazy { serviceHttpClient(BuildConfig.DEBUG) }
-    private val loginService by lazy { QqLoginService(BuildConfig.SERVICE_URL, identityClient) }
-    private val authorization = QqAuthorization {
-        check(BuildConfig.SERVICE_URL.isNotBlank())
-        qqAuthorization.authorize()
+    private val loginService by lazy { ServiceLogin(BuildConfig.SERVICE_URL, identityClient) }
+    private val senderRevocationService by lazy {
+        ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient)
     }
+
+    // The browser authorization implementation is supplied by the OIDC transaction bridge (#235).
+    private val authorization = ChallengeAuthorization { throw IdentityAuthorizationException() }
     val credentialRenewal by lazy {
         CredentialRenewal(
             identityStore,
@@ -64,8 +61,7 @@ class PinGlideApplication : Application() {
                 BuildConfig.SERVICE_URL,
                 identityClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
             ),
-            processScope,
-            onAuthorityReset = providerCache::clear
+            processScope
         )
     }
 
@@ -86,20 +82,6 @@ class PinGlideApplication : Application() {
         TestDeliveryService(BuildConfig.SERVICE_URL, identityClient)
     }
 
-    private val otpInference by lazy {
-        val client = identityClient.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
-        BailianOtpInference(
-            BailianCredentials(
-                identityStore,
-                credentialRenewal,
-                ProviderCredentialService(BuildConfig.SERVICE_URL, client),
-                providerCache,
-                processScope
-            ),
-            BailianChat(client)
-        )
-    }
-
     val smsForwarding by lazy {
         SmsForwarding(
             identityStore,
@@ -109,7 +91,8 @@ class PinGlideApplication : Application() {
             permitted = {
                 BuildConfig.SERVICE_URL.isNotBlank() && SetupPermissions(this).smsGranted
             },
-            extraction = OtpExtraction(otpInference::infer)
+            // Service v2 grants model access only to Receivers.
+            extraction = OtpExtraction { _, _ -> null }
         )
     }
 
@@ -149,8 +132,9 @@ class PinGlideApplication : Application() {
             accountSenders,
             credentialRenewal,
             authorization,
-            ServiceSenderRevocation(BuildConfig.SERVICE_URL, identityClient),
-            processScope
+            senderRevocationService,
+            processScope,
+            ownerChallenges = senderRevocationService
         )
     }
 

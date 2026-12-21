@@ -9,7 +9,7 @@ enum class RestorationState { Idle, Loading, Cancelled, Error, AccountMismatch, 
 
 class SenderRestoration(
     private val store: IdentityStore,
-    private val authorization: QqAuthorization,
+    private val authorization: ChallengeAuthorization,
     private val service: LoginService,
     private val renewal: CredentialRenewal,
     private val deviceName: () -> String,
@@ -40,7 +40,7 @@ class SenderRestoration(
                     RestorationState.Error
                 }
             )
-        } catch (failure: QqAuthorizationException) {
+        } catch (failure: IdentityAuthorizationException) {
             finish(
                 current,
                 if (failure.cancelled) RestorationState.Cancelled else RestorationState.Error
@@ -62,13 +62,13 @@ class SenderRestoration(
             name.isNotBlank() && name == name.trim() &&
                 name.codePointCount(0, name.length) <= 64
         )
-        val code = authorization.authorize()
-        if (!isCurrent(original, current, expectedSession)) {
-            return RestorationState.Idle
-        }
-        require(code.isNotBlank())
         val identity = try {
-            service.login(code, name, saved.senderId)
+            service.login(name, saved.senderId) { challenge ->
+                check(isCurrent(original, current, expectedSession))
+                authorization.authorize(challenge).also {
+                    check(isCurrent(original, current, expectedSession))
+                }
+            }
         } catch (failure: LoginServiceException) {
             if (!failure.registrationRevoked) throw failure
             if (!isCurrent(original, current, expectedSession)) {

@@ -34,7 +34,7 @@ internal fun decodeSessionEvent(text: String, expectedId: String): PairingSessio
         require(text.length <= 65536)
         val envelope = sessionJson.parseToJsonElement(text).jsonObject
         val version = envelope["version"]?.jsonPrimitive
-        require(version != null && !version.isString && version.intOrNull == 1)
+        require(version != null && !version.isString && version.intOrNull == 2)
         return when (envelope["type"]?.jsonPrimitive?.content) {
             "pairing_state" -> {
                 val event = sessionJson.decodeFromString<PairingState>(text)

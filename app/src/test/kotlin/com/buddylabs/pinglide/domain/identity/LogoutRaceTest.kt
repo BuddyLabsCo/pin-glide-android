@@ -19,6 +19,54 @@ import org.junit.Test
 
 class LogoutRaceTest {
     @Test
+    fun ownerChallengePrecedesIdTokenAuthorizationAndSubmission() = withSession {
+        val events = mutableListOf<String>()
+        val inventory = AccountSenders(
+            store,
+            renewal,
+            SenderInventoryService { listOf(AccountSender("sender", "Phone")) },
+            scope
+        )
+        val revocation = SenderRevocation(
+            store,
+            inventory,
+            renewal,
+            ChallengeAuthorization {
+                events += "authorize:${it.contextId}"
+                "signed-id-token"
+            },
+            SenderRevocationService { _, _, proof ->
+                events += "submit:${proof.contextId}:${proof.idToken}"
+                RevocationReply.CurrentSenderRevoked
+            },
+            scope,
+            ownerChallenges = OwnerChallengeProvider { _, _ ->
+                events += "challenge"
+                IdentityChallenge(
+                    "context",
+                    "client",
+                    "https://id.example/discovery",
+                    "https://id.example",
+                    "2030-01-01T00:05:00Z",
+                    "nonce",
+                    fresh = true
+                )
+            }
+        )
+        inventory.open()
+        val available = inventory.state.first { it.canSelect }
+        revocation.select(checkNotNull(inventory.select(available, "sender")))
+        revocation.confirm()
+        revocation.verify()
+        renewal.state.first { it == AuthorizationState.RegistrationRevoked }
+
+        assertEquals(
+            listOf("challenge", "authorize:context", "submit:context:signed-id-token"),
+            events
+        )
+    }
+
+    @Test
     fun discoveredSelfRevocationClosesAuthorityAndRestartsOnRevoked() = withSession {
         var submissions = 0
         val inventory = AccountSenders(
@@ -31,12 +79,23 @@ class LogoutRaceTest {
             store,
             inventory,
             renewal,
-            QqAuthorization { "fresh-proof" },
+            ChallengeAuthorization { "fresh-proof" },
             SenderRevocationService { _, _, _ ->
                 submissions++
                 RevocationReply.CurrentSenderRevoked
             },
-            scope
+            scope,
+            ownerChallenges = { _, _ ->
+                IdentityChallenge(
+                    "context",
+                    "client",
+                    "https://id.example/discovery",
+                    "https://id.example",
+                    "2030-01-01T00:05:00Z",
+                    "nonce",
+                    fresh = true
+                )
+            }
         )
         inventory.open()
         val available = inventory.state.first { it.canSelect }
@@ -278,7 +337,7 @@ class LogoutRaceTest {
 
         fun login() = ExplicitLogin(
             store,
-            QqAuthorization { error("Unexpected QQ authorization") },
+            ChallengeAuthorization { error("Unexpected authorization") },
             LoginService { _, _, _ -> error("Unexpected login") },
             renewal,
             { "Phone" },

@@ -12,12 +12,13 @@ import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.domain.identity.AccountSender
 import com.buddylabs.pinglide.domain.identity.AccountSenders
+import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.IdentityChallenge
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
 import com.buddylabs.pinglide.domain.identity.IdentityStore
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.identity.ManagementCredential
-import com.buddylabs.pinglide.domain.identity.QqAuthorization
 import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RevocationReply
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -31,7 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInventory(
     scope: CoroutineScope,
     language: AppLanguage,
-    authorization: QqAuthorization = { error("Confirmation must not open QQ") },
+    authorization: ChallengeAuthorization = { error("Confirmation must not open QQ") },
     service: SenderRevocationService = { _, _, _ ->
         error("Confirmation must not submit revocation")
     }
@@ -73,17 +74,29 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInvent
         },
         scope
     )
+    var challengeCount = 0
     val revocation = SenderRevocation(
         store,
         inventory,
         renewal,
         authorization,
-        { owner, senderId, code ->
-            service.revoke(owner, senderId, code).also {
+        { owner, senderId, proof ->
+            service.revoke(owner, senderId, proof).also {
                 if (it == RevocationReply.Revoked) revokedSenderId = senderId
             }
         },
-        scope
+        scope,
+        ownerChallenges = { _, _ ->
+            IdentityChallenge(
+                "owner-context-${++challengeCount}",
+                "client",
+                "https://id.example/discovery",
+                "https://id.example",
+                expiry,
+                "nonce",
+                fresh = true
+            )
+        }
     )
     val app = activity.application as PinGlideApplication
     InstrumentationRegistry.getInstrumentation().setInTouchMode(true)

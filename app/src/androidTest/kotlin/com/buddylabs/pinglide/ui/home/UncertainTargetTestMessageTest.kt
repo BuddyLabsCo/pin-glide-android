@@ -135,7 +135,7 @@ class UncertainTargetTestMessageTest {
         val uploads = ConcurrentLinkedQueue<UploadRequest>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            check(request.method == "POST" && request.url.encodedPath == "/v1/messages")
+            check(request.method == "POST" && request.url.encodedPath == "/v2/messages")
             val json = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
             val upload = Json.decodeFromString<UploadRequest>(json)
             uploads.add(upload)

@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.data.service
 
+import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.AuthorizationCheckException
 import com.buddylabs.pinglide.domain.identity.CurrentSenderAuthorizationCheck
 import com.buddylabs.pinglide.domain.identity.SenderIdentity
@@ -17,7 +18,7 @@ class CurrentSenderAuthorizationService(
     override suspend fun check(identity: SenderIdentity) {
         if (baseUrl.isBlank()) throw AuthorizationCheckException()
         val api = IdentityApi(baseUrl, identityCalls(client)).apply {
-            accessTokenProvider = { identity.upload.token }
+            accessTokenProvider = { identity.management.token }
         }
         val response = try {
             api.getSelfAccountWithHttpInfo()
@@ -28,9 +29,14 @@ class CurrentSenderAuthorizationService(
         }
         if (response is ClientError) {
             requireCurrentSenderAccess(response.statusCode, response.body)
+            if (response.statusCode == 401 &&
+                serviceProblem(response.statusCode, response.body)?.code == "credential_invalid"
+            ) {
+                throw AccessExpiredException()
+            }
         }
         if (response !is Success || response.statusCode != 200 ||
-            response.data?.accountId != identity.accountId
+            response.data?.sub.isNullOrBlank()
         ) {
             throw AuthorizationCheckException()
         }

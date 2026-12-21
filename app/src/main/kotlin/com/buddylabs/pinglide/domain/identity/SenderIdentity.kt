@@ -47,6 +47,22 @@ data class IdentitySnapshot(
 @Serializable
 data class SenderContext(val accountId: String, val senderId: String)
 
+class IdentityChallenge(
+    val contextId: String,
+    val clientId: String,
+    val discoveryUrl: String,
+    val issuer: String,
+    val expiresAt: String,
+    val nonce: String,
+    val fresh: Boolean = false
+)
+
+fun interface ChallengeAuthorization {
+    suspend fun authorize(challenge: IdentityChallenge): String
+}
+
+class OwnerProof(val contextId: String, val idToken: String)
+
 interface IdentityStore {
     suspend fun read(): IdentitySnapshot
 
@@ -68,16 +84,29 @@ fun interface QqAuthorization {
 }
 
 fun interface LoginService {
-    suspend fun login(code: String, deviceName: String, senderId: String?): SenderIdentity
+    suspend fun login(
+        deviceName: String,
+        senderId: String?,
+        authorize: suspend (IdentityChallenge) -> String
+    ): SenderIdentity
 }
 
 class IdentityStorageException : Exception("Protected identity is unavailable")
 
-class QqAuthorizationException(val cancelled: Boolean = false) :
-    Exception("QQ authorization did not complete")
+class IdentityAuthorizationException(val cancelled: Boolean = false) :
+    Exception("Identity authorization did not complete")
 
-class LoginServiceException(val registrationRevoked: Boolean = false) :
-    Exception("QQ login did not complete")
+enum class LoginFailure {
+    Unavailable,
+    InvalidAuthentication,
+    SenderUnavailable,
+    RegistrationRevoked
+}
+
+class LoginServiceException(val failure: LoginFailure = LoginFailure.Unavailable) :
+    Exception("Service login did not complete") {
+    val registrationRevoked: Boolean get() = failure == LoginFailure.RegistrationRevoked
+}
 
 class LoginAttempt {
     private var active = true

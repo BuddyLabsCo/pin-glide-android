@@ -99,7 +99,7 @@ internal fun assertNoticeExpiresAtRecommendedTimeout(
 internal fun testMessageUploadClient(responseBody: (UploadRequest) -> String): OkHttpClient =
     OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
-        check(request.method == "POST" && request.url.encodedPath == "/v1/messages")
+        check(request.method == "POST" && request.url.encodedPath == "/v2/messages")
         val json = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
         val upload = Json.decodeFromString<UploadRequest>(json)
         val body = responseBody(upload).toResponseBody("application/json".toMediaType())

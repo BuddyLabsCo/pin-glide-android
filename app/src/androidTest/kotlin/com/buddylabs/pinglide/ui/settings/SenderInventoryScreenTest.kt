@@ -468,7 +468,8 @@ class SenderInventoryScreenTest {
             renewal,
             { error("Unexpected QQ authorization") },
             { _, _, _ -> error("Unexpected revocation") },
-            scope
+            scope,
+            ownerChallenges = { _, _ -> error("Unexpected owner challenge") }
         )
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {

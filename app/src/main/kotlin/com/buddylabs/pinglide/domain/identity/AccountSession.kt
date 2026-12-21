@@ -48,7 +48,7 @@ class AccountSession(
         mutableState.value = AccountState()
         profile = scope.launch {
             val result = try {
-                renewal.withAccess(CredentialAccess.Upload, ::readProfile)
+                renewal.withAccess(CredentialAccess.Management, ::readProfile)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: AuthorizationException) {
