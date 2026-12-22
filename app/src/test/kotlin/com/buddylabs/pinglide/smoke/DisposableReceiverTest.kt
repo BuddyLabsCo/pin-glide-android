@@ -10,6 +10,7 @@ import com.buddylabs.pinglide.domain.identity.LoginAttempt
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
+import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
 import com.buddylabs.pinglide.platform.crypto.PairingCryptography
 import com.buddylabs.pinglide.platform.crypto.PairingQrReader
 import com.buddylabs.pinglide.platform.crypto.ProtectedSnapshot
@@ -20,6 +21,8 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -44,10 +47,55 @@ class DisposableReceiverTest {
     val directory = TemporaryFolder()
 
     @Test
-    fun freshReceiverPairsThroughSenderDomainAndRedeemsOnlyAfterBothReports() = runBlocking {
+    fun freshReceiverPairsThroughSenderDomainAndRedeemsOnlyAfterBothReports() {
+        val service = PairingProtocol()
+        withSender(service) { receiver, entry, pairings ->
+            check(receiver.receiverId == "receiver" && receiver.receiverToken == null)
+            check(receiver.pairingToken == "pairing-credential")
+            receiver.pairWith(entry, "Smoke target")
+            check(receiver.pairingId == "pairing" && receiver.senderId == "sender")
+            check(receiver.receiverToken == "receiver-credential")
+            check(receiver.pairingToken == null)
+            val target = pairings.state.value.targets.single()
+            check(target.pairingId == receiver.pairingId && target.keyUsable)
+            check(target.alias == "Smoke target")
+            check(service.redeemed)
+            check(service.redemptionRequests == 1)
+        }
+    }
+
+    @Test
+    fun blankAliasReleasesClaimedSessionWhileSenderScopeRemainsActive() {
+        val service = PairingProtocol()
+        withSender(service) { receiver, entry, _ ->
+            val failure = runCatching { receiver.pairWith(entry, "") }.exceptionOrNull()
+            check(failure is IllegalStateException && failure !is CancellationException)
+            check(entry.state.value.page == PairingEntryPage.Idle)
+            service.cancelled.await()
+        }
+    }
+
+    @Test
+    fun receiverNeverRequestsCredentialWhenRelayClosesBeforeActivation() {
+        val service = PairingProtocol(closeReceiverBeforeActivation = true)
+        withSender(service) { receiver, entry, _ ->
+            val failure = runCatching { receiver.pairWith(entry, "Smoke target") }.exceptionOrNull()
+            check(service.receiverReported)
+            check(service.redemptionRequests == 0) {
+                "Receiver requested redemption without activation"
+            }
+            check(failure is IllegalStateException && failure !is CancellationException)
+            check(receiver.receiverToken == null)
+            check(!service.cancelled.isCompleted)
+        }
+    }
+
+    private fun withSender(
+        service: PairingProtocol,
+        test: suspend (DisposableReceiver, PairingEntry, OwnPairings) -> Unit
+    ) = runBlocking {
         withTimeout(20_000) {
             MockWebServer().use { server ->
-                val service = PairingProtocol()
                 server.dispatcher = service
                 server.start()
                 val url = server.url("/").toString().removeSuffix("/")
@@ -80,16 +128,7 @@ class DisposableReceiverTest {
                         activation = activation
                     )
                     DisposableReceiver.provision(url, client).use { receiver ->
-                        check(receiver.receiverId == "receiver" && receiver.receiverToken == null)
-                        check(receiver.pairingToken == "pairing-credential")
-                        receiver.pairWith(entry, "Smoke target")
-                        check(receiver.pairingId == "pairing" && receiver.senderId == "sender")
-                        check(receiver.receiverToken == "receiver-credential")
-                        check(receiver.pairingToken == null)
-                        val target = pairings.state.value.targets.single()
-                        check(target.pairingId == receiver.pairingId && target.keyUsable)
-                        check(target.alias == "Smoke target")
-                        check(service.redeemed)
+                        test(receiver, entry, pairings)
                     }
                 } finally {
                     scope.cancel()
@@ -101,7 +140,8 @@ class DisposableReceiverTest {
     }
 }
 
-private class PairingProtocol : Dispatcher() {
+private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean = false) :
+    Dispatcher() {
     private val expiry = Instant.now().plusSeconds(240).toString()
     private val sockets = mutableMapOf<WebSocket, String>()
     private var claimed = false
@@ -109,9 +149,15 @@ private class PairingProtocol : Dispatcher() {
     private var receiverConfirmed = false
     private var alias = ""
     private val receiverReport = CountDownLatch(1)
+    val cancelled = CompletableDeferred<Unit>()
+    val receiverReported: Boolean get() = receiverReport.count == 0L
 
     @Volatile
     var redeemed = false
+        private set
+
+    @Volatile
+    var redemptionRequests = 0
         private set
 
     override fun dispatch(request: RecordedRequest): MockResponse {
@@ -144,6 +190,8 @@ private class PairingProtocol : Dispatcher() {
                 response(200, session())
             }
 
+            "/v2/pairing-sessions/session" -> cancelSession(request, token)
+
             "/v2/pairing-sessions/session/complete" -> complete(request, token)
 
             "/v2/pairing-sessions/session/receiver-token" -> redeem(request, token)
@@ -160,6 +208,12 @@ private class PairingProtocol : Dispatcher() {
         }
     }
 
+    private fun cancelSession(request: RecordedRequest, token: String?): MockResponse {
+        check(request.method == "DELETE" && token == "Bearer test-management" && claimed)
+        cancelled.complete(Unit)
+        return MockResponse(code = 204)
+    }
+
     private fun upgrade(request: RecordedRequest, token: String?): MockResponse {
         check(request.headers["Sec-WebSocket-Protocol"] == "pin-glide.v2")
         val side = when (token) {
@@ -172,6 +226,7 @@ private class PairingProtocol : Dispatcher() {
     }
 
     private fun redeem(request: RecordedRequest, token: String?): MockResponse {
+        redemptionRequests++
         check(token == "Bearer pairing-credential" && senderConfirmed && receiverConfirmed)
         val redeem = Json.parseToJsonElement(body(request)).jsonObject
         check(redeem.getValue("attempt").jsonPrimitive.content == "0")
@@ -196,6 +251,12 @@ private class PairingProtocol : Dispatcher() {
 
             "Bearer pairing-credential" -> {
                 receiverConfirmed = true
+                if (closeReceiverBeforeActivation) {
+                    // Close before releasing the Sender report so activation cannot reach the Receiver.
+                    val receiver = sockets.entries.single { it.value == "receiver" }.key
+                    sockets.remove(receiver)
+                    check(receiver.close(1000, null))
+                }
                 receiverReport.countDown()
             }
 

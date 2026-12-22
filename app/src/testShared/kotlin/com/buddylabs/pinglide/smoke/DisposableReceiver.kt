@@ -63,16 +63,23 @@ internal class DisposableReceiver private constructor(
                     observe(initial)
                     check(initial.state == "awaiting_authorization")
                     entry.start(host)
-                    entry.scan(exchange.qrPayload(), alias)
-                    requirePage(entry, PairingEntryPage.Consent)
-                    check(entry.state.value.problem == null && entry.state.value.aliasError == null)
-                    coroutineScope {
-                        val receiver = async { finishPairing(relay, token) }
-                        entry.confirm()
-                        requirePage(entry, PairingEntryPage.Success)
-                        receiver.await()
+                    try {
+                        entry.scan(exchange.qrPayload(), alias)
+                        requirePage(entry, PairingEntryPage.Consent)
+                        check(
+                            entry.state.value.problem == null &&
+                                entry.state.value.aliasError == null
+                        )
+                        coroutineScope {
+                            val receiver = async { finishPairing(relay, token) }
+                            entry.confirm()
+                            requirePage(entry, PairingEntryPage.Success)
+                            receiver.await()
+                        }
+                        check(entry.state.value.activatedPairingId == pairingId)
+                    } finally {
+                        if (entry.state.value.page == PairingEntryPage.Consent) entry.leave()
                     }
-                    check(entry.state.value.activatedPairingId == pairingId)
                 }
             }
         }
