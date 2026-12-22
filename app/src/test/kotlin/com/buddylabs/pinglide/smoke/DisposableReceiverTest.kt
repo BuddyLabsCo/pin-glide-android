@@ -68,6 +68,7 @@ class DisposableReceiverTest {
                     receiver.connectDelivery()
                 }.exceptionOrNull() is IllegalStateException
             )
+            check(service.deliveryUpgradeRequests == 1)
             // Revocation control is best effort; a policy close also withdraws credential use.
             check(socket.close(1008, "policy_violation"))
             check(delivery.awaitClosed() == 1008)
@@ -174,6 +175,10 @@ private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean
     var redemptionRequests = 0
         private set
 
+    @Volatile
+    var deliveryUpgradeRequests = 0
+        private set
+
     override fun dispatch(request: RecordedRequest): MockResponse {
         // Force the Receiver to report first so the fixture must await activation before redeeming.
         if (request.target == "/v2/pairing-sessions/session/complete" &&
@@ -198,6 +203,7 @@ private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean
             "/v2/pairing-sessions/session/events" -> upgrade(request, token)
 
             "/v2/receiver/events" -> {
+                deliveryUpgradeRequests++
                 check(redeemed)
                 check(token == "Bearer receiver-credential")
                 check(request.headers["Sec-WebSocket-Protocol"] == "pin-glide.v2")

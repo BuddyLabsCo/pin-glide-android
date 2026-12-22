@@ -34,7 +34,9 @@ internal class ReceiverDelivery(
     private val closed = CompletableDeferred<Int>()
     private val removed = CompletableDeferred<Unit>()
     private val receipt = MutableStateFlow<Receipt?>(null)
+    private val withheldReceipt = MutableStateFlow<Receipt?>(null)
     val lastReceipt = receipt.asStateFlow()
+    val lastWithheldReceipt = withheldReceipt.asStateFlow()
     val isClosed: Boolean get() = closed.isCompleted
 
     /** Set false for an acknowledgement-timeout probe while keeping the Receiver online. */
@@ -117,6 +119,8 @@ internal class ReceiverDelivery(
         if (acknowledgeDeliveries) {
             check(webSocket.send(Json.encodeToString(arrival))) { "Receiver Receipt send failed" }
             receipt.value = arrival
+        } else {
+            withheldReceipt.value = arrival
         }
     }
 
@@ -155,12 +159,14 @@ internal class ReceiverDelivery(
     }
 }
 
-/** Exercise Sender uncertainty by losing the upload response after the real Service handles it. */
+/** Exercise Sender uncertainty by losing a 207 upload response after the real Service handles it. */
 internal fun OkHttpClient.withLostDeliveryResponses(): OkHttpClient = newBuilder()
     .addInterceptor { chain ->
         val request = chain.request()
         val response = chain.proceed(request)
-        if (request.method == "POST" && request.url.encodedPath == "/v2/messages") {
+        if (response.code == 207 && request.method == "POST" &&
+            request.url.encodedPath == "/v2/messages"
+        ) {
             response.close()
             throw IOException("Synthetic delivery response loss")
         }

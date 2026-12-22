@@ -1,11 +1,15 @@
 package com.buddylabs.pinglide.smoke
 
 import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.data.service.deliveryProblem
 import com.buddylabs.pinglide.data.service.serviceHttpClient
+import com.buddylabs.pinglide.domain.forwarding.DeliveryAccessFailure
 import com.buddylabs.pinglide.domain.forwarding.DeliveryCiphertext
 import com.buddylabs.pinglide.domain.forwarding.DeliveryItem
+import com.buddylabs.pinglide.domain.forwarding.DeliveryOutcome
 import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.send
+import com.buddylabs.pinglide.domain.identity.CurrentSenderRevokedException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +30,34 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.Test
+
+class DeliveryResponseLossTest {
+    @Test
+    fun lostResponseProbePreservesGenuineUploadAccessRejections() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val service = MessageDeliveryService(
+                server.url("/").toString(),
+                serviceHttpClient(debug = true).withLostDeliveryResponses()
+            )
+            val items = listOf(DeliveryItem("pairing", "receiver", DeliveryCiphertext("n", "c")))
+            server.enqueue(deliveryProblem(401, "credential_expired"))
+            check(
+                service.send("upload", "message") { items }?.single() == DeliveryOutcome(
+                    DeliveryResult.LoginRequired,
+                    accessFailure = DeliveryAccessFailure.Expired
+                )
+            )
+            server.enqueue(deliveryProblem(409, "device_registration_revoked"))
+            check(
+                runCatching {
+                    service.send("upload", "message") { items }
+                }.exceptionOrNull() is CurrentSenderRevokedException
+            )
+            check(server.requestCount == 2)
+        }
+    }
+}
 
 class ReceiverDeliveryTest {
     @Test
@@ -60,10 +92,20 @@ class ReceiverDeliveryTest {
                     )
                     delivery.acknowledgeDeliveries = false
                     check(send("timeout") == DeliveryResult.AckTimeout)
+                    check(
+                        delivery.lastWithheldReceipt.first {
+                            it?.messageId == "timeout"
+                        }?.senderId ==
+                            "sender"
+                    )
+                    check(!delivery.isClosed)
                     delivery.acknowledgeDeliveries = true
                     val lost = MessageDeliveryService(url, client.withLostDeliveryResponses())
                     check(send("lost", lost) == DeliveryResult.Uncertain)
-                    check(delivery.lastReceipt.first { it?.messageId == "lost" } != null)
+                    check(
+                        protocol.lastAcceptedReceipt?.get("messageId")?.jsonPrimitive?.content ==
+                            "lost"
+                    )
                     delivery.disconnect()
                     protocol.disconnected.await()
                     check(send("offline-again") == DeliveryResult.Offline)
@@ -97,10 +139,7 @@ class ReceiverDeliveryTest {
                             """{"version":2,"type":"delivery","senderId":"sender","messageId":"malformed","ciphertext":false}"""
                         )
                     )
-                    check(
-                        delivery.lastReceipt.first { it?.messageId == "malformed" }?.senderId ==
-                            "sender"
-                    )
+                    check(protocol.pollReceipt("malformed") != null)
                     check(
                         socket.send(
                             """{"version":2,"type":"pairing_removed","senderId":"sender","pairingId":"pairing"}"""
@@ -155,6 +194,21 @@ private class DeliveryProtocol : Dispatcher() {
     val disconnected = CompletableDeferred<Unit>()
     private val receipts = LinkedBlockingQueue<String>()
 
+    @Volatile
+    var lastAcceptedReceipt: JsonObject? = null
+        private set
+
+    fun pollReceipt(messageId: String): JsonObject? {
+        val text = receipts.poll(1, TimeUnit.SECONDS) ?: return null
+        val frame = Json.parseToJsonElement(text).jsonObject
+        check(
+            frame == Json.parseToJsonElement(
+                """{"version":2,"type":"receipt","senderId":"sender","messageId":"$messageId"}"""
+            )
+        )
+        return frame
+    }
+
     override fun dispatch(request: RecordedRequest): MockResponse = when (request.target) {
         "/v2/receiver/events" -> {
             check(request.headers["Authorization"] == "Bearer credential")
@@ -195,21 +249,22 @@ private class DeliveryProtocol : Dispatcher() {
                 check(
                     runBlocking { connected.await() }.send(frame.toString())
                 )
-                val receipt = receipts.poll(1, TimeUnit.SECONDS)
+                val receipt = pollReceipt(id)
                 if (receipt == null) {
                     "ack_timeout"
                 } else {
-                    check(
-                        Json.parseToJsonElement(receipt) == Json.parseToJsonElement(
-                            """{"version":2,"type":"receipt","senderId":"sender","messageId":"$id"}"""
-                        )
-                    )
+                    lastAcceptedReceipt = receipt
                     "received"
                 }
             }
+            val error = when (status) {
+                "offline" -> """, "error":{"code":"receiver_offline","detail":"Offline"}"""
+                "ack_timeout" -> """, "error":{"code":"ack_timeout","detail":"Timeout"}"""
+                else -> ""
+            }
             MockResponse.Builder().code(207).addHeader("Content-Type", "application/json")
                 .body(
-                    """{"messageId":"$id","requestId":"request","results":[{"index":0,"receiverId":"receiver","status":"$status"}]}"""
+                    """{"messageId":"$id","requestId":"request","results":[{"index":0,"receiverId":"receiver","status":"$status"$error}]}"""
                 )
                 .build()
         }
