@@ -1,13 +1,21 @@
 package com.buddylabs.pinglide.platform.oidc
 
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import java.net.URI
 
-/** Only the dispatched browser identity and origin, without any authorization parameters. */
+/** Operation binding and dispatched browser identity, without authorization secrets. */
 internal data class OidcBrowserTransaction(
     val id: String,
+    val purpose: IdentityPurpose,
+    val targetId: String?,
+    val hasRecoveryBinding: Boolean,
     val browserPackage: String? = null,
     val authorizationOrigin: URI? = null
 ) {
+    fun isRevocationFor(targetId: String): Boolean =
+        purpose == IdentityPurpose.OwnerAuthentication && this.targetId == targetId &&
+            !hasRecoveryBinding
+
     fun matches(packageName: String?, address: String?): Boolean =
         browserPackage != null && browserPackage == packageName && authorizationOrigin != null &&
             address?.let(::httpsOrigin) == authorizationOrigin

@@ -52,7 +52,7 @@ internal class SmokeTeardown(
     private val inventory: AccountSenders,
     private val revocation: SenderRevocation,
     private val authorization: ChallengeAuthorization,
-    private val authenticate: suspend (suspend () -> Unit) -> Unit
+    private val authenticate: suspend (String, suspend () -> Unit) -> Unit
 ) {
     /** The caller supplies the Sender ID created by this run, never an existing registration. */
     suspend fun <T> run(senderId: String, test: suspend (DisposableReceiver) -> T): T {
@@ -208,7 +208,7 @@ internal class SmokeTeardown(
             check(it.senderId == original.senderId && it.accountId == original.accountId)
             it to service.challenge(it, receiver.receiverId)
         }
-        authenticate {
+        authenticate(receiver.receiverId) {
             val proof = OwnerProof(challenge.contextId, authorization.authorize(challenge))
             val current = currentSender(original.senderId)
             check(current.management.token == sender.management.token)
@@ -226,7 +226,7 @@ internal class SmokeTeardown(
         revocation.select(selection)
         revocation.confirm()
         check(revocation.state.value?.step == RevocationStep.Proof)
-        authenticate {
+        authenticate(sender.senderId) {
             revocation.verify()
             revocation.state.first {
                 it == null || it.step == RevocationStep.Proof ||

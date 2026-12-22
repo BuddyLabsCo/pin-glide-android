@@ -61,7 +61,7 @@ internal class OidcAuthorization(
         pending?.let { current ->
             current.launchedBrowser?.takeIf {
                 !current.code.isCompleted && now().isBefore(current.transaction.expiresAt)
-            } ?: OidcBrowserTransaction(current.id)
+            } ?: current.browserTransaction
         }
     }
 
@@ -131,10 +131,9 @@ internal class OidcAuthorization(
         try {
             // Android delivers the browser result even if the original host was destroyed.
             activity.startActivityForResult(intent, current.browserRequestCode)
-            current.launchedBrowser = OidcBrowserTransaction(
-                current.id,
-                intent.`package`,
-                intent.dataString?.let(::httpsOrigin)
+            current.launchedBrowser = current.browserTransaction.copy(
+                browserPackage = intent.`package`,
+                authorizationOrigin = intent.dataString?.let(::httpsOrigin)
             )
         } catch (_: RuntimeException) {
             current.code.completeExceptionally(IdentityAuthorizationException())
@@ -173,6 +172,12 @@ internal class OidcAuthorization(
 
     private class Pending(val transaction: OidcTransaction, val browserRequestCode: Int) {
         val id = UUID.randomUUID().toString()
+        val browserTransaction = OidcBrowserTransaction(
+            id,
+            transaction.challenge.purpose,
+            transaction.challenge.senderId,
+            transaction.challenge.recovery != null
+        )
         val code = CompletableDeferred<String>()
         var browserIntent: Intent? = null
         var launchedBrowser: OidcBrowserTransaction? = null

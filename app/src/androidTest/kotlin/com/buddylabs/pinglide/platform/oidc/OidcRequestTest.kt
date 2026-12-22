@@ -108,6 +108,7 @@ class OidcRequestTest {
         val waiting = fixture.request(IdentityPurpose.OwnerAuthentication)
         val pending = checkNotNull(fixture.authorization.currentBrowserTransaction())
         assertFalse(pending.matches("com.android.chrome", "https://id.example/login"))
+        assertTrue(pending.isRevocationFor("bound-sender"))
         waiting.cancelAndJoin()
 
         val launched = fixture.begin(IdentityPurpose.OwnerAuthentication)
@@ -115,6 +116,7 @@ class OidcRequestTest {
         assertNotEquals(pending.id, browser.id)
         assertEquals(launched.id, browser.id)
         assertTrue(browser.matches("com.android.chrome", "https://id.example/login"))
+        assertTrue(browser.isRevocationFor("bound-sender"))
         fixture.succeed(launched)
         assertNull(fixture.authorization.currentBrowserTransaction())
     }

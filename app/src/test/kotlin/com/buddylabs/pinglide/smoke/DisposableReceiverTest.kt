@@ -266,8 +266,11 @@ class DisposableReceiverTest {
                         val inventory =
                             AccountSenders(store, renewal, AccountSenderService(url, client), scope)
                         val owner = ServiceSenderRevocation(url, client)
-                        val authorization =
-                            ChallengeAuthorization { challenge -> "proof-${challenge.contextId}" }
+                        var authenticationTarget: String? = null
+                        val authorization = ChallengeAuthorization { challenge ->
+                            check(challenge.senderId == authenticationTarget)
+                            "proof-${challenge.contextId}"
+                        }
                         val revocation =
                             SenderRevocation(
                                 store,
@@ -286,8 +289,14 @@ class DisposableReceiverTest {
                             inventory,
                             revocation,
                             authorization
-                        ) { authenticate ->
-                            authenticate()
+                        ) { target, authenticate ->
+                            check(authenticationTarget == null)
+                            authenticationTarget = target
+                            try {
+                                authenticate()
+                            } finally {
+                                authenticationTarget = null
+                            }
                         }.run("sender") { receiver -> test(receiver, entry, pairings) }
                     } else {
                         DisposableReceiver.provision(url, client).use { receiver ->

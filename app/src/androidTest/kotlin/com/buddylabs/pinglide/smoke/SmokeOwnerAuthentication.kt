@@ -37,7 +37,7 @@ internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
             accountSenders,
             senderRevocation,
             authorization,
-            authenticate = { action -> withSmokeSignIn(action) }
+            authenticate = { target, action -> withSmokeSignIn(target, action) }
         ).run(senderId, test)
     } finally {
         client.dispatcher.cancelAll()
@@ -47,41 +47,57 @@ internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
 }
 
 /** Drive the real system-browser form while the product OIDC operation awaits its callback. */
-internal suspend fun <T> PinGlideApplication.withSmokeSignIn(action: suspend () -> T): T =
-    coroutineScope {
-        val authorization = this@withSmokeSignIn.authorization
-        check(authorization.currentBrowserTransaction() == null) { "Smoke sign-in already active" }
-        val operation = async { action() }
-        withTimeout(90_000) {
-            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-            val info = automation.serviceInfo
-            val originalFlags = info.flags
-            info.flags = originalFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-            automation.serviceInfo = info
-            try {
-                automation.awaitSignIn(authorization, operation)
-            } finally {
-                info.flags = originalFlags
-                automation.serviceInfo = info
+internal suspend fun <T> PinGlideApplication.withSmokeSignIn(
+    targetId: String,
+    action: suspend () -> T
+): T = coroutineScope {
+    val authorization = this@withSmokeSignIn.authorization
+    check(authorization.currentBrowserTransaction() == null) { "Smoke sign-in already active" }
+    val operation = async { action() }
+    withTimeout(90_000) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val info = automation.serviceInfo
+        val originalFlags = info.flags
+        info.flags = originalFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        automation.serviceInfo = info
+        try {
+            awaitOwnerSignIn(authorization, targetId, operation) { transaction ->
+                val document = automation.browserPage(authorization, transaction)?.document
+                if (document?.credentialField(password = false) != null &&
+                    document.credentialField(password = true) != null
+                ) {
+                    submitCredentials(authorization, transaction, automation, document.windowId)
+                    true
+                } else {
+                    false
+                }
             }
+        } finally {
+            info.flags = originalFlags
+            automation.serviceInfo = info
         }
-        operation.await()
     }
+    operation.await()
+}
 
-private suspend fun UiAutomation.awaitSignIn(authorization: OidcAuthorization, operation: Job) {
+internal suspend fun awaitOwnerSignIn(
+    authorization: OidcAuthorization,
+    targetId: String,
+    operation: Job,
+    trySubmit: suspend (OidcBrowserTransaction) -> Boolean
+) {
     var transactionId: String? = null
     while (!operation.isCompleted) {
         val transaction = authorization.currentBrowserTransaction()
         if (transaction != null) {
+            check(transaction.isRevocationFor(targetId)) { "Smoke sign-in operation changed" }
             check(transactionId == null || transactionId == transaction.id) {
                 "Smoke sign-in transaction changed"
             }
             transactionId = transaction.id
-            val document = browserPage(authorization, transaction)?.document
-            if (document?.credentialField(password = false) != null &&
-                document.credentialField(password = true) != null
+            if (transaction.browserPackage != null && transaction.authorizationOrigin != null &&
+                trySubmit(transaction)
             ) {
-                submitCredentials(authorization, transaction, this, document.windowId)
                 return
             }
         }
