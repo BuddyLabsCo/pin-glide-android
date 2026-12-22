@@ -13,7 +13,6 @@ import com.buddylabs.pinglide.generated.http.infrastructure.ApiResponse
 import com.buddylabs.pinglide.generated.http.infrastructure.Success
 import com.buddylabs.pinglide.generated.http.model.CompleteRequest
 import com.buddylabs.pinglide.generated.http.model.CreateRequest
-import com.buddylabs.pinglide.generated.http.model.CreatedSession
 import com.buddylabs.pinglide.generated.http.model.PairingSessionView
 import com.buddylabs.pinglide.generated.http.model.RedeemRequest
 import com.buddylabs.pinglide.generated.wss.CredentialReady
@@ -25,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,15 +34,15 @@ import okhttp3.OkHttpClient
 internal class DisposableReceiver private constructor(
     private val baseUrl: String,
     private val client: OkHttpClient,
-    created: CreatedSession,
+    val receiverId: String,
+    val sessionId: String,
+    private val expiresAt: Instant,
+    initialPairingToken: String?,
     private val onCredentialIssued: (String) -> Unit
 ) : AutoCloseable {
-    val receiverId = created.session.receiverId
-    val sessionId = created.session.sessionId
-    private val expiresAt = Instant.parse(created.session.expiresAt)
-    var pairingToken: String? = created.pairingToken
+    var pairingToken: String? = initialPairingToken
         private set
-    private val exchange = ReceiverKeyExchange(sessionId, receiverId)
+    private val exchange = initialPairingToken?.let { ReceiverKeyExchange(sessionId, receiverId) }
     private var started = false
     var senderId: String? = null
         private set
@@ -72,7 +72,7 @@ internal class DisposableReceiver private constructor(
                     check(initial.state == "awaiting_authorization")
                     entry.start(host)
                     try {
-                        entry.scan(exchange.qrPayload(), alias)
+                        entry.scan(checkNotNull(exchange).qrPayload(), alias)
                         requirePage(entry, PairingEntryPage.Consent)
                         check(
                             entry.state.value.problem == null &&
@@ -97,6 +97,7 @@ internal class DisposableReceiver private constructor(
     }
 
     private suspend fun finishPairing(relay: ReceiverRelay, token: String) {
+        val exchange = checkNotNull(exchange)
         val init = nextSenderRelay(relay)
         val reply = try {
             exchange.acceptInit(init)
@@ -218,10 +219,19 @@ internal class DisposableReceiver private constructor(
     @Synchronized
     override fun close() {
         delivery?.close()
-        exchange.close()
+        exchange?.close()
         receiverToken = null
         pairingToken = null
     }
+
+    fun checkpoint(): ReceiverCheckpoint = ReceiverCheckpoint(
+        receiverId,
+        sessionId,
+        expiresAt.toString(),
+        checkNotNull(senderId),
+        checkNotNull(activatedPairingId),
+        checkNotNull(receiverToken)
+    )
 
     companion object {
         suspend fun provision(
@@ -237,10 +247,45 @@ internal class DisposableReceiver private constructor(
             check(created.session.senderId == null && created.session.pairingId == null)
             check(!created.session.senderConfirmed && !created.session.receiverConfirmed)
             check(created.pairingToken.isNotBlank())
-            DisposableReceiver(baseUrl, client, created, onCredentialIssued)
+            DisposableReceiver(
+                baseUrl,
+                client,
+                created.session.receiverId,
+                created.session.sessionId,
+                Instant.parse(created.session.expiresAt),
+                created.pairingToken,
+                onCredentialIssued
+            )
         }
+
+        fun restore(baseUrl: String, client: OkHttpClient, checkpoint: ReceiverCheckpoint) =
+            DisposableReceiver(
+                baseUrl,
+                client,
+                checkpoint.receiverId,
+                checkpoint.sessionId,
+                Instant.parse(checkpoint.expiresAt),
+                null,
+                {}
+            ).apply {
+                started = true
+                senderId = checkpoint.senderId
+                pairingId = checkpoint.pairingId
+                activatedPairingId = checkpoint.pairingId
+                receiverToken = checkpoint.receiverToken
+            }
     }
 }
+
+@Serializable
+internal class ReceiverCheckpoint(
+    val receiverId: String,
+    val sessionId: String,
+    val expiresAt: String,
+    val senderId: String,
+    val pairingId: String,
+    val receiverToken: String
+)
 
 private fun messageType(text: String) = Json.parseToJsonElement(text).jsonObject
     .getValue("type").jsonPrimitive.content

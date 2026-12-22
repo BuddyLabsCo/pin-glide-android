@@ -200,6 +200,22 @@ class DisposableReceiverTest {
     }
 
     @Test
+    fun retainedReceiverCanReconnectAfterRestartAndStillBeCleanedUp() {
+        val service = TeardownProtocol()
+        withSender(service, cleanup = true, restart = true) { receiver, _, pairings ->
+            check(!service.removed && !service.receiverRevoked && !service.senderRevoked)
+            check(receiver.pairingId == "pairing" && receiver.senderId == "sender")
+            check(receiver.pairingToken == null && receiver.receiverToken == "receiver-credential")
+            pairings.synchronize()
+            check(pairings.state.value.targets.single().keyUsable)
+            receiver.connectDelivery()
+        }
+        check(service.removed && service.receiverRevoked && service.senderRevoked)
+        check(service.receiverProbed && service.senderProbed)
+        check(service.redemptionRequests == 1)
+    }
+
+    @Test
     fun failureBeforePairingStillClaimsAndRevokesTheAllocatedReceiver() {
         val service = TeardownProtocol()
         val failure = runCatching {
@@ -216,6 +232,7 @@ class DisposableReceiverTest {
         service: PairingProtocol,
         cleanup: Boolean = false,
         failedAuthorityReads: Int = 0,
+        restart: Boolean = false,
         test: suspend (DisposableReceiver, PairingEntry, OwnPairings) -> Unit
     ) = runBlocking {
         withTimeout(20_000) {
@@ -281,7 +298,7 @@ class DisposableReceiverTest {
                                 scope,
                                 owner
                             )
-                        SmokeTeardown(
+                        val teardown = SmokeTeardown(
                             url,
                             client,
                             renewal,
@@ -297,7 +314,16 @@ class DisposableReceiverTest {
                             } finally {
                                 authenticationTarget = null
                             }
-                        }.run("sender") { receiver -> test(receiver, entry, pairings) }
+                        }
+                        if (restart) {
+                            lateinit var checkpoint: ReceiverCheckpoint
+                            teardown.run("sender", retain = { checkpoint = it.checkpoint() }) {
+                                it.pairWith(entry, "Smoke target")
+                            }
+                            teardown.run("sender", checkpoint) { test(it, entry, pairings) }
+                        } else {
+                            teardown.run("sender") { test(it, entry, pairings) }
+                        }
                     } else {
                         DisposableReceiver.provision(url, client).use { receiver ->
                             test(receiver, entry, pairings)

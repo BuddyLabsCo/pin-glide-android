@@ -3,12 +3,18 @@ package com.buddylabs.pinglide.smoke
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
+import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.app.PinGlideApplication
 import com.buddylabs.pinglide.data.service.serviceHttpClient
+import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.oidc.OidcBrowserTransaction
 import kotlinx.coroutines.Job
@@ -24,6 +30,8 @@ private const val SMOKE_PASSWORD = "123456"
 /** The success smoke uses this scope immediately after registering its disposable Sender. */
 internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
     senderId: String,
+    checkpoint: ReceiverCheckpoint? = null,
+    retain: ((DisposableReceiver) -> Unit)? = null,
     test: suspend (DisposableReceiver) -> T
 ): T {
     require(BuildConfig.SERVICE_URL.isNotBlank())
@@ -38,7 +46,7 @@ internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
             senderRevocation,
             authorization,
             authenticate = { target, action -> withSmokeSignIn(target, action) }
-        ).run(senderId, test)
+        ).run(senderId, checkpoint, retain, test)
     } finally {
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
@@ -48,20 +56,21 @@ internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
 
 /** Drive the real system-browser form while the product OIDC operation awaits its callback. */
 internal suspend fun <T> PinGlideApplication.withSmokeSignIn(
-    targetId: String,
+    targetId: String?,
     action: suspend () -> T
 ): T = coroutineScope {
     val authorization = this@withSmokeSignIn.authorization
     check(authorization.currentBrowserTransaction() == null) { "Smoke sign-in already active" }
-    val operation = async { action() }
     withTimeout(90_000) {
+        val operation = async { action() }
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val info = automation.serviceInfo
         val originalFlags = info.flags
         info.flags = originalFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         automation.serviceInfo = info
-        try {
+        val submitted = try {
             awaitOwnerSignIn(authorization, targetId, operation) { transaction ->
+                if (automation.dismissChromeSetup(transaction)) return@awaitOwnerSignIn false
                 val document = automation.browserPage(authorization, transaction)?.document
                 if (document?.credentialField(password = false) != null &&
                     document.credentialField(password = true) != null
@@ -76,21 +85,40 @@ internal suspend fun <T> PinGlideApplication.withSmokeSignIn(
             info.flags = originalFlags
             automation.serviceInfo = info
         }
+        operation.await().also { check(submitted) { "Smoke browser form was not submitted" } }
     }
-    operation.await()
+}
+
+private fun UiAutomation.dismissChromeSetup(transaction: OidcBrowserTransaction): Boolean {
+    val chrome = "com.android.chrome"
+    if (transaction.browserPackage != chrome) return false
+    val root = rootInActiveWindow ?: return false
+    val dismiss = root.browserNode(chrome, "signin_fre_dismiss_button")
+        ?.takeIf { it.text?.toString() == "Stay signed out" }
+        ?: root.browserNode(chrome, "negative_button")
+            ?.takeIf { it.text?.toString() == "No thanks" }
+        ?: return false
+    if (!dismiss.performAction(AccessibilityNodeInfo.ACTION_CLICK)) tapVerifiedButton(dismiss)
+    return true
 }
 
 internal suspend fun awaitOwnerSignIn(
     authorization: OidcAuthorization,
-    targetId: String,
+    targetId: String?,
     operation: Job,
     trySubmit: suspend (OidcBrowserTransaction) -> Boolean
-) {
+): Boolean {
     var transactionId: String? = null
     while (!operation.isCompleted) {
         val transaction = authorization.currentBrowserTransaction()
         if (transaction != null) {
-            check(transaction.isRevocationFor(targetId)) { "Smoke sign-in operation changed" }
+            val expected = if (targetId == null) {
+                transaction.purpose == IdentityPurpose.ExplicitLogin &&
+                    transaction.targetId == null && !transaction.hasRecoveryBinding
+            } else {
+                transaction.isRevocationFor(targetId)
+            }
+            check(expected) { "Smoke sign-in operation changed" }
             check(transactionId == null || transactionId == transaction.id) {
                 "Smoke sign-in transaction changed"
             }
@@ -98,11 +126,12 @@ internal suspend fun awaitOwnerSignIn(
             if (transaction.browserPackage != null && transaction.authorizationOrigin != null &&
                 trySubmit(transaction)
             ) {
-                return
+                return true
             }
         }
         delay(250)
     }
+    return false
 }
 
 private suspend fun submitCredentials(
@@ -132,14 +161,42 @@ private suspend fun submitCredentials(
                 if (node.isVisibleToUser && signIn) node.clickableAncestor() else null
             }
             if (submit != null) {
-                check(submit.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    "Smoke sign-in submission failed"
+                check(authorization.currentBrowserTransaction() == transaction)
+                if (automation.tapVerifiedButton(submit)) {
+                    Log.i("SenderSmoke", "Browser form submitted")
+                    break
                 }
-                break
             }
             delay(250)
         }
     }
+}
+
+private fun UiAutomation.tapVerifiedButton(button: AccessibilityNodeInfo): Boolean {
+    if (!button.isVisibleToUser || !button.isEnabled ||
+        rootInActiveWindow?.windowId != button.windowId
+    ) {
+        return false
+    }
+    val bounds = Rect().also(button::getBoundsInScreen)
+    if (bounds.isEmpty) return false
+    val downTime = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val event = MotionEvent.obtain(
+            downTime,
+            SystemClock.uptimeMillis(),
+            action,
+            bounds.exactCenterX(),
+            bounds.exactCenterY(),
+            0
+        ).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+        try {
+            check(injectInputEvent(event, true)) { "Smoke sign-in submission failed" }
+        } finally {
+            event.recycle()
+        }
+    }
+    return true
 }
 
 private fun AccessibilityNodeInfo.credentialField(password: Boolean): AccessibilityNodeInfo? =
@@ -216,7 +273,11 @@ private suspend fun UiAutomation.verifyChromePageInfo(
     address: AccessibilityNodeInfo
 ) {
     val browserPackage = checkNotNull(transaction.browserPackage)
-    check(address.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+    val toolbar = rootInActiveWindow?.browserNode(browserPackage, "title_url_container")
+    check(
+        toolbar?.windowId == address.windowId &&
+            toolbar.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    ) {
         "Smoke browser Page Info unavailable"
     }
     try {

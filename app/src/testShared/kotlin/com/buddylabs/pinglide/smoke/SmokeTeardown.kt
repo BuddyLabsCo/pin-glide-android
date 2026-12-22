@@ -55,10 +55,19 @@ internal class SmokeTeardown(
     private val authenticate: suspend (String, suspend () -> Unit) -> Unit
 ) {
     /** The caller supplies the Sender ID created by this run, never an existing registration. */
-    suspend fun <T> run(senderId: String, test: suspend (DisposableReceiver) -> T): T {
+    suspend fun <T> run(
+        senderId: String,
+        checkpoint: ReceiverCheckpoint? = null,
+        retain: ((DisposableReceiver) -> Unit)? = null,
+        test: suspend (DisposableReceiver) -> T
+    ): T {
         var sender: SenderIdentity? = null
-        var receiver: DisposableReceiver? = null
-        var probeCredential: String? = null
+        var receiver = checkpoint?.let {
+            check(it.senderId == senderId)
+            DisposableReceiver.restore(baseUrl, client, it)
+        }
+        var probeCredential = checkpoint?.receiverToken
+        var retained = false
         var failure: Throwable? = null
         try {
             withContext(NonCancellable) {
@@ -66,16 +75,30 @@ internal class SmokeTeardown(
             }
             currentCoroutineContext().ensureActive()
             // Keep the created handle even if cancellation races the provisioning response.
-            withContext(NonCancellable) {
-                receiver = DisposableReceiver.provision(baseUrl, client) { probeCredential = it }
+            if (receiver == null) {
+                withContext(NonCancellable) {
+                    receiver =
+                        DisposableReceiver.provision(baseUrl, client) { probeCredential = it }
+                }
             }
-            return test(checkNotNull(receiver))
+            val result = test(checkNotNull(receiver))
+            if (retain != null) {
+                retain(checkNotNull(receiver))
+                retained = true
+            }
+            return result
         } catch (problem: Throwable) {
             failure = problem
             throw problem
         } finally {
             try {
-                withContext(NonCancellable) { cleanup(senderId, sender, receiver, probeCredential) }
+                if (retained) {
+                    receiver?.close()
+                } else {
+                    withContext(NonCancellable) {
+                        cleanup(senderId, sender, receiver, probeCredential)
+                    }
+                }
             } catch (problem: ReceiverFixtureFailure) {
                 failure?.let(problem::addSuppressed)
                 throw problem

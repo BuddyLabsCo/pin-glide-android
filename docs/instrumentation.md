@@ -48,3 +48,21 @@ On Windows, use Git Bash and `avdmanager.bat`. For a single class, add `-Pandroi
 
 - Camera QR sequence: skipped by default; requires `cameraQrSequence=true` and a back-camera feed with an invalid QR followed by the fixture's valid QR.
 - TalkBack speech: install and enable TalkBack and set `verifyTalkBackSpeech=true`; native live-region checks always run.
+
+## Successful development Service smoke
+
+On a dedicated fresh emulator prepared as above, assemble the debug and test APKs
+with `PINGLIDE_DEV_SERVICE_URL` set to the isolated development HTTPS Service.
+The smoke drives Chrome's English first-run prompts and its Custom Tab.
+Run the same Bash command on Windows and Ubuntu:
+
+```sh
+bash scripts/quality/successful-sender-smoke.sh
+```
+
+The opt-in instrumentation scenario registers a uniquely named Sender through
+the real browser, pairs a disposable Receiver, and writes a Keystore-encrypted
+test checkpoint. The runner force-stops and relaunches the Sender, runs the
+restoration and Receipt checks, and invokes owner-authorized teardown even when
+the first phase fails. Use a fresh installation for each run. A cleanup failure
+fails the command. The default Instrumentation suite skips the live smoke.
