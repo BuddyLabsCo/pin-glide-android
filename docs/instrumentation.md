@@ -51,10 +51,26 @@ On Windows, use Git Bash and `avdmanager.bat`. For a single class, add `-Pandroi
 
 ## Successful development Service smoke
 
-On a dedicated fresh emulator prepared as above, assemble the debug and test APKs
+Use the development distribution inputs in [the release guide](release.md#manual-development-packaging),
 with `PINGLIDE_DEV_SERVICE_URL` set to the isolated development HTTPS Service.
-The smoke drives Chrome's English first-run prompts and its Custom Tab.
-Run the same Bash command on Windows and Ubuntu:
+The **Package development APK** workflow on Ubuntu and local Windows packaging
+in Git Bash use the same assembly and verification commands. Set
+`PINGLIDE_SIGNING_CERT_SHA256` to the independently approved Dev certificate
+fingerprint before running them.
+
+```sh
+bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
+  --no-build-cache --no-configuration-cache --no-daemon --console=plain
+node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
+```
+
+After verification, boot a dedicated fresh emulator as above with emulator
+`37.3.10`, Google APIs x86_64 image `android-37.0` revision `8`, and the
+same Pixel 2 profile, four cores and 4096 MB RAM. Select it with
+`ANDROID_SERIAL` and run `bash scripts/quality/prepare-instrumentation-emulator.sh`
+to apply the shared English locale, display, navigation and animation requirements.
+The smoke drives Chrome's English first-run prompts and Custom Tab.
+Run the same Bash command on both hosts:
 
 ```sh
 bash scripts/quality/successful-sender-smoke.sh
@@ -67,3 +83,13 @@ relaunches the Sender, verifies the restored key and Receipt, and invokes
 owner-authorized teardown using the checkpoint even when the first phase fails.
 Use a fresh installation for each run. A cleanup failure fails the command.
 The default Instrumentation suite skips the live smoke.
+
+Each invocation allows 25 minutes for each instrumentation phase and writes
+phase-level JUnit XML under `build/successful-sender-smoke/<run-id>/`. On failure,
+the runner retains allowlisted logcat milestones, numeric Service HTTP outcomes
+and domain result categories, the foreground surface category, and a screenshot
+of the Sender startup UI if it can safely relaunch after closing Chrome and
+stopping the original process.
+The workflow uploads this directory on failure and stops the emulator. Raw
+instrumentation output, browser screenshots, full logcat and device dumps are
+excluded from the artifacts. Stop the dedicated emulator after a local run.

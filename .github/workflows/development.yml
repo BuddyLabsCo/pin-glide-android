@@ -29,7 +29,9 @@ jobs:
     needs: preflight
     environment: development
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 110
+    env:
+      ANDROID_SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@v5
         with:
@@ -71,15 +73,50 @@ jobs:
           export PINGLIDE_DEV_SIGNING_STORE_FILE="$signing_dir/dev.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$PINGLIDE_DEV_SIGNING_STORE_FILE"
           unset KEYSTORE_BASE64
-          bash ./gradlew :app:assembleDebug -Ppinglide.devDistribution=true \
+          bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
             --no-build-cache --no-configuration-cache --no-daemon --console=plain
       - name: Verify distribution APK
         id: verify
+        shell: bash
         env:
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
         run: |
           version=$(node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install the pinned emulator
+        shell: bash
+        run: |
+          android="$ANDROID_CLI_BIN/android"
+          "$android" sdk install 'emulator@37.3.10' --force
+          "$android" sdk install 'system-images/android-37.0/google_apis/x86_64@8.0.0' --force
+          sudo chown "$USER" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Boot a fresh emulator
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          echo no | "$ANDROID_CLI_BIN/avdmanager" create avd \
+            -n pinglide-smoke -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
+          "$ANDROID_HOME/emulator/emulator" -avd pinglide-smoke -port 5554 \
+            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            -memory 4096 -cores 4 -camera-back emulated -camera-front emulated \
+            >/dev/null 2>&1 &
+          bash scripts/quality/prepare-instrumentation-emulator.sh
+      - name: Run successful Sender smoke and teardown
+        shell: bash
+        timeout-minutes: 65
+        run: bash scripts/quality/successful-sender-smoke.sh
+      - name: Stop the smoke emulator
+        if: always()
+        shell: bash
+        run: timeout 30s adb emu kill >/dev/null 2>&1 || true
+      - name: Upload smoke failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: successful-sender-smoke-reports
+          path: build/successful-sender-smoke/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: pin-glide-${{ steps.verify.outputs.version }}-${{ github.sha }}
