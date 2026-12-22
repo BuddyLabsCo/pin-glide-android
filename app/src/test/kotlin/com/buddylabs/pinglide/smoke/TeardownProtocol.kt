@@ -17,6 +17,11 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
         private set
     var senderRevoked = false
         private set
+    var receiverProvisioned = false
+        private set
+    var receiverRevocationAttempts = 0
+        private set
+    var hidePairing = false
     private val probes = mutableSetOf<String>()
     val receiverProbed get() = probes.containsAll(
         listOf("add_sender", "recover_receiver", "receiver_socket", "receiver_delivery")
@@ -31,14 +36,7 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
             return rejectSender(request)
         }
         return when (request.target) {
-            "/v2/self/receivers" -> if (removed) {
-                json(
-                    200,
-                    """{"items":[]}"""
-                )
-            } else {
-                super.dispatch(request)
-            }
+            "/v2/self/receivers" -> listReceivers(request)
 
             "/v2/self/pairings/pairing" -> removePairing(request)
 
@@ -66,6 +64,9 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
         }
     }
 
+    private fun listReceivers(request: RecordedRequest): MockResponse =
+        if (removed || hidePairing) json(200, """{"items":[]}""") else super.dispatch(request)
+
     private fun receiverEvents(request: RecordedRequest): MockResponse {
         if (!receiverRevoked) return super.dispatch(request)
         check(request.headers["Authorization"] == "Bearer receiver-credential")
@@ -74,9 +75,12 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
     }
 
     private fun rejectSender(request: RecordedRequest): MockResponse {
-        when (request.target) {
-            "/v2/pairing-sessions/session/authorize" -> probes.add("sender_pairing")
-            "/v2/pairing-sessions/session/events" -> probes.add("sender_socket")
+        val path = request.target.orEmpty()
+        if (path.startsWith("/v2/pairing-sessions/")) {
+            when {
+                path.endsWith("/authorize") -> probes.add("sender_pairing")
+                path.endsWith("/events") -> probes.add("sender_socket")
+            }
         }
         return problem(409, "device_registration_revoked")
     }
@@ -88,7 +92,7 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
                 !senderRevoked
         )
         removed = true
-        if (deliverySocket.isCompleted) {
+        if (deliveryConnected) {
             check(
                 runBlocking { deliverySocket.await() }.send(
                     """{"version":2,"type":"pairing_removed","senderId":"sender","pairingId":"pairing"}"""
@@ -104,6 +108,7 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
             return if (mode ==
                 "new_receiver"
             ) {
+                receiverProvisioned = true
                 super.dispatch(request)
             } else {
                 problem(503, "service_unavailable")
@@ -145,12 +150,13 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
                     """{"contextId":"$target-context","idToken":"proof-$target-context"}"""
                 )
         )
-        check(!redeemed || removed)
+        check(!redeemed || removed || hidePairing)
         if (target == "receiver") {
             check(receiverClaimed && !senderRevoked)
+            receiverRevocationAttempts++
             if (failReceiverRevocation) return problem(503, "service_unavailable")
             receiverRevoked = true
-            if (deliverySocket.isCompleted) {
+            if (deliveryConnected) {
                 val socket = runBlocking { deliverySocket.await() }
                 check(
                     socket.send("""{"version":2,"type":"device_revoked","receiverId":"receiver"}""")
@@ -158,7 +164,7 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
                 check(socket.close(1008, "policy_violation"))
             }
         } else {
-            check(receiverRevoked || failReceiverRevocation)
+            check(!receiverProvisioned || receiverRevoked || failReceiverRevocation)
             senderRevoked = true
         }
         return MockResponse(code = 204)

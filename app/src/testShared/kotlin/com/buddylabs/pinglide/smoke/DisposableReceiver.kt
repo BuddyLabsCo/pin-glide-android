@@ -34,7 +34,8 @@ import okhttp3.OkHttpClient
 internal class DisposableReceiver private constructor(
     private val baseUrl: String,
     private val client: OkHttpClient,
-    created: CreatedSession
+    created: CreatedSession,
+    private val onCredentialIssued: (String) -> Unit
 ) : AutoCloseable {
     val receiverId = created.session.receiverId
     val sessionId = created.session.sessionId
@@ -47,14 +48,13 @@ internal class DisposableReceiver private constructor(
         private set
     var pairingId: String? = null
         private set
+    var activatedPairingId: String? = null
+        private set
 
     @Volatile
     var receiverToken: String? = null
         private set
 
-    // Retired credential is needed solely for the post-revocation authorization probes.
-    var issuedReceiverToken: String? = null
-        private set
     private var delivery: ReceiverDelivery? = null
     val activeDelivery: ReceiverDelivery? get() = delivery?.takeUnless { it.isClosed }
 
@@ -82,6 +82,9 @@ internal class DisposableReceiver private constructor(
                             val receiver = async { finishPairing(relay, token) }
                             entry.confirm()
                             requirePage(entry, PairingEntryPage.Success)
+                            val activated = checkNotNull(entry.state.value.activatedPairingId)
+                            check(activated == pairingId)
+                            activatedPairingId = activated
                             receiver.await()
                         }
                         check(entry.state.value.activatedPairingId == pairingId)
@@ -132,9 +135,9 @@ internal class DisposableReceiver private constructor(
             RedeemRequest(0, UUID.randomUUID().toString())
         ).requireSuccess(200)
         check(issued.receiverId == receiverId && issued.receiverToken.isNotBlank())
-        issuedReceiverToken = issued.receiverToken
         receiverToken = issued.receiverToken
         pairingToken = null
+        onCredentialIssued(issued.receiverToken)
     }
 
     private suspend fun nextSenderRelay(relay: ReceiverRelay): ByteArray {
@@ -167,6 +170,7 @@ internal class DisposableReceiver private constructor(
                         ready.receiverId == receiverId
                 )
                 check(Instant.parse(ready.expiresAt) == expiresAt)
+                activatedPairingId = checkNotNull(pairingId)
                 return
             }
             val state = checkNotNull(decodeSessionEvent(text, sessionId))
@@ -183,6 +187,7 @@ internal class DisposableReceiver private constructor(
         check(senderId == null || senderId == session.senderId)
         pairingId = session.pairingId
         senderId = session.senderId
+        if (active(session)) activatedPairingId = checkNotNull(session.pairingId)
     }
 
     private fun active(session: PairingSession) =
@@ -215,14 +220,14 @@ internal class DisposableReceiver private constructor(
         delivery?.close()
         exchange.close()
         receiverToken = null
-        issuedReceiverToken = null
         pairingToken = null
     }
 
     companion object {
         suspend fun provision(
             baseUrl: String,
-            client: OkHttpClient = serviceHttpClient(debug = false)
+            client: OkHttpClient = serviceHttpClient(debug = false),
+            onCredentialIssued: (String) -> Unit = {}
         ): DisposableReceiver = safeReceiverOperation("provisioning") {
             val created = PairingApi(baseUrl, identityCalls(client))
                 .postPairingSessionsWithHttpInfo(CreateRequest(CreateRequest.Mode.new_receiver))
@@ -232,7 +237,7 @@ internal class DisposableReceiver private constructor(
             check(created.session.senderId == null && created.session.pairingId == null)
             check(!created.session.senderConfirmed && !created.session.receiverConfirmed)
             check(created.pairingToken.isNotBlank())
-            DisposableReceiver(baseUrl, client, created)
+            DisposableReceiver(baseUrl, client, created, onCredentialIssued)
         }
     }
 }

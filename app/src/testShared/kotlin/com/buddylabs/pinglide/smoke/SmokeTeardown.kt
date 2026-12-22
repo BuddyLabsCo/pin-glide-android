@@ -58,13 +58,16 @@ internal class SmokeTeardown(
     suspend fun <T> run(senderId: String, test: suspend (DisposableReceiver) -> T): T {
         var sender: SenderIdentity? = null
         var receiver: DisposableReceiver? = null
+        var probeCredential: String? = null
         var failure: Throwable? = null
         try {
-            withContext(NonCancellable) { sender = currentSender(senderId) }
+            withContext(NonCancellable) {
+                sender = withTimeout(120_000) { currentSender(senderId) }
+            }
             currentCoroutineContext().ensureActive()
             // Keep the created handle even if cancellation races the provisioning response.
             withContext(NonCancellable) {
-                receiver = DisposableReceiver.provision(baseUrl, client)
+                receiver = DisposableReceiver.provision(baseUrl, client) { probeCredential = it }
             }
             return test(checkNotNull(receiver))
         } catch (problem: Throwable) {
@@ -72,10 +75,12 @@ internal class SmokeTeardown(
             throw problem
         } finally {
             try {
-                withContext(NonCancellable) { sender?.let { cleanup(it, receiver) } }
+                withContext(NonCancellable) { cleanup(senderId, sender, receiver, probeCredential) }
             } catch (problem: ReceiverFixtureFailure) {
                 failure?.let(problem::addSuppressed)
                 throw problem
+            } finally {
+                probeCredential = null
             }
         }
     }
@@ -87,7 +92,12 @@ internal class SmokeTeardown(
         check(it.senderId == senderId) { "Smoke Sender changed" }
     }
 
-    private suspend fun cleanup(original: SenderIdentity, receiver: DisposableReceiver?) {
+    private suspend fun cleanup(
+        senderId: String,
+        initial: SenderIdentity?,
+        receiver: DisposableReceiver?,
+        probeCredential: String?
+    ) {
         val failures = mutableListOf<String>()
 
         // Each step has its own deadline and later revocations still run after earlier failures.
@@ -96,11 +106,13 @@ internal class SmokeTeardown(
             if (!success) failures.add(label)
             return success
         }
-        var retired = original
-        var pairingId = receiver?.pairingId
         try {
+            val original = initial ?: runCatching {
+                withTimeout(120_000) { currentSender(senderId) }
+            }.getOrElse { throw ReceiverFixtureFailure("Smoke cleanup failed: Sender authority") }
+            var retired = original
+            var pairingId = receiver?.pairingId
             if (receiver != null) {
-                val receiverToken = receiver.issuedReceiverToken
                 val delivery = receiver.activeDelivery
                 attempt("Pairing removal") {
                     val sender = currentSender(original.senderId)
@@ -115,7 +127,9 @@ internal class SmokeTeardown(
                         check(delivery.awaitClosed() == 1008)
                     }
                 }
-                attempt("Receiver authorization probes") { verifyReceiver(receiver, receiverToken) }
+                attempt("Receiver authorization probes") {
+                    verifyReceiver(receiver, probeCredential)
+                }
                 attempt("Receiver delivery rejection") {
                     if (pairingId != null) {
                         verifyRejectedDelivery(
@@ -159,7 +173,12 @@ internal class SmokeTeardown(
             it.receiverId ==
                 receiver.receiverId
         }
+        val activated = receiver.activatedPairingId
+        check(activated == null || association?.pairingId == activated) {
+            "Activated Pairing is missing or mismatched"
+        }
         val id = association?.pairingId ?: return receiver.pairingId
+        check(receiver.pairingId == null || receiver.pairingId == id)
         pairings.synchronize()
         val state = pairings.state.value
         check(state.owner == (sender.accountId to sender.senderId) && state.listed && !state.failed)
