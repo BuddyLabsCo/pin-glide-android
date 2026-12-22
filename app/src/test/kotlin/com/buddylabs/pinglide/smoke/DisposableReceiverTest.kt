@@ -61,6 +61,18 @@ class DisposableReceiverTest {
             check(target.alias == "Smoke target")
             check(service.redeemed)
             check(service.redemptionRequests == 1)
+            val delivery = receiver.connectDelivery()
+            val socket = service.deliverySocket.await()
+            check(
+                runCatching {
+                    receiver.connectDelivery()
+                }.exceptionOrNull() is IllegalStateException
+            )
+            check(service.deliveryUpgradeRequests == 1)
+            // Revocation control is best effort; a policy close also withdraws credential use.
+            check(socket.close(1008, "policy_violation"))
+            check(delivery.awaitClosed() == 1008)
+            check(receiver.receiverToken == null)
         }
     }
 
@@ -152,6 +164,7 @@ private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean
     private var alias = ""
     private val receiverReport = CountDownLatch(1)
     val cancelled = CompletableDeferred<Unit>()
+    val deliverySocket = CompletableDeferred<WebSocket>()
     val receiverReported: Boolean get() = receiverReport.count == 0L
 
     @Volatile
@@ -160,6 +173,10 @@ private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean
 
     @Volatile
     var redemptionRequests = 0
+        private set
+
+    @Volatile
+    var deliveryUpgradeRequests = 0
         private set
 
     override fun dispatch(request: RecordedRequest): MockResponse {
@@ -184,6 +201,19 @@ private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean
             }
 
             "/v2/pairing-sessions/session/events" -> upgrade(request, token)
+
+            "/v2/receiver/events" -> {
+                deliveryUpgradeRequests++
+                check(redeemed)
+                check(token == "Bearer receiver-credential")
+                check(request.headers["Sec-WebSocket-Protocol"] == "pin-glide.v2")
+                MockResponse.Builder().addHeader("Sec-WebSocket-Protocol", "pin-glide.v2")
+                    .webSocketUpgrade(object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            deliverySocket.complete(webSocket)
+                        }
+                    }).build()
+            }
 
             "/v2/pairing-sessions/session/authorize" -> {
                 check(token == "Bearer test-management")

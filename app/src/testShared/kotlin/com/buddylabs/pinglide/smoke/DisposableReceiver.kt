@@ -47,8 +47,11 @@ internal class DisposableReceiver private constructor(
         private set
     var pairingId: String? = null
         private set
+
+    @Volatile
     var receiverToken: String? = null
         private set
+    private var delivery: ReceiverDelivery? = null
 
     /** Called with a logged-in Sender's real PairingEntry on its owning coroutine context. */
     suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) {
@@ -179,7 +182,31 @@ internal class DisposableReceiver private constructor(
     private fun active(session: PairingSession) =
         session.state == "credential_ready" && session.senderConfirmed && session.receiverConfirmed
 
+    /** Await the committed upgrade before sending a Test message. Owns the socket until close. */
+    suspend fun connectDelivery(): ReceiverDelivery = safeReceiverOperation("delivery") {
+        val connection = synchronized(this) {
+            check(delivery?.isClosed != false) { "Receiver delivery already connected" }
+            ReceiverDelivery(
+                baseUrl,
+                client,
+                checkNotNull(receiverToken),
+                receiverId,
+                checkNotNull(senderId),
+                checkNotNull(pairingId)
+            ) { receiverToken = null }.also { delivery = it }
+        }
+        try {
+            connection.awaitReady()
+            connection
+        } catch (failure: Exception) {
+            connection.close()
+            throw failure
+        }
+    }
+
+    @Synchronized
     override fun close() {
+        delivery?.close()
         exchange.close()
         receiverToken = null
         pairingToken = null
@@ -206,7 +233,7 @@ internal class DisposableReceiver private constructor(
 private fun messageType(text: String) = Json.parseToJsonElement(text).jsonObject
     .getValue("type").jsonPrimitive.content
 
-private class ReceiverFixtureFailure(message: String) : IllegalStateException(message)
+internal class ReceiverFixtureFailure(message: String) : IllegalStateException(message)
 
 private fun requirePage(entry: PairingEntry, page: PairingEntryPage) {
     val state = entry.state.value
