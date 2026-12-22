@@ -247,24 +247,31 @@ class DisposableReceiverTest {
         val service = TeardownProtocol()
         withFixture(service) { fixture ->
             val codec = checkpointCodec()
-            var envelope = codec.encode(RestartCheckpoint(1, "sender"))
+            var activationEnvelope: ByteArray? = null
+            lateinit var interrupted: ByteArray
             fixture.teardown.run(
                 "sender",
                 retainOnSuccess = true,
-                onCheckpoint = { envelope = codec.encode(RestartCheckpoint(1, "sender", it)) }
-            ) { it.pairWith(fixture.entry, "Smoke target") }
-            // Simulate interruption before the phase-one assertions or any final checkpoint write.
+                onCheckpoint = {
+                    if (activationEnvelope == null && it.activatedPairingId != null &&
+                        it.receiverToken == null
+                    ) {
+                        activationEnvelope = codec.encode(RestartCheckpoint(1, "sender", it))
+                    }
+                }
+            ) {
+                it.pairWith(fixture.entry, "Smoke target")
+                interrupted = checkNotNull(activationEnvelope)
+            }
             check(!service.removed && !service.senderRevoked && !service.receiverRevoked)
             recoverSmokeRun(
-                codec.decode(envelope),
+                codec.decode(interrupted),
                 fixture.store::read,
                 fixture.teardown::cleanupOnly
             )
         }
         check(service.removed && service.receiverRevoked && service.senderRevoked)
-        check(
-            service.receiverProbed && service.senderProbed && service.receiverProvisionRequests == 1
-        )
+        check(service.senderProbed && service.receiverProvisionRequests == 1)
     }
 
     @Test
@@ -272,14 +279,18 @@ class DisposableReceiverTest {
         val service = TeardownProtocol()
         withFixture(service) { fixture ->
             val codec = checkpointCodec()
-            var envelope = codec.encode(RestartCheckpoint(1, "sender"))
+            var envelope: ByteArray? = null
+            lateinit var interrupted: ByteArray
             fixture.teardown.run(
                 "sender",
                 retainOnSuccess = true,
                 onCheckpoint = { envelope = codec.encode(RestartCheckpoint(1, "sender", it)) }
-            ) { check(it.senderId == null) }
+            ) {
+                check(it.senderId == null)
+                interrupted = checkNotNull(envelope)
+            }
             recoverSmokeRun(
-                codec.decode(envelope),
+                codec.decode(interrupted),
                 fixture.store::read,
                 fixture.teardown::cleanupOnly
             )

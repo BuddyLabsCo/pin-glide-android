@@ -119,7 +119,7 @@ internal class DisposableReceiver private constructor(
             confirmation.fill(0)
         }
         check(exchange.confirmed)
-        keyFingerprint = MessageDigest.getInstance("SHA-256").digest(exchange.messageKey)
+        keyFingerprint = pairingKeyFingerprint(exchange.messageKey)
         onCheckpoint(checkpoint())
         val api = PairingApi(baseUrl, identityCalls(client)).apply {
             accessTokenProvider = { token }
@@ -306,7 +306,7 @@ internal class ReceiverCheckpoint(
             pairing.pairingId == activatedPairingId && pairing.receiverId == receiverId &&
                 pairing.keyUsable
         ) { "Smoke Pairing was not restored" }
-        val fingerprint = MessageDigest.getInstance("SHA-256").digest(checkNotNull(pairing.key))
+        val fingerprint = pairingKeyFingerprint(checkNotNull(pairing.key))
         try {
             check(MessageDigest.isEqual(checkNotNull(keyFingerprint), fingerprint)) {
                 "Smoke Pairing key changed"
@@ -316,6 +316,9 @@ internal class ReceiverCheckpoint(
         }
     }
 }
+
+private fun pairingKeyFingerprint(key: ByteArray): ByteArray =
+    MessageDigest.getInstance("SHA-256").digest(key)
 
 private fun messageType(text: String) = Json.parseToJsonElement(text).jsonObject
     .getValue("type").jsonPrimitive.content

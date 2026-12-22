@@ -11,6 +11,7 @@ import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.pairing.PairingHost
 import com.buddylabs.pinglide.domain.pairing.Presence
+import com.buddylabs.pinglide.domain.pairing.validPairingAlias
 import com.buddylabs.pinglide.platform.DeviceInfo
 import java.time.Instant
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +27,14 @@ class SuccessfulSenderSmokeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         as PinGlideApplication
     private val store = ProtectedIdentityStore(app)
+
+    @Test
+    fun maximumLengthRunIdProducesValidDistinctPairingAlias() {
+        val runId = "a".repeat(30)
+        val targetAlias = alias(runId)
+        check(validPairingAlias(targetAlias, emptyList()))
+        check(targetAlias.endsWith(runId) && targetAlias != senderName(runId))
+    }
 
     @Test
     fun loginAndPair() = runBlocking {
@@ -174,5 +183,5 @@ class SuccessfulSenderSmokeTest {
 
     private fun senderName(runId: String) = "Smoke Sender $runId"
 
-    private fun alias(runId: String) = "Smoke target $runId"
+    private fun alias(runId: String) = "Target $runId"
 }
