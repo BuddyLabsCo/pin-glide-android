@@ -86,7 +86,9 @@ class DisposableReceiverTest {
             }
             check(failure is IllegalStateException && failure !is CancellationException)
             check(receiver.receiverToken == null)
-            check(!service.cancelled.isCompleted)
+            check(
+                entry.state.value.page in setOf(PairingEntryPage.Progress, PairingEntryPage.Success)
+            )
         }
     }
 
