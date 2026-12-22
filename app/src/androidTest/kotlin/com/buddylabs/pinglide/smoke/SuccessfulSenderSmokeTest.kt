@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.smoke
 
 import android.os.Process
+import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.app.PinGlideApplication
@@ -22,7 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Invoked in two separate instrumentation processes by scripts/quality/successful-sender-smoke.sh. */
+/** Invoked in separate instrumentation processes by the successfulSenderSmoke Gradle task. */
 class SuccessfulSenderSmokeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         as PinGlideApplication
@@ -39,6 +40,10 @@ class SuccessfulSenderSmokeTest {
     @Test
     fun loginAndPair() = runBlocking {
         val runId = runId()
+        smokePhase { loginAndPairRun(runId) }
+    }
+
+    private suspend fun loginAndPairRun(runId: String) {
         val checkpoint = SmokeCheckpoint(app, runId)
         val initial = store.read()
         check(
@@ -48,7 +53,7 @@ class SuccessfulSenderSmokeTest {
         }
         check(DeviceInfo(app).senderName() == senderName(runId))
         checkpoint.save(RestartCheckpoint(Process.myPid()))
-        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+        withSmokeFailureCleanup({ cleanupAfterFailure(checkpoint) }) {
             loginAndPair(runId, checkpoint)
         }
     }
@@ -61,7 +66,9 @@ class SuccessfulSenderSmokeTest {
         }
         val login = app.explicitLogin()
         login.restore()
+        Log.i("SenderSmoke", "Login started")
         val loginResult = runCatching { app.withSmokeSignIn(null) { login.login() } }
+        Log.i("SenderSmokeService", "Login ${login.state.value}")
         val sender = store.read().identity ?: run {
             loginResult.getOrThrow()
             error("Smoke login did not establish identity (${login.state.value})")
@@ -72,6 +79,7 @@ class SuccessfulSenderSmokeTest {
         check(login.state.value == LoginState.FirstDevice)
         sender.validate(Instant.now(), requireFresh = true)
         check(app.credentialRenewal.state.value == AuthorizationState.Ready)
+        Log.i("SenderSmoke", "Login established")
         app.accountSenders.open()
         try {
             val inventory = withTimeout(30_000) { app.accountSenders.state.first { !it.loading } }
@@ -84,6 +92,7 @@ class SuccessfulSenderSmokeTest {
             app.accountSenders.close()
         }
         app.withSmokeTeardown { teardown ->
+            Log.i("SenderSmoke", "Pairing started")
             teardown.run(
                 sender.senderId,
                 retainOnSuccess = true,
@@ -103,6 +112,7 @@ class SuccessfulSenderSmokeTest {
                 val stored = store.readPairings().items.single()
                 receiver.checkpoint().verifyKey(stored)
                 check(SetupPreferences(app).state.completed)
+                Log.i("SenderSmoke", "Pairing activated")
             }
         }
     }
@@ -110,18 +120,24 @@ class SuccessfulSenderSmokeTest {
     @Test
     fun restoreDeliverAndTeardown() = runBlocking {
         val runId = runId()
+        smokePhase { restoreDeliverAndTeardown(runId) }
+    }
+
+    private suspend fun restoreDeliverAndTeardown(runId: String) {
         val checkpoint = SmokeCheckpoint(app, runId)
         val cleanupOnly =
             InstrumentationRegistry.getArguments().getString("smokeCleanupOnly") == "true"
         if (cleanupOnly && !checkpoint.exists()) {
             check(store.read().identity == null) { "Smoke cleanup checkpoint is missing" }
-            return@runBlocking
+            Log.i("SenderSmoke", "Cleanup verified ${smokeInvocation()}")
+            return
         }
         if (cleanupOnly) {
             cleanup(checkpoint)
-            return@runBlocking
+            return
         }
-        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+        Log.i("SenderSmoke", "Restore started")
+        withSmokeFailureCleanup({ cleanupAfterFailure(checkpoint) }) {
             val saved = checkpoint.load()
             val senderId = checkNotNull(saved.senderId)
             val savedReceiver = checkNotNull(saved.receiver)
@@ -139,9 +155,11 @@ class SuccessfulSenderSmokeTest {
                         } while (true)
                     }
                     savedReceiver.verifyKey(store.readPairings().items.single())
+                    Log.i("SenderSmoke", "Target restored")
                     val outcome = app.sendHomeTestMessage(
                         checkNotNull(savedReceiver.activatedPairingId)
                     )
+                    Log.i("SenderSmokeService", "Delivery ${outcome?.result}")
                     check(outcome?.result == DeliveryResult.Received) {
                         "Test message was not received (${outcome?.result})"
                     }
@@ -149,20 +167,43 @@ class SuccessfulSenderSmokeTest {
                     val receipt = withTimeout(15_000) { delivery.lastReceipt.first { it != null } }
                     check(receipt?.senderId == senderId)
                     check(!receipt.messageId.isBlank())
+                    Log.i("SenderSmoke", "Test message received")
+                    Log.i("SenderSmoke", "Teardown started")
                 }
             }
             check(app.credentialRenewal.state.value == AuthorizationState.RegistrationClosed)
             check(store.read().closedSenderIds.contains(senderId))
             checkpoint.clear()
+            Log.i("SenderSmoke", "Teardown verified ${smokeInvocation()}")
         }
     }
 
     private suspend fun cleanup(checkpoint: SmokeCheckpoint) {
+        Log.i("SenderSmoke", "Cleanup started")
         val saved = checkpoint.load()
         app.withSmokeTeardown { teardown ->
             recoverSmokeRun(saved, store::read, teardown::cleanupOnly)
         }
         checkpoint.clear()
+        Log.i("SenderSmoke", "Cleanup verified ${smokeInvocation()}")
+    }
+
+    private suspend fun cleanupAfterFailure(checkpoint: SmokeCheckpoint) {
+        recordSmokeFailureSurface()
+        cleanup(checkpoint)
+    }
+
+    @Suppress("SwallowedException")
+    private suspend fun smokePhase(action: suspend () -> Unit) {
+        Log.i("SenderSmoke", "Invocation started ${checkNotNull(smokeInvocation())}")
+        try {
+            action()
+        } catch (failure: Throwable) {
+            recordSmokeFailureSurface()
+            Log.i("SenderSmoke", "Smoke phase failed")
+            // External exceptions may carry response content or browser transaction details.
+            throw AssertionError("Smoke phase failed").apply { stackTrace = failure.stackTrace }
+        }
     }
 
     private suspend fun verifyTarget(runId: String, receiver: DisposableReceiver) {

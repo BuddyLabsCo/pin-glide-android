@@ -223,7 +223,7 @@ Configure the GitHub Environment named `development`:
 
 | Environment variable | Value |
 | --- | --- |
-| `PINGLIDE_SERVICE_URL` | Development HTTP or HTTPS origin |
+| `PINGLIDE_SERVICE_URL` | Isolated development HTTPS origin |
 | `PINGLIDE_SIGNING_CERT_SHA256` | Approved Dev certificate SHA-256 fingerprint (hex, optionally colon-separated) |
 
 | Environment secret | Value |
@@ -248,8 +248,11 @@ only a boolean for the presence of those secrets, never their contents.
 In GitHub Actions, choose **Package development APK**, select **Run workflow**,
 choose the source branch and start the run. It checks out the dispatch commit,
 downloads the pinned contracts with the existing read-only Service App token,
-assembles Debug with the branch's version code and `-dev` version name, and
-verifies its signature, signer, alignment and manifest. The keystore is decoded
+assembles Debug with the branch's version code and `-dev` version name and its
+instrumentation APK, then verifies the distribution APK's signature, signer,
+alignment and manifest. The [successful Sender smoke](instrumentation.md#successful-development-service-smoke)
+runs against those APKs on a fresh emulator before the development artifact is
+uploaded. Both the smoke and its mandatory teardown must pass. The keystore is decoded
 only during packaging into a private runner temporary directory and removed when
 the step exits, including on failure. Distribution runs use no Gradle build or
 configuration cache or shared CI caches, and can run independently.

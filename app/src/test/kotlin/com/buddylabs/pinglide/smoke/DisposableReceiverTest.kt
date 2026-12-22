@@ -340,12 +340,13 @@ class DisposableReceiverTest {
     @Test
     fun failureBeforePairingStillClaimsAndRevokesTheAllocatedReceiver() {
         val service = TeardownProtocol()
+        var observedBeforeCleanup = false
         val failure = runCatching {
-            withSender(service, cleanup = true) { _, _, _ ->
-                error("Synthetic failure before Pairing")
+            withFixture(service, onFailure = { observedBeforeCleanup = !service.receiverRevoked }) {
+                it.teardown.run("sender") { error("Synthetic failure before Pairing") }
             }
         }.exceptionOrNull()
-        check(failure?.message == "Synthetic failure before Pairing")
+        check(observedBeforeCleanup && failure?.message == "Synthetic failure before Pairing")
         check(service.receiverRevoked && service.senderRevoked && !service.removed)
         check(service.senderProbed)
     }
@@ -371,6 +372,7 @@ class DisposableReceiverTest {
     private fun withFixture(
         service: PairingProtocol,
         failedAuthorityReads: Int = 0,
+        onFailure: () -> Unit = {},
         test: suspend (SmokeFixture) -> Unit
     ) = runBlocking {
         withTimeout(20_000) {
@@ -442,7 +444,8 @@ class DisposableReceiverTest {
                         pairings,
                         inventory,
                         revocation,
-                        authorization
+                        authorization,
+                        onFailure
                     ) { target, authenticate ->
                         check(authenticationTarget == null)
                         authenticationTarget = target

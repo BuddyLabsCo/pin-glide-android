@@ -35,7 +35,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/quality/changes.mjs "$GITHUB_EVENT_NAME" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
       - name: Test quality selection and distribution preflight
-        run: node --test scripts/quality/changes.test.mjs scripts/quality/aggregate.test.mjs scripts/quality/distribution-preflight.test.mjs
+        run: node --test scripts/quality/changes.test.mjs scripts/quality/aggregate.test.mjs scripts/quality/distribution-preflight.test.mjs scripts/quality/successful-sender-smoke.test.mjs
       - name: Test and check release version policy
         run: |
           node --test scripts/release/*.test.mjs

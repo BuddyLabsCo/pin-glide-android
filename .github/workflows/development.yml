@@ -29,7 +29,9 @@ jobs:
     needs: preflight
     environment: development
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 165
+    env:
+      ANDROID_SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@v5
         with:
@@ -71,15 +73,33 @@ jobs:
           export PINGLIDE_DEV_SIGNING_STORE_FILE="$signing_dir/dev.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$PINGLIDE_DEV_SIGNING_STORE_FILE"
           unset KEYSTORE_BASE64
-          bash ./gradlew :app:assembleDebug -Ppinglide.devDistribution=true \
+          bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
             --no-build-cache --no-configuration-cache --no-daemon --console=plain
       - name: Verify distribution APK
         id: verify
+        shell: bash
         env:
           PINGLIDE_SIGNING_CERT_SHA256: ${{ vars.PINGLIDE_SIGNING_CERT_SHA256 }}
         run: |
           version=$(node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk)
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-instrumentation-emulator
+        timeout-minutes: 20
+      - name: Run successful Sender smoke and teardown
+        shell: bash
+        timeout-minutes: 110
+        run: bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
+      - name: Stop the smoke emulator
+        if: always()
+        shell: bash
+        run: timeout 30s adb emu kill >/dev/null 2>&1 || true
+      - name: Upload smoke failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: successful-sender-smoke-reports
+          path: build/successful-sender-smoke/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: pin-glide-${{ steps.verify.outputs.version }}-${{ github.sha }}

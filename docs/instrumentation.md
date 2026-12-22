@@ -17,7 +17,7 @@ write caches, with the Android job owning the shared npm cache.
 
 ## Local execution
 
-Install the SDK pinned in [the shared setup action](../.github/actions/setup-android-sdk/action.yml) and the emulator and toolchain pinned in [the workflow](../.github/workflows/instrumentation.yml), authenticate `gh`, and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
+Install the SDK pinned in [the shared SDK setup action](../.github/actions/setup-android-sdk/action.yml), the emulator and image pinned in [the shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml), and the toolchain pinned in [the workflow](../.github/workflows/instrumentation.yml). Authenticate `gh` and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
 
 ```sh
 bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -51,13 +51,29 @@ On Windows, use Git Bash and `avdmanager.bat`. For a single class, add `-Pandroi
 
 ## Successful development Service smoke
 
-On a dedicated fresh emulator prepared as above, assemble the debug and test APKs
+Use the development distribution inputs in [the release guide](release.md#manual-development-packaging),
 with `PINGLIDE_DEV_SERVICE_URL` set to the isolated development HTTPS Service.
-The smoke drives Chrome's English first-run prompts and its Custom Tab.
-Run the same Bash command on Windows and Ubuntu:
+The **Package development APK** workflow on Ubuntu and local Windows packaging
+in Git Bash use the same assembly and verification commands. Set
+`PINGLIDE_SIGNING_CERT_SHA256` to the independently approved Dev certificate
+fingerprint before running them.
 
 ```sh
-bash scripts/quality/successful-sender-smoke.sh
+bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
+  --no-build-cache --no-configuration-cache --no-daemon --console=plain
+node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
+```
+
+After verification, boot a dedicated fresh emulator as above with the versions
+pinned in the shared emulator setup action and the same Pixel 2 profile, four
+cores and 4096 MB RAM. Select it with
+`ANDROID_SERIAL` and run `bash scripts/quality/prepare-instrumentation-emulator.sh`
+to apply the shared English locale, display, navigation and animation requirements.
+The smoke drives Chrome's English first-run prompts and Custom Tab.
+Run the same Gradle smoke task on both hosts. It uses the existing verified APKs.
+
+```sh
+bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
 ```
 
 The opt-in instrumentation scenario creates a Keystore-encrypted run checkpoint
@@ -65,5 +81,26 @@ before login, records the Sender and disposable Receiver as they are acquired,
 and records the negotiated Pairing key fingerprint. The runner force-stops and
 relaunches the Sender, verifies the restored key and Receipt, and invokes
 owner-authorized teardown using the checkpoint even when the first phase fails.
-Use a fresh installation for each run. A cleanup failure fails the command.
+If the second phase fails, is interrupted, or is skipped without confirming
+cleanup, the runner makes one bounded cleanup-only recovery with the same run
+checkpoint. It attempts instrumentation even if the activity relaunch fails.
+The original failed or skipped result is preserved. Use a fresh installation
+for each run. A cleanup failure fails the task.
 The default Instrumentation suite skips the live smoke.
+
+The task allows 25 minutes for each instrumentation phase, including the single
+recovery attempt, and writes separate phase-level JUnit XML under
+`build/successful-sender-smoke/<run-id>/`. Skips have their own JUnit count and
+fail the task because packaging requires an actual pass. On failure, the runner
+retains allowlisted logcat milestones, numeric Service HTTP outcomes and domain
+result categories for each instrumentation invocation. It records the first
+foreground category for that invocation before in-process cleanup and at host
+failure collection. It captures a current Sender screenshot only after
+successful Chrome shutdown and confirmation of Sender focus and a hidden input
+method both before and after capture. Browser, changed, and other unverified
+surfaces receive redacted evidence.
+A separate startup screenshot is captured if the Sender can safely relaunch
+after teardown under the same checks.
+The workflow uploads this directory on failure and stops the emulator. Raw
+instrumentation output, browser screenshots, full logcat and device dumps are
+excluded from the artifacts. Stop the dedicated emulator after a local run.

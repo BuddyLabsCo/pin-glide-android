@@ -17,6 +17,7 @@ import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.domain.identity.IdentityPurpose
 import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.oidc.OidcBrowserTransaction
+import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -32,7 +33,17 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
     action: suspend (SmokeTeardown) -> T
 ): T {
     require(BuildConfig.SERVICE_URL.isNotBlank())
-    val client = serviceHttpClient(debug = BuildConfig.DEBUG)
+    val client = serviceHttpClient(debug = BuildConfig.DEBUG).newBuilder()
+        .addInterceptor { chain ->
+            try {
+                chain.proceed(chain.request()).also {
+                    Log.i("SenderSmokeService", "HTTP ${it.code}")
+                }
+            } catch (failure: IOException) {
+                Log.i("SenderSmokeService", "HTTP transport failure")
+                throw failure
+            }
+        }.build()
     try {
         return action(
             SmokeTeardown(
@@ -43,6 +54,7 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
                 accountSenders,
                 senderRevocation,
                 authorization,
+                onFailure = ::recordSmokeFailureSurface,
                 authenticate = { target, action -> withSmokeSignIn(target, action) }
             )
         )
@@ -50,6 +62,28 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
+    }
+}
+
+internal fun smokeInvocation(): String? = InstrumentationRegistry.getArguments()
+    .getString("smokeInvocation")?.takeIf {
+        it in
+            setOf("loginAndPair", "restoreDeliverAndTeardown", "restoreDeliverAndTeardown-recovery")
+    }
+
+internal fun recordSmokeFailureSurface() {
+    runCatching {
+        val invocation = smokeInvocation() ?: return@runCatching
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val foreground = runCatching {
+            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()
+        }.getOrNull()
+        val surface = when (foreground) {
+            instrumentation.targetContext.packageName -> "Sender"
+            "com.android.chrome" -> "Chrome"
+            else -> "Other"
+        }
+        Log.i("SenderSmoke", "Failure surface $invocation $surface")
     }
 }
 

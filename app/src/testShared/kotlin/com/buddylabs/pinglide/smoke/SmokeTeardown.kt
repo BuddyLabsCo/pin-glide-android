@@ -52,6 +52,7 @@ internal class SmokeTeardown(
     private val inventory: AccountSenders,
     private val revocation: SenderRevocation,
     private val authorization: ChallengeAuthorization,
+    private val onFailure: () -> Unit = {},
     private val authenticate: suspend (String, suspend () -> Unit) -> Unit
 ) {
     /** The caller supplies the Sender ID created by this run, never an existing registration. */
@@ -87,6 +88,7 @@ internal class SmokeTeardown(
             return result
         } catch (problem: Throwable) {
             failure = problem
+            runCatching(onFailure)
             throw problem
         } finally {
             try {
@@ -141,7 +143,10 @@ internal class SmokeTeardown(
         // Each step has its own deadline and later revocations still run after earlier failures.
         suspend fun attempt(label: String, action: suspend () -> Unit): Boolean {
             val success = runCatching { withTimeout(120_000) { action() } }.isSuccess
-            if (!success) failures.add(label)
+            if (!success) {
+                runCatching(onFailure)
+                failures.add(label)
+            }
             return success
         }
         try {
