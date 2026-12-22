@@ -9,7 +9,7 @@ app/
 |   |   |   `-- PinGlideApplication.kt         # Concrete wiring, process scope and startup reconciliation.
 |   |   |-- ui/
 |   |   |   |-- navigation/                   # Startup destinations and host-specific Back/exit policy.
-|   |   |   |-- onboarding/                   # Setup checkpoints, permissions, QQ and optional first Pairing.
+|   |   |   |-- onboarding/                   # Setup checkpoints, permissions, OIDC login and optional first Pairing.
 |   |   |   |-- home/                         # Readiness, target list/details, aliases and local switches.
 |   |   |   |-- pairing/                      # Shared scanner, consent, real progress and success screens.
 |   |   |   |-- settings/                     # Language, Account display/logout and Sender access management.
@@ -25,7 +25,6 @@ app/
 |   |   `-- platform/
 |   |       |-- sms/                          # SMS_RECEIVED and short foreground-service lifecycle.
 |   |       |-- oidc/                         # AppAuth discovery, browser callbacks and in-memory transactions.
-|   |       |-- qq/                           # Legacy integration pending removal in #246.
 |   |       |-- permissions/                  # SMS/camera grants and Android settings intents.
 |   |       |-- scanner/                      # Camera lifecycle and QR decoding; no retained frames.
 |   |       |-- crypto/                       # HPKE, confirmation primitives, AES-GCM and Keystore protection.
@@ -81,7 +80,7 @@ UI owns presentation and navigation; domain owns workflow policy and its require
 | Format evolution | `data/storage/`, `platform/crypto/` | Prepare new keys before committing references; retain old keys until durable replacement. Migrate skipped versions and commit atomically. Preserve originals on corruption, missing keys, migration failure or future schema; never reset silently. Exclude private state from cloud/device-transfer restore. Reinstall/data clearing requires new login/Pairing; no Room/history store. |
 | Settings and resources | `domain/settings/`, `ui/settings/`, `res/` | Language is an installation preference across logout/restart: system, Simplified Chinese or English, with unsupported locales falling back to Chinese. Follow system appearance; preserve pending work on configuration changes. Supply accessible Material 3 light/dark UI, font scaling and 48dp targets. No battery-status probe, global forwarding switch or system failure alerts. |
 | Sensitive data | Operation owners | SMS, ciphertext, QR secrets and pending handshakes remain operation-memory only; never enter logs, saved UI state or a durable queue. Diagnostics retain only safe operation metadata. No READ_SMS, default-SMS role, POST_NOTIFICATIONS request, notification listener or system-inbox mutation. |
-| Generation and checks | Root build, `config/`, `scripts/` | Download the configured release in local/CI builds; downloaded YAML/generated Kotlin stay under build/. Keep GitHub credentials outside the APK. qualityCheck runs Android/Compose Lint, Spotless + ktlint, file size and detekt; generated code is compiled but excluded from handwritten format/size/complexity rules. |
-| Tests | `src/test/`, `src/androidTest/`, `src/debug/` | Test domain transitions, wire outcomes and non-destructive storage upgrades on the host; Compose/system/Keystore behavior on emulators. Debug seeds support local-service SMS E2E and never ship in release. A seeded Receiver without a live client returns offline; this does not establish Windows display/copy or real QQ/hardware acceptance. |
+| Generation and checks | Root build, `config/`, `scripts/` | Download the configured release in local/CI builds; downloaded YAML/generated Kotlin stay under build/. Keep GitHub credentials outside the APK. qualityCheck runs Android/Compose Lint, Spotless + ktlint, file size and detekt; generated code is compiled but excluded from handwritten format/size/complexity rules. Receiver-only model client and DTOs are excluded from Kotlin generation. |
+| Tests | `src/test/`, `src/androidTest/`, `src/debug/` | Test domain transitions, wire outcomes and non-destructive storage upgrades on the host; Compose/system/Keystore behavior on emulators. Debug seeds support local-service SMS E2E and never ship in release. A seeded Receiver without a live client returns offline; this does not establish Windows display/copy or real OIDC/hardware acceptance. |
 
 Service profile, mandatory Sender names/unrevoked inventory, and fresh owner authentication for revocation retries require published service support. `data/service/` consumes those contracts; do not invent endpoints, reuse owner proofs or substitute Pairing lists for Sender inventory. Automatic names come from `DeviceInfo.kt`, are trimmed/nonempty and limited to 64 Unicode characters; names never identify a destructive target.

@@ -13,7 +13,7 @@ import { proposeRelease } from "./version-policy.mjs";
 const gradle = `android {\n  defaultConfig {\n    versionCode = 1\n    versionName = "0.1.0"\n  }\n}\n`;
 const changelog = "# Changelog\n\n## 0.1.0 (versionCode 1)\n\n- Initial release.\n";
 const identity = releaseIdentity("a".repeat(40), gradle, changelog);
-const expected = { signerSha256: "b".repeat(64), qqAppId: "123" };
+const expected = { signerSha256: "b".repeat(64) };
 
 function verifyFixture(apk) {
   assert.equal(readFileSync(apk, "utf8"), "verified bytes");

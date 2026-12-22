@@ -28,11 +28,9 @@ export async function runProduction(command, { env, event, git, gradle, changelo
   assert.equal(commit, env.AUTHORIZED_COMMIT, "Unauthorized checkout");
   const expected = {
     signerSha256: (env.PINGLIDE_SIGNING_CERT_SHA256 ?? "").replaceAll(":", "").toLowerCase(),
-    qqAppId: env.PINGLIDE_QQ_APP_ID ?? "",
   };
   assert.match(expected.signerSha256, /^[0-9a-f]{64}$/, "Missing approved production signer");
-  assert.match(expected.qqAppId, /^[0-9]+$/, "Missing production QQ App ID");
-  const verifyCandidate = apk => verify("release", apk, expected.signerSha256, expected.qqAppId);
+  const verifyCandidate = apk => verify("release", apk, expected.signerSha256);
   const inspect = () => inspectPublication(api, identity, gradle, changelog, readPublished, expected.signerSha256);
   if (command === "candidate") {
     await reserveCandidate(api, identity, env.GITHUB_RUN_ID, await inspect());

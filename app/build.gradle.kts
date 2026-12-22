@@ -34,12 +34,6 @@ fun serviceOrigin(value: String, debug: Boolean): String {
     return value.removeSuffix("/")
 }
 
-fun qqAppId(prefix: String) = providers.environmentVariable("${prefix}QQ_APP_ID")
-    .orElse("").map { value ->
-        require(value.all { it in '0'..'9' }) { "QQ App ID must contain only digits" }
-        value
-    }
-
 fun serviceUrl(prefix: String, debug: Boolean) =
     providers.environmentVariable("${prefix}SERVICE_URL")
         .orElse("").map { serviceOrigin(it, debug) }
@@ -56,8 +50,6 @@ if ((devSigningInputs.values + releaseSigningInputs.values).any { it != null }) 
 }
 val devDistribution =
     providers.gradleProperty("pinglide.devDistribution").orNull?.toBooleanStrict() ?: false
-val devQqAppId = qqAppId("PINGLIDE_DEV_")
-val releaseQqAppId = qqAppId("PINGLIDE_")
 val devServiceUrl = serviceUrl("PINGLIDE_DEV_", debug = true)
 val releaseServiceUrl = serviceUrl("PINGLIDE_", debug = false)
 val fixedDevSigning = devSigningInputs.values.none { it.isNullOrBlank() }
@@ -65,17 +57,9 @@ val fixedDevSigning = devSigningInputs.values.none { it.isNullOrBlank() }
 androidComponents {
     onVariants { variant ->
         val debug = variant.buildType == "debug"
-        val appId = if (debug) devQqAppId else releaseQqAppId
         val origin = if (debug) devServiceUrl else releaseServiceUrl
         val fields = checkNotNull(variant.buildConfigFields)
-        fields.put("QQ_APP_ID", appId.map { BuildConfigField("String", "\"$it\"", null) })
         fields.put("SERVICE_URL", origin.map { BuildConfigField("String", "\"$it\"", null) })
-        variant.manifestPlaceholders.put(
-            "qqAuthScheme",
-            appId.map {
-                "tencent${it.ifEmpty { "unconfigured" }}"
-            }
-        )
     }
 }
 
@@ -155,14 +139,9 @@ tasks.named("preBuild") {
     dependsOn(rootProject.tasks.named("generateServiceClients"))
 }
 
-fun validateDistribution(
-    prefix: String,
-    signing: Map<String, String?>,
-    serviceUrl: String,
-    qqAppId: String
-) {
-    check(serviceUrl.isNotBlank() && qqAppId.isNotBlank()) {
-        "Distribution requires ${prefix}SERVICE_URL and ${prefix}QQ_APP_ID. See docs/release.md."
+fun validateDistribution(prefix: String, signing: Map<String, String?>, serviceUrl: String) {
+    check(serviceUrl.isNotBlank()) {
+        "Distribution requires ${prefix}SERVICE_URL. See docs/release.md."
     }
     val missing = signing.filterValues { it.isNullOrBlank() }.keys
     check(missing.isEmpty()) {
@@ -178,8 +157,7 @@ val validateDebugPackaging = tasks.register("validateDebugPackaging") {
             validateDistribution(
                 "PINGLIDE_DEV_",
                 devSigningInputs,
-                devServiceUrl.get(),
-                devQqAppId.get()
+                devServiceUrl.get()
             )
         }
     }
@@ -202,8 +180,7 @@ val validateReleasePackaging = tasks.register("validateReleasePackaging") {
         validateDistribution(
             "PINGLIDE_",
             releaseSigningInputs,
-            releaseServiceUrl.get(),
-            releaseQqAppId.get()
+            releaseServiceUrl.get()
         )
     }
 }
@@ -223,11 +200,6 @@ kotlin {
 
 dependencies {
     implementation(libs.appauth)
-    implementation(
-        files(rootProject.layout.buildDirectory.file("dependencies/qq/open_sdk_3.5.19_lite.jar")) {
-            builtBy(rootProject.tasks.named("downloadQqSdk"))
-        }
-    )
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

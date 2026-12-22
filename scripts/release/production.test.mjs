@@ -83,18 +83,17 @@ function fixture(t) {
       GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: repository, GITHUB_SHA: commit,
       GITHUB_REF_TYPE: "branch", AUTHORIZED_COMMIT: commit, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1",
       PUBLIC_VARIABLES: "{}", SIGNING_FALLBACK: "false",
-      PINGLIDE_SIGNING_CERT_SHA256: signer, PINGLIDE_QQ_APP_ID: "123",
+      PINGLIDE_SIGNING_CERT_SHA256: signer,
     },
     event, git: (...args) => {
       assert.deepEqual(args, ["rev-parse", "HEAD"]);
       return commit;
     },
     gradle, changelog, api, directory, sourceApk,
-    verify: t.mock.fn((variant, apk, fingerprint, qqAppId) => {
+    verify: t.mock.fn((variant, apk, fingerprint) => {
       assert.equal(variant, "release");
       assert.equal(readFileSync(apk, "utf8"), "approved APK");
       assert.equal(fingerprint, signer);
-      assert.equal(qqAppId, "123");
     }),
     download: t.mock.fn((run, name, destination) => {
       assert.equal(run, "10");

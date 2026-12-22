@@ -12,7 +12,7 @@ Jetpack Compose with Material 3 for the product;  a throwaway static HTML/CSS/JS
 
 ## Users
 
-The primary user is a QQ Account owner who installs the Android Sender on their own phone and pairs it with one or more Windows Receivers.
+The primary user is an Account owner who installs the Android Sender on their own phone and pairs it with one or more Windows Receivers.
 
 ## Product Purpose
 
@@ -27,7 +27,7 @@ Pin Glide is a deliberately narrow personal bridge between a phone's SMS inbox a
 - Android 10 through Android 16, distributed as a signed APK.
 - The app is never the default SMS app and does not modify the system inbox.
 - `RECEIVE_SMS` is an onboarding hard gate. Turning off battery optimization is a recommendation, not a gate; onboarding must not probe or persistently report that system state.
-- The user signs in with QQ Connect and pairs by scanning a Windows QR code.
+- The user signs in using OIDC in the system browser and pairs by scanning a Windows QR code.
 - Newly received SMS is forwarded to enabled targets with usable Pairing keys.
 - There is no global forwarding switch, message history, or manual retry. Device lists support pull-to-refresh and refresh when the app returns to the foreground.
 - Forwarding failures are shown in the app; there are no app-generated system failure alerts, notification-permission requests, or notification settings.
@@ -46,7 +46,7 @@ Pin Glide is a deliberately narrow personal bridge between a phone's SMS inbox a
 - Per-Receiver lift-and-forward toggles default on.
 - Receiver presence and aliases come from the service; the UI never invents local presence.
 - Confirmed permanent revocation of the current Sender stops SMS intake and persists the revoked-registration screen across ordinary app restarts. Remote revocation is detected through authenticated service contact, not invented local presence or background polling.
-- Settings planning includes owner-authorized revocation of other Senders in the same QQ Account. Selecting those Senders requires account-level Sender inventory support from the service.
+- Settings planning includes owner-authorized revocation of other Senders in the same Account. Selecting those Senders requires account-level Sender inventory support from the service.
 - The app distinguishes per-target arrival outcomes and uncertainty, and never treats arrival as proof of Windows display or OTP copying.
 - SMS bodies, ciphertext, credentials and Pairing keys never appear in UI diagnostics or logs.
 - The application supports Chinese and English; the default follows the Android system language.

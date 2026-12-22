@@ -466,7 +466,7 @@ class SenderInventoryScreenTest {
             store,
             inventory,
             renewal,
-            { error("Unexpected QQ authorization") },
+            { error("Unexpected identity authorization") },
             { _, _, _ -> error("Unexpected revocation") },
             scope,
             ownerChallenges = { _, _ -> error("Unexpected owner challenge") }

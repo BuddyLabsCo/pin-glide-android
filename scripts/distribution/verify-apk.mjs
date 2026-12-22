@@ -12,14 +12,13 @@ function sourceVersion(debug) {
   return { code, name: debug ? `${name}-dev` : name };
 }
 
-export function verifyApk(variant, apk, fingerprint, qqAppId,
+export function verifyApk(variant, apk, fingerprint,
   run = (command, args) => execFileSync(command, args, { encoding: "utf8" })) {
   assert.ok(["debug", "release"].includes(variant), "Expected debug or release variant");
   const debug = variant === "debug";
   const version = sourceVersion(debug);
   const expectedSigner = (fingerprint ?? "").replaceAll(":", "").toLowerCase();
   assert.match(expectedSigner, /^[0-9a-f]{64}$/, "Expected approved signer SHA-256 fingerprint");
-  assert.match(qqAppId ?? "", /^[0-9]+$/, "Expected numeric QQ App ID");
 
   const suffix = process.platform === "win32" ? ".exe" : "";
   const tools = join(process.env.ANDROID_HOME, "build-tools", "36.0.0");
@@ -50,11 +49,11 @@ export function verifyApk(variant, apk, fingerprint, qqAppId,
   assert.doesNotMatch(application, /android:networkSecurityConfig/, "Unexpected network policy override");
   const callbacks = [...manifest.matchAll(/^([ \t]*)E: activity\b[^\n]*\n((?:\1[ \t]+[^\n]*\n)+)/gm)]
     .map(match => match[2])
-    .filter(activity => /android:name\([^)]*\)="com\.tencent\.tauth\.AuthActivity"/.test(activity));
-  assert.equal(callbacks.length, 1, "Expected QQ callback activity");
+    .filter(activity => /android:name\([^)]*\)="com\.buddylabs\.pinglide\.platform\.oidc\.OidcRedirectActivity"/.test(activity));
+  assert.equal(callbacks.length, 1, "Expected OIDC callback activity");
   const schemes = [...callbacks[0].matchAll(/android:scheme\([^)]*\)="([^"]+)"/g)]
     .map(match => match[1]);
-  assert.deepEqual(schemes, [`tencent${qqAppId}`], "Unexpected QQ callback scheme");
+  assert.deepEqual(schemes, ["com.buddylabs.pinglide"], "Unexpected OIDC callback scheme");
 
   const signature = run(join(process.env.JAVA_HOME, "bin", `java${suffix}`), [
     "-jar", join(tools, "lib", "apksigner.jar"), "verify", "--verbose", "--print-certs", apk,
@@ -68,6 +67,5 @@ export function verifyApk(variant, apk, fingerprint, qqAppId,
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const variant = process.argv[2];
-  const qqAppId = process.env[variant === "debug" ? "PINGLIDE_DEV_QQ_APP_ID" : "PINGLIDE_QQ_APP_ID"];
-  console.log(verifyApk(variant, process.argv[3], process.env.PINGLIDE_SIGNING_CERT_SHA256, qqAppId));
+  console.log(verifyApk(variant, process.argv[3], process.env.PINGLIDE_SIGNING_CERT_SHA256));
 }

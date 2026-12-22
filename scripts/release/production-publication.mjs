@@ -17,11 +17,10 @@ export function candidateFiles(identity) {
 
 function metadata(identity, expected, digest) {
   assert.match(expected.signerSha256, /^[0-9a-f]{64}$/, "Invalid approved signer");
-  assert.match(expected.qqAppId, /^[0-9]+$/, "Invalid production QQ App ID");
   return {
     commit: identity.commit, versionName: identity.versionName, versionCode: identity.versionCode,
     packageId: "com.buddylabs.pinglide", signerSha256: expected.signerSha256,
-    qqAppId: expected.qqAppId, filename: identity.filename, sha256: digest,
+    filename: identity.filename, sha256: digest,
   };
 }
 
