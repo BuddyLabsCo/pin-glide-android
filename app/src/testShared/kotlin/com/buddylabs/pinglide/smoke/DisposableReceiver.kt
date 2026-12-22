@@ -51,7 +51,12 @@ internal class DisposableReceiver private constructor(
     @Volatile
     var receiverToken: String? = null
         private set
+
+    // Retired credential is needed solely for the post-revocation authorization probes.
+    var issuedReceiverToken: String? = null
+        private set
     private var delivery: ReceiverDelivery? = null
+    val activeDelivery: ReceiverDelivery? get() = delivery?.takeUnless { it.isClosed }
 
     /** Called with a logged-in Sender's real PairingEntry on its owning coroutine context. */
     suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) {
@@ -127,6 +132,7 @@ internal class DisposableReceiver private constructor(
             RedeemRequest(0, UUID.randomUUID().toString())
         ).requireSuccess(200)
         check(issued.receiverId == receiverId && issued.receiverToken.isNotBlank())
+        issuedReceiverToken = issued.receiverToken
         receiverToken = issued.receiverToken
         pairingToken = null
     }
@@ -209,6 +215,7 @@ internal class DisposableReceiver private constructor(
         delivery?.close()
         exchange.close()
         receiverToken = null
+        issuedReceiverToken = null
         pairingToken = null
     }
 

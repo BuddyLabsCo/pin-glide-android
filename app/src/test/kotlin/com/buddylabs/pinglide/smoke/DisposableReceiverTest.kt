@@ -1,12 +1,17 @@
 package com.buddylabs.pinglide.smoke
 
+import com.buddylabs.pinglide.data.service.AccountSenderService
 import com.buddylabs.pinglide.data.service.OwnPairingService
 import com.buddylabs.pinglide.data.service.PairingSessionService
+import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.testSenderIdentity
+import com.buddylabs.pinglide.domain.identity.AccountSenders
+import com.buddylabs.pinglide.domain.identity.ChallengeAuthorization
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
+import com.buddylabs.pinglide.domain.identity.SenderRevocation
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
@@ -26,6 +31,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -104,8 +111,56 @@ class DisposableReceiverTest {
         }
     }
 
+    @Test
+    fun cancelledSmokeRemovesPairingAndPermanentlyRevokesBothRegistrations() {
+        val service = TeardownProtocol()
+        val failure = runCatching {
+            withSender(service, cleanup = true) { receiver, entry, _ ->
+                receiver.pairWith(entry, "Smoke target")
+                receiver.connectDelivery()
+                currentCoroutineContext().cancel(
+                    CancellationException("Synthetic smoke cancellation")
+                )
+                currentCoroutineContext().ensureActive()
+            }
+        }.exceptionOrNull()
+        check(failure is CancellationException && failure.suppressed.isEmpty())
+        check(service.removed && service.receiverRevoked && service.senderRevoked) {
+            "removed=${service.removed}, receiver=${service.receiverRevoked}, sender=${service.senderRevoked}; ${failure.message}"
+        }
+        check(service.receiverProbed && service.senderProbed)
+    }
+
+    @Test
+    fun failedReceiverRevocationFailsSmokeButStillRevokesSender() {
+        val service = TeardownProtocol(failReceiverRevocation = true)
+        val failure = runCatching {
+            withSender(service, cleanup = true) { receiver, entry, _ ->
+                receiver.pairWith(entry, "Smoke target")
+            }
+        }.exceptionOrNull()
+        check(failure is ReceiverFixtureFailure)
+        check(service.removed && !service.receiverRevoked && service.senderRevoked) {
+            failure.message.orEmpty()
+        }
+    }
+
+    @Test
+    fun failureBeforePairingStillClaimsAndRevokesTheAllocatedReceiver() {
+        val service = TeardownProtocol()
+        val failure = runCatching {
+            withSender(service, cleanup = true) { _, _, _ ->
+                error("Synthetic failure before Pairing")
+            }
+        }.exceptionOrNull()
+        check(failure?.message == "Synthetic failure before Pairing")
+        check(service.receiverRevoked && service.senderRevoked && !service.removed)
+        check(service.senderProbed)
+    }
+
     private fun withSender(
         service: PairingProtocol,
+        cleanup: Boolean = false,
         test: suspend (DisposableReceiver, PairingEntry, OwnPairings) -> Unit
     ) = runBlocking {
         withTimeout(20_000) {
@@ -141,8 +196,37 @@ class DisposableReceiverTest {
                         scope,
                         activation = activation
                     )
-                    DisposableReceiver.provision(url, client).use { receiver ->
-                        test(receiver, entry, pairings)
+                    if (cleanup) {
+                        val inventory =
+                            AccountSenders(store, renewal, AccountSenderService(url, client), scope)
+                        val owner = ServiceSenderRevocation(url, client)
+                        val authorization =
+                            ChallengeAuthorization { challenge -> "proof-${challenge.contextId}" }
+                        val revocation =
+                            SenderRevocation(
+                                store,
+                                inventory,
+                                renewal,
+                                authorization,
+                                owner,
+                                scope,
+                                owner
+                            )
+                        SmokeTeardown(
+                            url,
+                            client,
+                            renewal,
+                            pairings,
+                            inventory,
+                            revocation,
+                            authorization
+                        ) { authenticate ->
+                            authenticate()
+                        }.run("sender") { receiver -> test(receiver, entry, pairings) }
+                    } else {
+                        DisposableReceiver.provision(url, client).use { receiver ->
+                            test(receiver, entry, pairings)
+                        }
                     }
                 } finally {
                     scope.cancel()
@@ -154,11 +238,12 @@ class DisposableReceiverTest {
     }
 }
 
-private class PairingProtocol(private val closeReceiverBeforeActivation: Boolean = false) :
+internal open class PairingProtocol(private val closeReceiverBeforeActivation: Boolean = false) :
     Dispatcher() {
     private val expiry = Instant.now().plusSeconds(240).toString()
     private val sockets = mutableMapOf<WebSocket, String>()
     private var claimed = false
+    protected val receiverClaimed get() = claimed
     private var senderConfirmed = false
     private var receiverConfirmed = false
     private var alias = ""
