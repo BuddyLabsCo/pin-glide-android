@@ -32,6 +32,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -176,6 +177,7 @@ class PairingSuccessScreenTest {
         val send = compose.onNodeWithText(resources.getString(R.string.pairing_test_send))
         val pending = compose.onNodeWithText(resources.getString(R.string.pairing_test_sending))
         val results = listOf(
+            DeliveryResult.Received to R.string.pairing_test_received,
             DeliveryResult.Offline to R.string.pairing_test_offline,
             DeliveryResult.Rejected to R.string.pairing_test_rejected,
             DeliveryResult.SendFailed to R.string.pairing_test_send_failed,
@@ -194,18 +196,23 @@ class PairingSuccessScreenTest {
             compose.runOnIdle { response = CompletableDeferred() }
             send.performScrollTo().assertIsEnabled().performClick()
             pending.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            if (index == 0) {
+                captureSettledUiEvidence("245-review2-pairing-pending-$suffix.png", pending)
+            }
             compose.runOnIdle { response.complete(TestMessageOutcome(target, result)) }
-            val message = resources.getString(
-                R.string.pairing_test_target_result,
-                target,
-                resources.getString(label)
-            )
+            val copy = resources.getString(label)
+            val message = if (result == DeliveryResult.Received) {
+                copy
+            } else {
+                resources.getString(R.string.pairing_test_target_result, target, copy)
+            }
             val matcher = hasText(message) and
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             val notice = compose.onNode(matcher)
             if (compact) notice.performScrollTo()
             notice.assertIsDisplayed()
             compose.onAllNodes(matcher).assertCountEquals(1)
+            compose.onAllNodesWithText(message).assertCountEquals(1)
             captureSettledUiEvidence("245-review-pairing-${result.name}-$suffix.png", notice)
             send.performScrollTo().assertIsEnabled()
             compose.runOnIdle { assertEquals(index + 1, sends) }

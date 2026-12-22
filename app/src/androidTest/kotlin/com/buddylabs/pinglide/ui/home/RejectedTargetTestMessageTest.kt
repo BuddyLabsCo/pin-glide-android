@@ -141,20 +141,50 @@ class RejectedTargetTestMessageTest {
 
     @Test
     fun sendFailureStaysVisibleWithTheDividerBelowTheViewport() =
-        assertClippedFailure("send_failed", "投递未确认：发送连接中断")
+        assertClippedFeedback("send_failed", "$TARGET：投递未确认：发送连接中断")
 
     @Test
     fun interruptionStaysVisibleWithTheDividerBelowTheViewport() =
-        assertClippedFailure("interrupted", "投递未确认：服务处理被中断")
+        assertClippedFeedback("interrupted", "$TARGET：投递未确认：服务处理被中断")
 
-    private fun assertClippedFailure(status: String, message: String) = withShortViewport(245) {
+    @Test
+    fun receivedStaysVisibleWithTheDividerBelowTheViewport() =
+        assertClippedFeedback("received", "测试消息已发送")
+
+    @Test
+    fun sendFailureIdentifiesTheTargetWithTheTitleAboveTheViewport() =
+        assertScrolledFailure("send_failed", "$TARGET：投递未确认：发送连接中断")
+
+    @Test
+    fun interruptionIdentifiesTheTargetWithTheTitleAboveTheViewport() =
+        assertScrolledFailure("interrupted", "$TARGET：投递未确认：服务处理被中断")
+
+    private fun assertScrolledFailure(status: String, feedback: String) = withShortViewport(320) {
+        openTarget(errorCode = status, short = true, deliveryStatus = status)
+        val sheet = compose.onNode(inSheet and hasScrollAction())
+        val title = sheetText(TARGET)
+        val distance = with(compose.density) {
+            (title.getUnclippedBoundsInRoot().bottom - sheet.getUnclippedBoundsInRoot().top).toPx()
+        }
+        sheet.performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+            scroll(0f, distance + 4f)
+        }
+        assertTrue(title.getUnclippedBoundsInRoot().bottom <= sheet.getUnclippedBoundsInRoot().top)
+        val rename = sheetText("重命名设备")
+        assertTrue(rename.getUnclippedBoundsInRoot().top < sheet.getUnclippedBoundsInRoot().bottom)
+        sheetText(SEND).assertIsDisplayed().performClick()
+        awaitText(feedback)
+        captureSettledUiEvidence("245-review2-$status-title-clipped.png", sheetText(feedback))
+        assertSingleUpload(expectedReads = 1)
+    }
+
+    private fun assertClippedFeedback(status: String, feedback: String) = withShortViewport(245) {
         openTarget(errorCode = status, short = true, deliveryStatus = status)
         val sheet = compose.onNode(inSheet and hasScrollAction())
         val rename = sheetText("重命名设备")
         val send = sheetText(SEND).assertIsDisplayed()
         assertTrue(rename.getUnclippedBoundsInRoot().top > sheet.getUnclippedBoundsInRoot().bottom)
         send.performTouchInput { click(center) }
-        val feedback = "$TARGET：$message"
         awaitText(feedback)
         captureSettledUiEvidence("245-review-$status-short-zh-1.png", sheetText(feedback))
         assertSingleUpload(expectedReads = 1)
@@ -297,10 +327,14 @@ class RejectedTargetTestMessageTest {
             check(encoder.encodeToString(nonce) == item.nonce)
             check(encoder.encodeToString(ciphertext) == item.ciphertext)
             uploads.add(upload)
+            val error = if (status == "received") {
+                ""
+            } else {
+                """, "error":{"code":"$errorCode","detail":"Rejected"}"""
+            }
             """
             {"requestId":"request","messageId":"${upload.messageId}","results":[
-              {"index":0,"receiverId":"receiver-home","status":"$status",
-               "error":{"code":"$errorCode","detail":"Rejected"}}
+              {"index":0,"receiverId":"receiver-home","status":"$status"$error}
             ]}
             """.trimIndent()
         }

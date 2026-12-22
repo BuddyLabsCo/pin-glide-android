@@ -76,9 +76,14 @@ internal fun assertNoticeExpiresAtRecommendedTimeout(
     compose.setContent {
         LocalizedContent(AppLanguage.SimplifiedChinese) {
             PinGlideTheme {
-                AnchoredPairingTestAction(action, accessibility, true, 0f) { _, send, divider ->
+                AnchoredPairingTestAction(action, accessibility, true, 0f) {
+                        _,
+                        send,
+                        divider,
+                        sendAnchor
+                    ->
                     Column {
-                        Button(onClick = send) { Text(sendLabel) }
+                        Button(onClick = send, modifier = sendAnchor) { Text(sendLabel) }
                         HorizontalDivider(divider)
                     }
                 }

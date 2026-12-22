@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -149,6 +150,7 @@ internal fun TargetDetailsSheet(
     val colors = MaterialTheme.colorScheme
     val accessibility = LocalAccessibilityManager.current
     var headerBottom by remember(target.pairingId) { mutableFloatStateOf(0f) }
+    var headerTop by remember(target.pairingId) { mutableFloatStateOf(0f) }
     val confirmation = stringResource(R.string.home_renamed)
         .takeIf { action.result == PairingChange.Renamed }
     val sheetShadow = remember { TargetSheetShadow() }
@@ -188,12 +190,9 @@ internal fun TargetDetailsSheet(
             showingDetails,
             headerBottom,
             Modifier.onGloballyPositioned(sheetShadow::update),
-            recoveryNotice = recoveryNotice
-        ) {
-                testState,
-                sendTest,
-                anchor
-            ->
+            recoveryNotice = recoveryNotice,
+            headerTop = headerTop
+        ) { testState, sendTest, anchor, sendAnchor ->
             Column(contentModifier) {
                 val header = if (testState.outcome?.pairingRemoved == true) {
                     Modifier.zIndex(1f).offset { IntOffset(0, scroll.value) }
@@ -204,7 +203,10 @@ internal fun TargetDetailsSheet(
                 TargetDetailsHeader(
                     title,
                     subtitle,
-                    header.onGloballyPositioned { headerBottom = it.boundsInRoot().bottom }
+                    header.onGloballyPositioned {
+                        headerBottom = it.boundsInRoot().bottom
+                        headerTop = it.positionInRoot().y
+                    }
                         .padding(bottom = if (showingDetails) 14.dp else 18.dp),
                     confirmation.takeIf { showingDetails }
                 )
@@ -216,6 +218,7 @@ internal fun TargetDetailsSheet(
                         testState,
                         sendTest,
                         anchor,
+                        sendAnchor,
                         onSelect,
                         removalFocus,
                         renameSaved = action.result == PairingChange.Renamed,
@@ -352,6 +355,7 @@ private fun TargetDetailsActions(
     testState: TestMessageState,
     sendTest: () -> Unit,
     feedbackAnchor: Modifier,
+    sendAnchor: Modifier,
     onSelect: (Boolean) -> Unit,
     removalFocus: FocusRequester,
     renameSaved: Boolean,
@@ -389,7 +393,7 @@ private fun TargetDetailsActions(
         TargetDetailsRow(
             R.drawable.ic_send,
             testMessageButtonLabel(testState.pending),
-            Modifier.clickable(enabled = testEnabled, role = Role.Button, onClick = sendTest)
+            sendAnchor.clickable(enabled = testEnabled, role = Role.Button, onClick = sendTest)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             color = colors.onSurface.copy(alpha = testAlpha),
             iconTint = testIconTint

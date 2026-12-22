@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.ui.pairing
 
+import android.content.res.Resources
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
+import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
@@ -290,25 +292,32 @@ class PairingIdentityProgressTest {
 
     private fun assertSuccessNavigation(host: PairingHost) {
         successfulHandshakeEnabled = true
-        compose.withPairingSuccessNavigation(model, pairings, store, renewal, host, testMessages) {
-            verifyActivation()
-        }
+        compose.withPairingSuccessNavigation(
+            model,
+            pairings,
+            store,
+            renewal,
+            host,
+            testMessages,
+            recovery = loginLossFromSuccess != null,
+            ::verifyActivation
+        )
     }
 
-    private fun verifyActivation() {
+    private fun verifyActivation(resources: Resources) {
         assertTrue(generationStarted.await(5, TimeUnit.SECONDS))
         finishGeneration.countDown()
         compose.waitUntil(5_000) { completionRequested.isCompleted }
-        compose.assertConfirmationVisible()
+        compose.assertConfirmationVisible(resources)
         finishCompletion.complete(Unit)
         compose.waitUntil(5_000) { inventoryRequested.isCompleted }
-        compose.assertConfirmationVisible()
+        compose.assertConfirmationVisible(resources)
         finishInventory.complete(Unit)
         compose.waitUntil(5_000) { reconciliationRequested.isCompleted }
         val pending = runBlocking { reconciliationRequested.await() }
         assertTrue(pending.items.isEmpty())
         assertEquals(session.pairingId, pending.provisional.single().pairingId)
-        compose.assertConfirmationVisible()
+        compose.assertConfirmationVisible(resources)
         finishReconciliation.complete(Unit)
         compose.waitUntil(5_000) { reconciliationCommitted.isCompleted }
         val committed = runBlocking { reconciliationCommitted.await() }
@@ -320,8 +329,10 @@ class PairingIdentityProgressTest {
         assertTrue(committed.provisional.isEmpty())
         compose.waitUntil(5_000) { model.state.value.page == PairingEntryPage.Success }
         assertEquals(session.pairingId, model.state.value.activatedPairingId)
-        compose.onNodeWithText("配对完成").assertIsDisplayed()
-        compose.onNodeWithText("正在确认配对信息").assertDoesNotExist()
+        compose.onNodeWithText(resources.getString(R.string.pairing_success)).assertIsDisplayed()
+        compose.onNodeWithText(
+            resources.getString(R.string.pairing_progress_confirm)
+        ).assertDoesNotExist()
         val fromSuccess = loginLossFromSuccess
         if (fromSuccess != null) {
             compose.assertLoginLossNotice(
@@ -329,6 +340,7 @@ class PairingIdentityProgressTest {
                 model,
                 renewal,
                 testedPairings,
+                resources,
                 definitiveLoginLoss
             )
         } else {

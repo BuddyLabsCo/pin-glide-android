@@ -24,7 +24,6 @@ import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
-import com.buddylabs.pinglide.ui.components.detailsNoticeLabel
 import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import java.time.Instant
 import java.util.Locale
@@ -40,6 +39,13 @@ import org.junit.Rule
 import org.junit.Test
 
 class TargetTestMessageEvidenceTest {
+    private data class FeedbackCase(
+        val name: String,
+        val result: DeliveryResult,
+        val label: Int,
+        val inline: Boolean = false
+    )
+
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -106,47 +112,76 @@ class TargetTestMessageEvidenceTest {
         )
         val rename = compose.onNode(inSheet and hasText(resources.getString(R.string.home_rename)))
         val states = listOf(
-            Triple("received", DeliveryResult.Received, R.string.pairing_test_received),
-            Triple("offline", DeliveryResult.Offline, R.string.home_test_offline_notice),
-            Triple("rejected", DeliveryResult.InvalidPairing, R.string.home_test_pairing_removed),
-            Triple("send-failed", DeliveryResult.SendFailed, R.string.pairing_test_send_failed),
-            Triple("ack-timeout", DeliveryResult.AckTimeout, R.string.home_test_ack_timeout_notice),
-            Triple("interrupted", DeliveryResult.Interrupted, R.string.pairing_test_interrupted),
-            Triple(
+            FeedbackCase("received", DeliveryResult.Received, R.string.pairing_test_received),
+            FeedbackCase("offline", DeliveryResult.Offline, R.string.home_test_offline_notice),
+            FeedbackCase(
+                "rejected",
+                DeliveryResult.InvalidPairing,
+                R.string.home_test_pairing_removed
+            ),
+            FeedbackCase(
+                "send-failed",
+                DeliveryResult.SendFailed,
+                R.string.pairing_test_send_failed
+            ),
+            FeedbackCase(
+                "ack-timeout",
+                DeliveryResult.AckTimeout,
+                R.string.home_test_ack_timeout_notice
+            ),
+            FeedbackCase(
+                "interrupted",
+                DeliveryResult.Interrupted,
+                R.string.pairing_test_interrupted
+            ),
+            FeedbackCase(
                 "request-error",
                 DeliveryResult.RequestError,
                 R.string.pairing_test_request_error
             ),
-            Triple("uncertain", DeliveryResult.Uncertain, R.string.home_test_uncertain_notice),
-            Triple("no-target", DeliveryResult.NoKey, R.string.home_test_no_target_notice),
-            Triple(
+            FeedbackCase(
+                "uncertain",
+                DeliveryResult.Uncertain,
+                R.string.home_test_uncertain_notice
+            ),
+            FeedbackCase("no-target", DeliveryResult.NoKey, R.string.home_test_no_target_notice),
+            FeedbackCase(
                 "access-refreshed",
                 DeliveryResult.AccessRefreshed,
                 R.string.pairing_test_access_refreshed
             ),
-            Triple("generic-rejected", DeliveryResult.Rejected, R.string.pairing_test_rejected),
-            Triple(
+            FeedbackCase(
+                "generic-rejected",
+                DeliveryResult.Rejected,
+                R.string.pairing_test_rejected,
+                inline = true
+            ),
+            FeedbackCase(
                 "invalid-pairing",
                 DeliveryResult.InvalidPairing,
-                R.string.pairing_test_invalid_pairing
+                R.string.pairing_test_invalid_pairing,
+                inline = true
             ),
-            Triple(
+            FeedbackCase(
                 "invalid-payload",
                 DeliveryResult.InvalidPayload,
-                R.string.pairing_test_invalid_payload
+                R.string.pairing_test_invalid_payload,
+                inline = true
             ),
-            Triple(
+            FeedbackCase(
                 "unsupported-encryption",
                 DeliveryResult.UnsupportedEncryption,
-                R.string.pairing_test_unsupported_encryption
+                R.string.pairing_test_unsupported_encryption,
+                inline = true
             ),
-            Triple(
+            FeedbackCase(
                 "duplicate-target",
                 DeliveryResult.DuplicateTarget,
-                R.string.pairing_test_duplicate_target
+                R.string.pairing_test_duplicate_target,
+                inline = true
             )
         )
-        states.forEachIndexed { index, (name, result, label) ->
+        states.forEachIndexed { index, (name, result, label, inline) ->
             compose.runOnIdle { response = CompletableDeferred() }
             send.performScrollTo().assertIsDisplayed().assertIsEnabled()
             rename.performScrollTo()
@@ -158,7 +193,6 @@ class TargetTestMessageEvidenceTest {
             if (index == 0) captureSettledUiEvidence("245-pending-$suffix.png", sending)
             val outcome = TestMessageOutcome(target, result, pairingRemoved = name == "rejected")
             compose.runOnIdle { response.complete(outcome) }
-            val inline = outcome.detailsNoticeLabel == null
             val message = if (inline) {
                 resources.getString(
                     R.string.pairing_test_target_result,

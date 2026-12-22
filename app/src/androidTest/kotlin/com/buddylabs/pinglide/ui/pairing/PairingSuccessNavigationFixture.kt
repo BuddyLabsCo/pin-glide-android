@@ -1,6 +1,8 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import android.Manifest
+import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +14,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -20,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
+import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.data.service.MessageDeliveryService
 import com.buddylabs.pinglide.domain.forwarding.DeliveryAttempt
@@ -47,6 +52,7 @@ import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.home.HomePairingStore
 import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
+import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
@@ -86,9 +92,18 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
     renewal: CredentialRenewal,
     host: PairingHost,
     testMessages: PairingTestMessage,
-    verifyActivation: () -> Unit
+    recovery: Boolean,
+    verifyActivation: (Resources) -> Unit
 ) {
     val onboarding = host == PairingHost.Onboarding
+    val recoveryEnglish = recovery &&
+        InstrumentationRegistry.getArguments().getString("recoveryLanguage") == "en"
+    val language = if (recoveryEnglish) AppLanguage.English else AppLanguage.SimplifiedChinese
+    val resources = activity.createConfigurationContext(
+        Configuration(activity.resources.configuration).apply {
+            setLocale(if (recoveryEnglish) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE)
+        }
+    ).resources
     val progress = SuccessSetupProgress(completed = !onboarding)
     val home = HomeViewModel(
         pairings,
@@ -117,7 +132,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
     try {
         setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                LocalizedContent(AppLanguage.SimplifiedChinese) {
+                LocalizedContent(language) {
                     PinGlideTheme {
                         AcceptedNavigation(
                             progress, true, { true }, LoginState.FirstDevice, home, model,
@@ -135,15 +150,23 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
             home.state.value.authorization == AuthorizationState.Ready &&
                 home.state.value.listed && !home.state.value.refreshing
         }
-        onNodeWithText(if (onboarding) "扫描二维码" else "添加第一台设备").performClick()
+        onNodeWithText(
+            resources.getString(
+                if (onboarding) R.string.pairing_scan_title else R.string.home_add_first
+            )
+        ).performClick()
         waitUntil(5_000) { model.state.value.page == PairingEntryPage.Scanner }
         runOnIdle { model.scan("session", "My device") }
         waitUntil(5_000) { model.state.value.page == PairingEntryPage.Consent }
         assertEquals(host, model.state.value.host)
-        onNodeWithText(if (onboarding) "确认并建立密钥" else "确认添加设备").performClick()
-        onNodeWithText("正在生成设备身份").assertIsDisplayed()
-        verifyActivation()
-        onNodeWithText("我的设备").assertIsDisplayed()
+        onNodeWithText(
+            resources.getString(
+                if (onboarding) R.string.pairing_confirm_first else R.string.pairing_confirm
+            )
+        ).performClick()
+        onNodeWithText(resources.getString(R.string.pairing_progress_identity)).assertIsDisplayed()
+        verifyActivation(resources)
+        onNodeWithText(resources.getString(R.string.home_devices)).assertIsDisplayed()
         onNodeWithText("My device").assertIsDisplayed()
         assertTrue(progress.state.completed)
         assertEquals(PairingEntryPage.Idle, model.state.value.page)
@@ -181,13 +204,13 @@ internal fun ComposeContentTestRule.assertExpiredResult() {
     onNodeWithText("Pair later").assertIsDisplayed()
 }
 
-internal fun ComposeContentTestRule.assertConfirmationVisible() {
-    onNodeWithText("正在确认配对信息").assertIsDisplayed()
-    onNodeWithText("正在打开配对通道").assertDoesNotExist()
-    onNodeWithText("正在生成设备身份").assertDoesNotExist()
-    onNodeWithText("正在交换加密密钥").assertDoesNotExist()
-    onNodeWithText("配对完成").assertDoesNotExist()
-    onNodeWithText("保持接收端上的鹊信窗口打开。完成后会自动进入配对完成页面。").assertIsDisplayed()
+internal fun ComposeContentTestRule.assertConfirmationVisible(resources: Resources) {
+    onNodeWithText(resources.getString(R.string.pairing_progress_confirm)).assertIsDisplayed()
+    onNodeWithText(resources.getString(R.string.pairing_progress_opening)).assertDoesNotExist()
+    onNodeWithText(resources.getString(R.string.pairing_progress_identity)).assertDoesNotExist()
+    onNodeWithText(resources.getString(R.string.pairing_progress_key)).assertDoesNotExist()
+    onNodeWithText(resources.getString(R.string.pairing_success)).assertDoesNotExist()
+    onNodeWithText(resources.getString(R.string.pairing_progress_instruction)).assertIsDisplayed()
     assertAccessiblePairingProgress()
 }
 
@@ -252,30 +275,44 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.assertLoginLossNotice(
     model: PairingEntryViewModel,
     renewal: CredentialRenewal,
     testedPairings: ConcurrentLinkedQueue<String>,
+    resources: Resources,
     definitive: Boolean = false
 ) {
     if (!fromSuccess) {
-        onNodeWithText("进入首页").performClick()
+        onNodeWithText(resources.getString(R.string.pairing_home)).performClick()
         onNodeWithText("My device").performClick()
     }
-    onNodeWithText("发送测试消息").performClick()
+    onNodeWithText(resources.getString(R.string.pairing_test_send)).performClick()
     waitUntil(5_000) {
         renewal.state.value == AuthorizationState.LoginRequired &&
             model.state.value.page == PairingEntryPage.Idle
     }
-    onNodeWithText("重新登录").assertIsDisplayed()
-    onNodeWithText("发送测试消息").assertDoesNotExist()
-    val message = if (definitive) "测试消息未发送：登录已失效，请重新登录" else "投递未确认：无法获取投递结果"
+    onNode(
+        hasText(resources.getString(R.string.home_login_action)) and hasClickAction()
+    ).assertIsDisplayed().assertIsEnabled()
+    onNodeWithText(resources.getString(R.string.pairing_test_send)).assertDoesNotExist()
+    val message = resources.getString(
+        if (definitive) R.string.home_test_login_notice else R.string.home_test_uncertain_notice
+    )
     waitUntil(5_000) { onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
     onAllNodesWithText(message).assertCountEquals(1)
     val notice = onNode(
         hasText(message) and
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
     ).assertIsDisplayed()
-    val filename = if (definitive) {
-        "245-review-pairing-auth-expired-zh-1.png"
+    val config = resources.configuration
+    val theme = if (config.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+        Configuration.UI_MODE_NIGHT_YES
+    ) {
+        "dark"
     } else {
-        "245-review-auth-uncertain-${if (fromSuccess) "pairing" else "home"}.png"
+        "light"
+    }
+    val suffix = "$theme-${config.locales[0].language}-${config.fontScale}"
+    val filename = if (definitive) {
+        "245-review2-pairing-auth-expired-$suffix.png"
+    } else {
+        "245-review2-auth-uncertain-${if (fromSuccess) "pairing" else "home"}-$suffix.png"
     }
     com.buddylabs.pinglide.ui.components.captureSettledUiEvidence(filename, notice)
     assertEquals(List(if (definitive) 1 else 2) { "pairing" }, testedPairings.toList())

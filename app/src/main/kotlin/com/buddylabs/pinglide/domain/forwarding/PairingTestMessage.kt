@@ -365,7 +365,13 @@ class PairingTestMessage(
         } catch (_: AccessExpiredException) {
             DeliveryOutcome(DeliveryResult.LoginRequired)
         }
-        return if (current(initial, target, session)) result else null
+        val selected = try {
+            current(initial, target, session)
+        } catch (failure: IdentityStorageException) {
+            if (result?.accessFailure == null) throw failure
+            false
+        }
+        return result.takeIf { selected || it?.accessFailure != null }
     }
 
     private suspend fun current(

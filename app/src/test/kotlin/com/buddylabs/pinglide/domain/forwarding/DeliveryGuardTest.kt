@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.domain.forwarding
 
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentityStorageException
 import com.buddylabs.pinglide.domain.identity.LoginAttempt
@@ -42,6 +43,26 @@ class DeliveryGuardTest {
             )
         }
         assertEquals(DeliveryResult.Uncertain, sender.send("pairing-0")?.feedbackResult)
+        assertEquals(1, submissions)
+    }
+
+    @Test
+    fun failedFinalPairingReadAfterCredentialRejectionStillRequiresLogin() = runTest {
+        val fixture = Fixture(this)
+        var submissions = 0
+        val sender = fixture.testMessage { _, _, _, canSubmit ->
+            assertTrue(canSubmit())
+            submissions++
+            fixture.store.beforePairingRead = {
+                fixture.store.beforePairingRead = {}
+                throw IdentityStorageException()
+            }
+            DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
+        }
+        assertEquals(DeliveryResult.LoginRequired, sender.send("pairing-0")?.feedbackResult)
+        assertEquals(RefreshState.LoginRequired, fixture.store.read().refreshState)
+        assertEquals(AuthorizationState.LoginRequired, fixture.renewal.state.value)
+        assertEquals("pairing-0", sender.loginLossNotice.value?.pairingId)
         assertEquals(1, submissions)
     }
 

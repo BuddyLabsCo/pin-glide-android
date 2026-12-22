@@ -154,16 +154,19 @@ internal fun AnchoredPairingTestAction(
     headerBottom: Float,
     modifier: Modifier = Modifier,
     recoveryNotice: TestMessageOutcome? = null,
+    headerTop: Float = Float.POSITIVE_INFINITY,
     content: @Composable (
         state: TestMessageState,
         send: () -> Unit,
-        feedbackAnchor: Modifier
+        feedbackAnchor: Modifier,
+        sendAnchor: Modifier
     ) -> Unit
 ) {
     val actionState by action.state.collectAsState()
     val state = recoveryNotice?.let { TestMessageState(outcome = it) } ?: actionState
     var dividerTop by remember { mutableFloatStateOf(0f) }
     var dividerVisible by remember { mutableStateOf(false) }
+    var sendVisible by remember { mutableStateOf(false) }
     var viewportTop by remember { mutableFloatStateOf(0f) }
     Box(modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y }) {
         content(
@@ -179,13 +182,16 @@ internal fun AnchoredPairingTestAction(
             Modifier.onGloballyPositioned {
                 dividerTop = it.positionInRoot().y
                 dividerVisible = it.boundsInRoot().height > 0f
-            }
+            },
+            Modifier.onGloballyPositioned { sendVisible = it.boundsInRoot().height > 0f }
         )
         AnchoredTestFeedback(
             state.outcome.takeIf { active },
             dividerTop - viewportTop,
             dividerVisible,
-            headerBottom - viewportTop
+            headerBottom - viewportTop,
+            sendVisible || dividerVisible,
+            dividerVisible && headerTop >= viewportTop
         )
     }
 }
@@ -195,7 +201,9 @@ private fun BoxScope.AnchoredTestFeedback(
     notice: TestMessageOutcome?,
     anchor: Float,
     dividerVisible: Boolean,
-    headerBottom: Float
+    headerBottom: Float,
+    sendOrDividerVisible: Boolean,
+    titleAndDividerVisible: Boolean
 ) {
     val label = notice?.detailsNoticeLabel
     val message = label?.let { stringResource(it) }.orEmpty()
@@ -219,10 +227,10 @@ private fun BoxScope.AnchoredTestFeedback(
         message
     }
     PairingTestStatus(status, Modifier.align(Alignment.Center))
-    if (label == null || (!dividerVisible && result == DeliveryResult.Received)) return
+    if (label == null || (!sendOrDividerVisible && result == DeliveryResult.Received)) return
     val fallback = !dividerVisible && fallbackEligible
     PairingTestNotice(
-        message = if (fallback) status else message,
+        message = if (!titleAndDividerVisible && fallbackEligible) status else message,
         anchor = anchor.takeIf { dividerVisible || alignBottom },
         headerBottom = if (removed || fallback) headerBottom else 0f,
         alignBottom = alignBottom,
