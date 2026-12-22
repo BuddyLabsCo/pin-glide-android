@@ -1,0 +1,233 @@
+package com.buddylabs.pinglide.smoke
+
+import com.buddylabs.pinglide.data.service.decodeSessionEvent
+import com.buddylabs.pinglide.data.service.identityCalls
+import com.buddylabs.pinglide.data.service.serviceHttpClient
+import com.buddylabs.pinglide.data.service.sessionView
+import com.buddylabs.pinglide.domain.pairing.PairingEntry
+import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
+import com.buddylabs.pinglide.domain.pairing.PairingHost
+import com.buddylabs.pinglide.domain.pairing.PairingSession
+import com.buddylabs.pinglide.generated.http.api.PairingApi
+import com.buddylabs.pinglide.generated.http.infrastructure.ApiResponse
+import com.buddylabs.pinglide.generated.http.infrastructure.Success
+import com.buddylabs.pinglide.generated.http.model.CompleteRequest
+import com.buddylabs.pinglide.generated.http.model.CreateRequest
+import com.buddylabs.pinglide.generated.http.model.CreatedSession
+import com.buddylabs.pinglide.generated.http.model.PairingSessionView
+import com.buddylabs.pinglide.generated.http.model.RedeemRequest
+import com.buddylabs.pinglide.generated.wss.CredentialReady
+import com.buddylabs.pinglide.generated.wss.PairingRelayOut
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+
+/** One test run's Receiver. Retain this handle for owner-authorized teardown, even on failure. */
+internal class DisposableReceiver private constructor(
+    private val baseUrl: String,
+    private val client: OkHttpClient,
+    created: CreatedSession
+) : AutoCloseable {
+    val receiverId = created.session.receiverId
+    val sessionId = created.session.sessionId
+    private val expiresAt = Instant.parse(created.session.expiresAt)
+    var pairingToken: String? = created.pairingToken
+        private set
+    private val exchange = ReceiverKeyExchange(sessionId, receiverId)
+    private var started = false
+    var senderId: String? = null
+        private set
+    var pairingId: String? = null
+        private set
+    var receiverToken: String? = null
+        private set
+
+    /** Called with a logged-in Sender's real PairingEntry on its owning coroutine context. */
+    suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) {
+        check(!started && pairingToken != null) { "Receiver session already used or closed" }
+        started = true
+        val token = checkNotNull(pairingToken)
+        safeReceiverOperation("Pairing") {
+            withTimeout(120_000) {
+                ReceiverRelay(baseUrl, client, token, sessionId).use { relay ->
+                    // Relay traffic is live-only. Subscribe before the Sender can send its init.
+                    val initial = checkNotNull(decodeSessionEvent(relay.receive(), sessionId))
+                    observe(initial)
+                    check(initial.state == "awaiting_authorization")
+                    entry.start(host)
+                    entry.scan(exchange.qrPayload(), alias)
+                    requirePage(entry, PairingEntryPage.Consent)
+                    check(entry.state.value.problem == null && entry.state.value.aliasError == null)
+                    coroutineScope {
+                        val receiver = async { finishPairing(relay, token) }
+                        entry.confirm()
+                        requirePage(entry, PairingEntryPage.Success)
+                        receiver.await()
+                    }
+                    check(entry.state.value.activatedPairingId == pairingId)
+                }
+            }
+        }
+    }
+
+    private suspend fun finishPairing(relay: ReceiverRelay, token: String) {
+        val init = nextSenderRelay(relay)
+        val reply = try {
+            exchange.acceptInit(init)
+        } finally {
+            init.fill(0)
+        }
+        try {
+            relay.send(reply)
+        } finally {
+            reply.fill(0)
+        }
+        val confirmation = nextSenderRelay(relay)
+        try {
+            exchange.acceptConfirmation(confirmation)
+        } finally {
+            confirmation.fill(0)
+        }
+        check(exchange.confirmed)
+        val api = PairingApi(baseUrl, identityCalls(client)).apply {
+            accessTokenProvider = { token }
+        }
+        val report = api.postPairingSessionCompleteWithHttpInfo(
+            sessionId,
+            CompleteRequest(CompleteRequest.KeyConfirmation.confirmed)
+        ).requireSuccess(200)
+        val completed = sessionView(
+            report.sessionId, report.receiverId, report.senderId, report.pairingId,
+            report.mode.value, report.state.value, report.expiresAt,
+            report.senderConfirmed, report.receiverConfirmed
+        )
+        observe(completed)
+        check(completed.receiverConfirmed)
+        if (!active(completed)) awaitActivation(relay)
+        val issued = api.postPairingSessionReceiverTokenWithHttpInfo(
+            sessionId,
+            RedeemRequest(0, UUID.randomUUID().toString())
+        ).requireSuccess(200)
+        check(issued.receiverId == receiverId && issued.receiverToken.isNotBlank())
+        receiverToken = issued.receiverToken
+        pairingToken = null
+    }
+
+    private suspend fun nextSenderRelay(relay: ReceiverRelay): ByteArray {
+        while (true) {
+            val text = relay.receive()
+            if (messageType(text) == "pairing_relay") {
+                val frame = Json.decodeFromString<PairingRelayOut>(text)
+                check(frame.version == 2L && frame.side == "sender" && frame.sessionId == sessionId)
+                check(pairingId != null && senderId != null)
+                return Base64.getDecoder().decode(frame.payload).also {
+                    check(
+                        it.size <= 8192 && Base64.getEncoder().encodeToString(it) == frame.payload
+                    )
+                }
+            }
+            val state = checkNotNull(decodeSessionEvent(text, sessionId))
+            observe(state)
+            check(state.state == "awaiting_confirmation")
+        }
+    }
+
+    private suspend fun awaitActivation(relay: ReceiverRelay) {
+        while (true) {
+            val text = relay.receive()
+            if (messageType(text) == "credential_ready") {
+                // The contract emits this event only after both authenticated reports activate.
+                val ready = Json.decodeFromString<CredentialReady>(text)
+                check(
+                    ready.version == 2L && ready.sessionId == sessionId &&
+                        ready.receiverId == receiverId
+                )
+                check(Instant.parse(ready.expiresAt) == expiresAt)
+                return
+            }
+            val state = checkNotNull(decodeSessionEvent(text, sessionId))
+            observe(state)
+            if (active(state)) return
+            check(state.state == "awaiting_confirmation")
+        }
+    }
+
+    private fun observe(session: PairingSession) {
+        check(session.sessionId == sessionId && session.receiverId == receiverId)
+        check(session.mode == "new_receiver" && session.expiresAt == expiresAt)
+        check(pairingId == null || pairingId == session.pairingId)
+        check(senderId == null || senderId == session.senderId)
+        pairingId = session.pairingId
+        senderId = session.senderId
+    }
+
+    private fun active(session: PairingSession) =
+        session.state == "credential_ready" && session.senderConfirmed && session.receiverConfirmed
+
+    override fun close() {
+        exchange.close()
+        receiverToken = null
+        pairingToken = null
+    }
+
+    companion object {
+        suspend fun provision(
+            baseUrl: String,
+            client: OkHttpClient = serviceHttpClient(debug = false)
+        ): DisposableReceiver = safeReceiverOperation("provisioning") {
+            val created = PairingApi(baseUrl, identityCalls(client))
+                .postPairingSessionsWithHttpInfo(CreateRequest(CreateRequest.Mode.new_receiver))
+                .requireSuccess(201)
+            check(created.session.mode == PairingSessionView.Mode.new_receiver)
+            check(created.session.state.value == "awaiting_authorization")
+            check(created.session.senderId == null && created.session.pairingId == null)
+            check(!created.session.senderConfirmed && !created.session.receiverConfirmed)
+            check(created.pairingToken.isNotBlank())
+            DisposableReceiver(baseUrl, client, created)
+        }
+    }
+}
+
+private fun messageType(text: String) = Json.parseToJsonElement(text).jsonObject
+    .getValue("type").jsonPrimitive.content
+
+private class ReceiverFixtureFailure(message: String) : IllegalStateException(message)
+
+private fun requirePage(entry: PairingEntry, page: PairingEntryPage) {
+    val state = entry.state.value
+    if (state.page != page || state.problem != null) {
+        throw ReceiverFixtureFailure(
+            "Sender Pairing expected $page, got ${state.page} (${state.problem})"
+        )
+    }
+}
+
+private fun <T> ApiResponse<T?>.requireSuccess(status: Int): T {
+    check(this is Success && statusCode == status) { "Receiver HTTP operation failed" }
+    return checkNotNull(data)
+}
+
+// Preserve the failure type and stack without secret-bearing messages.
+@Suppress("SwallowedException")
+private suspend fun <T> safeReceiverOperation(operation: String, block: suspend () -> T): T = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: ReceiverFixtureFailure) {
+    throw failure
+} catch (failure: Exception) {
+    // Serialization errors can contain the original secret-bearing response.
+    throw IllegalStateException(
+        "Receiver $operation failed (${failure.javaClass.simpleName})"
+    ).apply {
+        stackTrace = failure.stackTrace
+    }
+}
