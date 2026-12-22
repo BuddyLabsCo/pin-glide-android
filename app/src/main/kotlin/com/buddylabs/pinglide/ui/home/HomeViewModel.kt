@@ -58,7 +58,13 @@ class HomeViewModel(
                 val selected = current.targets.find { it.pairingId == target }
                 if (origin != null && (
                         origin.owner != current.owner ||
-                            origin.generation != current.generation ||
+                            (
+                                origin.generation != current.generation && current.authorization !in
+                                    setOf(
+                                        AuthorizationState.LoginRequired,
+                                        AuthorizationState.RecoveryRequired
+                                    )
+                                ) ||
                             selected?.keyUsable != true || selected.alias != original?.alias
                         )
                 ) {
@@ -109,6 +115,7 @@ class HomeViewModel(
     fun dismissLoginNotice() = restoration.dismissNotice()
 
     override fun onCleared() {
+        testMessage.leave()
         restoration.cancel()
     }
 
@@ -162,11 +169,18 @@ class HomeViewModel(
 
     fun showTestTarget(pairingId: String?) {
         val current = state.value
-        if (testOrigin?.owner != current.owner || testOrigin?.generation != current.generation) {
+        if (pairingId == null ||
+            testOrigin?.owner != current.owner || testOrigin?.generation != current.generation
+        ) {
             testMessage.leave()
         }
         testOrigin = current.takeIf { pairingId != null }
         testMessage.enter(pairingId)
+    }
+
+    fun hideTestForLoginLoss() {
+        testOrigin = null
+        testMessage.leaveForLoginLoss()
     }
 
     fun rename(expected: HomeState, pairingId: String, alias: String) {

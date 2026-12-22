@@ -3,6 +3,7 @@ package com.buddylabs.pinglide.ui.components
 import android.view.View
 import android.widget.TextView
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -152,26 +153,15 @@ internal fun AnchoredPairingTestAction(
     active: Boolean,
     headerBottom: Float,
     modifier: Modifier = Modifier,
+    recoveryNotice: TestMessageOutcome? = null,
     content: @Composable (
         state: TestMessageState,
         send: () -> Unit,
         feedbackAnchor: Modifier
     ) -> Unit
 ) {
-    val state by action.state.collectAsState()
-    val notice = state.outcome?.takeIf { active }
-    val label = notice?.detailsNoticeLabel
-    val removed = notice?.pairingRemoved == true
-    val alignNoticeBottom = notice?.feedbackResult == DeliveryResult.Offline ||
-        notice?.feedbackResult == DeliveryResult.AckTimeout
-    val uncertain = notice?.feedbackResult == DeliveryResult.Uncertain
-    val message = if (label == null) "" else stringResource(label)
-    val status = if (removed) {
-        val alias = notice.targetAlias.ifBlank { stringResource(R.string.home_target_device) }
-        stringResource(R.string.pairing_test_target_result, alias, message)
-    } else {
-        message
-    }
+    val actionState by action.state.collectAsState()
+    val state = recoveryNotice?.let { TestMessageState(outcome = it) } ?: actionState
     var dividerTop by remember { mutableFloatStateOf(0f) }
     var dividerVisible by remember { mutableStateOf(false) }
     var viewportTop by remember { mutableFloatStateOf(0f) }
@@ -191,21 +181,54 @@ internal fun AnchoredPairingTestAction(
                 dividerVisible = it.boundsInRoot().height > 0f
             }
         )
-        PairingTestStatus(
-            message = status,
-            modifier = Modifier.align(Alignment.Center)
+        AnchoredTestFeedback(
+            state.outcome.takeIf { active },
+            dividerTop - viewportTop,
+            dividerVisible,
+            headerBottom - viewportTop
         )
-        if (label != null && (dividerVisible || removed || alignNoticeBottom || uncertain)) {
-            PairingTestNotice(
-                message = message,
-                anchor = (dividerTop - viewportTop).takeIf { dividerVisible || alignNoticeBottom },
-                headerBottom = if (removed) headerBottom - viewportTop else 0f,
-                alignBottom = alignNoticeBottom,
-                bottomOffset = 164.dp.takeIf { uncertain },
-                modifier = Modifier.matchParentSize()
-            )
-        }
     }
+}
+
+@Composable
+private fun BoxScope.AnchoredTestFeedback(
+    notice: TestMessageOutcome?,
+    anchor: Float,
+    dividerVisible: Boolean,
+    headerBottom: Float
+) {
+    val label = notice?.detailsNoticeLabel
+    val message = label?.let { stringResource(it) }.orEmpty()
+    val result = notice?.feedbackResult
+    val removed = notice?.pairingRemoved == true
+    val alignBottom = result in setOf(DeliveryResult.Offline, DeliveryResult.AckTimeout)
+    val fallbackEligible = result in setOf(
+        DeliveryResult.SendFailed,
+        DeliveryResult.Interrupted,
+        DeliveryResult.RequestError,
+        DeliveryResult.NoKey,
+        DeliveryResult.LoginRequired,
+        DeliveryResult.AccessRefreshed
+    )
+    val status = if (label != null && (removed || fallbackEligible)) {
+        val alias = checkNotNull(notice).targetAlias.ifBlank {
+            stringResource(R.string.home_target_device)
+        }
+        stringResource(R.string.pairing_test_target_result, alias, message)
+    } else {
+        message
+    }
+    PairingTestStatus(status, Modifier.align(Alignment.Center))
+    if (label == null || (!dividerVisible && result == DeliveryResult.Received)) return
+    val fallback = !dividerVisible && fallbackEligible
+    PairingTestNotice(
+        message = if (fallback) status else message,
+        anchor = anchor.takeIf { dividerVisible || alignBottom },
+        headerBottom = if (removed || fallback) headerBottom else 0f,
+        alignBottom = alignBottom,
+        bottomOffset = 164.dp.takeIf { result == DeliveryResult.Uncertain },
+        modifier = Modifier.matchParentSize()
+    )
 }
 
 @Composable

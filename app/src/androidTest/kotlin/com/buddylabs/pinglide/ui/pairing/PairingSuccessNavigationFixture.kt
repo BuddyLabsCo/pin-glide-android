@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -32,6 +34,7 @@ import com.buddylabs.pinglide.domain.identity.SenderRestoration
 import com.buddylabs.pinglide.domain.pairing.HomeState
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
+import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import com.buddylabs.pinglide.domain.pairing.PairingHost
 import com.buddylabs.pinglide.domain.pairing.PairingService
 import com.buddylabs.pinglide.domain.pairing.PairingStore
@@ -214,7 +217,8 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.startPairing(
 internal fun pairingTestMessageWithLoginLoss(
     store: PairingStore,
     renewal: CredentialRenewal,
-    testedPairings: ConcurrentLinkedQueue<String>
+    testedPairings: ConcurrentLinkedQueue<String>,
+    recoverFirst: Boolean = true
 ): PairingTestMessage {
     val client = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
@@ -222,9 +226,9 @@ internal fun pairingTestMessageWithLoginLoss(
         val json = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
         val upload = Json.decodeFromString<UploadRequest>(json)
         testedPairings.add(upload.items.single().pairingId)
-        val (status, code) = when (testedPairings.size) {
-            1 -> 503 to "delivery_status_unavailable"
-            2 -> 401 to "credential_invalid"
+        val (status, code) = when {
+            recoverFirst && testedPairings.size == 1 -> 503 to "delivery_status_unavailable"
+            testedPairings.size == if (recoverFirst) 2 else 1 -> 401 to "credential_invalid"
             else -> error("Unexpected upload replay")
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -247,7 +251,8 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.assertLoginLossNotice(
     fromSuccess: Boolean,
     model: PairingEntryViewModel,
     renewal: CredentialRenewal,
-    testedPairings: ConcurrentLinkedQueue<String>
+    testedPairings: ConcurrentLinkedQueue<String>,
+    definitive: Boolean = false
 ) {
     if (!fromSuccess) {
         onNodeWithText("进入首页").performClick()
@@ -260,10 +265,40 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.assertLoginLossNotice(
     }
     onNodeWithText("重新登录").assertIsDisplayed()
     onNodeWithText("发送测试消息").assertDoesNotExist()
-    waitUntil(5_000) {
-        onAllNodesWithText("投递未确认：无法获取投递结果").fetchSemanticsNodes().isNotEmpty()
+    val message = if (definitive) "测试消息未发送：登录已失效，请重新登录" else "投递未确认：无法获取投递结果"
+    waitUntil(5_000) { onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
+    onAllNodesWithText(message).assertCountEquals(1)
+    val notice = onNode(
+        hasText(message) and
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    ).assertIsDisplayed()
+    val filename = if (definitive) {
+        "245-review-pairing-auth-expired-zh-1.png"
+    } else {
+        "245-review-auth-uncertain-${if (fromSuccess) "pairing" else "home"}.png"
     }
-    onAllNodesWithText("投递未确认：无法获取投递结果").assertCountEquals(1)
-    onNodeWithText("投递未确认：无法获取投递结果").assertIsDisplayed()
-    assertEquals(listOf("pairing", "pairing"), testedPairings.toList())
+    com.buddylabs.pinglide.ui.components.captureSettledUiEvidence(filename, notice)
+    assertEquals(List(if (definitive) 1 else 2) { "pairing" }, testedPairings.toList())
+}
+
+internal fun AndroidComposeTestRule<*, ComponentActivity>.renderPairing(
+    model: PairingEntryViewModel,
+    language: AppLanguage,
+    onLeave: () -> Unit = {}
+) {
+    runOnUiThread { activity.enableEdgeToEdge() }
+    setContent {
+        val state by model.state.collectAsState()
+        LocalizedContent(language) {
+            PinGlideTheme {
+                if (state.page == PairingEntryPage.Consent ||
+                    state.page == PairingEntryPage.Progress ||
+                    state.page == PairingEntryPage.Success ||
+                    state.problem == PairingEntryProblem.Closed
+                ) {
+                    PairingScreen(state, model, onLeave)
+                }
+            }
+        }
+    }
 }

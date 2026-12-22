@@ -22,6 +22,7 @@ internal class MessageStore(identity: SenderIdentity) :
     @Volatile
     private var authority = IdentitySnapshot(1, identity)
     var beforePairingRead: suspend () -> Unit = {}
+    var beforeRenewalUpdate: suspend () -> Unit = {}
 
     @Volatile
     var items = List(2) { index ->
@@ -60,7 +61,10 @@ internal class MessageStore(identity: SenderIdentity) :
         expected: IdentitySnapshot,
         replacement: IdentitySnapshot,
         attempt: LoginAttempt
-    ): Boolean = authority === expected && attempt.commit { authority = replacement }
+    ): Boolean {
+        beforeRenewalUpdate()
+        return authority === expected && attempt.commit { authority = replacement }
+    }
 
     override suspend fun reserveEncryption(expected: PairingSnapshot, pairingId: String): Boolean {
         check(authority === expected.authority)

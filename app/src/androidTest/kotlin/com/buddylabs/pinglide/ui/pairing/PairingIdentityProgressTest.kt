@@ -1,9 +1,6 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
-import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.pairing.OwnPairings
 import com.buddylabs.pinglide.domain.pairing.PairingActivation
@@ -35,7 +31,6 @@ import com.buddylabs.pinglide.domain.pairing.PairingStore
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.settings.AppLanguage
-import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.home.HomePairingStore
 import java.time.Instant
@@ -71,13 +66,12 @@ class PairingIdentityProgressTest {
     private val cancelledSessions = ConcurrentLinkedQueue<String>()
     private val testedPairings = ConcurrentLinkedQueue<String>()
     private var loginLossFromSuccess: Boolean? = null
+    private var definitiveLoginLoss = false
     private val testMessages by lazy {
-        if (loginLossFromSuccess ==
-            null
-        ) {
+        if (loginLossFromSuccess == null) {
             pairingTestMessageWithSimulatedReceipt(store, renewal, testedPairings)
         } else {
-            pairingTestMessageWithLoginLoss(store, renewal, testedPairings)
+            pairingTestMessageWithLoginLoss(store, renewal, testedPairings, !definitiveLoginLoss)
         }
     }
     private var expireDuringActivation = false
@@ -287,6 +281,13 @@ class PairingIdentityProgressTest {
         assertSuccessNavigation(PairingHost.Home)
     }
 
+    @Test
+    fun definitiveLoginLossFromPairingSuccessShowsLoginExpiredNotice() {
+        loginLossFromSuccess = true
+        definitiveLoginLoss = true
+        assertSuccessNavigation(PairingHost.Onboarding)
+    }
+
     private fun assertSuccessNavigation(host: PairingHost) {
         successfulHandshakeEnabled = true
         compose.withPairingSuccessNavigation(model, pairings, store, renewal, host, testMessages) {
@@ -299,18 +300,15 @@ class PairingIdentityProgressTest {
         finishGeneration.countDown()
         compose.waitUntil(5_000) { completionRequested.isCompleted }
         compose.assertConfirmationVisible()
-
         finishCompletion.complete(Unit)
         compose.waitUntil(5_000) { inventoryRequested.isCompleted }
         compose.assertConfirmationVisible()
-
         finishInventory.complete(Unit)
         compose.waitUntil(5_000) { reconciliationRequested.isCompleted }
         val pending = runBlocking { reconciliationRequested.await() }
         assertTrue(pending.items.isEmpty())
         assertEquals(session.pairingId, pending.provisional.single().pairingId)
         compose.assertConfirmationVisible()
-
         finishReconciliation.complete(Unit)
         compose.waitUntil(5_000) { reconciliationCommitted.isCompleted }
         val committed = runBlocking { reconciliationCommitted.await() }
@@ -326,7 +324,13 @@ class PairingIdentityProgressTest {
         compose.onNodeWithText("正在确认配对信息").assertDoesNotExist()
         val fromSuccess = loginLossFromSuccess
         if (fromSuccess != null) {
-            compose.assertLoginLossNotice(fromSuccess, model, renewal, testedPairings)
+            compose.assertLoginLossNotice(
+                fromSuccess,
+                model,
+                renewal,
+                testedPairings,
+                definitiveLoginLoss
+            )
         } else {
             compose.sendTestMessageAndAssertPairingSuccess(pairing, model, store, testedPairings)
             compose.onNodeWithText("进入首页").performClick()
@@ -347,7 +351,7 @@ class PairingIdentityProgressTest {
     @Test
     fun englishHomeCanConfirmAndReachFailure() {
         connectionFails = true
-        renderPairing(AppLanguage.English)
+        compose.renderPairing(model, AppLanguage.English)
         compose.startPairing(model, session.sessionId, PairingHost.Home, AppLanguage.English)
         compose.waitUntil(5_000) {
             model.state.value.page == PairingEntryPage.Progress &&
@@ -371,7 +375,7 @@ class PairingIdentityProgressTest {
     private fun assertFailedHostActions(host: PairingHost, retry: Boolean) {
         connectionFails = true
         var left = false
-        renderPairing(AppLanguage.SimplifiedChinese) {
+        compose.renderPairing(model, AppLanguage.SimplifiedChinese) {
             left = true
             model.close()
         }
@@ -467,7 +471,7 @@ class PairingIdentityProgressTest {
     }
 
     private fun beginGeneration(language: AppLanguage = AppLanguage.English) {
-        renderPairing(language)
+        compose.renderPairing(model, language)
         compose.startPairing(model, session.sessionId, PairingHost.Onboarding, language)
         val chinese = language == AppLanguage.SimplifiedChinese
         assertTrue(generationStarted.await(5, TimeUnit.SECONDS))
@@ -478,23 +482,5 @@ class PairingIdentityProgressTest {
             if (chinese) "正在交换加密密钥" else "Exchanging encryption keys"
         ).assertDoesNotExist()
         assertFalse(initSent.get())
-    }
-
-    private fun renderPairing(language: AppLanguage, onLeave: () -> Unit = {}) {
-        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
-        compose.setContent {
-            val state by model.state.collectAsState()
-            LocalizedContent(language) {
-                PinGlideTheme {
-                    if (state.page == PairingEntryPage.Consent ||
-                        state.page == PairingEntryPage.Progress ||
-                        state.page == PairingEntryPage.Success ||
-                        state.problem == PairingEntryProblem.Closed
-                    ) {
-                        PairingScreen(state, model, onLeave)
-                    }
-                }
-            }
-        }
     }
 }

@@ -3,6 +3,7 @@ package com.buddylabs.pinglide.ui.components
 import androidx.annotation.StringRes
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
+import com.buddylabs.pinglide.domain.forwarding.TestMessageAttempt
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ class TestMessageAction(
         private set
     private var epoch = 0L
     private var operation: Job? = null
+    private var attempt: TestMessageAttempt? = null
 
     fun enter(target: String?) {
         if (pairingId == target) return
@@ -29,6 +31,12 @@ class TestMessageAction(
     }
 
     fun leave() {
+        attempt?.invalidate()
+        attempt = null
+        leaveForLoginLoss()
+    }
+
+    fun leaveForLoginLoss() {
         epoch++
         operation?.cancel()
         operation = null
@@ -40,9 +48,12 @@ class TestMessageAction(
         val target = pairingId ?: return
         if (state.value.pending) return
         operation?.cancel()
+        attempt?.invalidate()
+        val currentAttempt = TestMessageAttempt()
+        attempt = currentAttempt
         val expected = epoch
         mutableState.value = TestMessageState(pending = true)
-        operation = scope.launch {
+        operation = scope.launch(currentAttempt) {
             val result = sendTest(target)
             if (expected == epoch) {
                 mutableState.value = TestMessageState(outcome = result)

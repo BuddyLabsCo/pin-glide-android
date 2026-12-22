@@ -114,7 +114,9 @@ class PairingEntryViewModel(
     }
 
     fun pauseForLogin() {
-        cancelPending()
+        testMessage.leaveForLoginLoss()
+        operation?.cancel()
+        cancelCameraRequest()
         entry.pauseForLogin()
     }
 
@@ -167,6 +169,7 @@ class PairingEntryViewModel(
     }
 
     override fun onCleared() {
+        testMessage.leave()
         entry.leave()
     }
 }

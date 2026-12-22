@@ -29,6 +29,7 @@ import com.buddylabs.pinglide.domain.pairing.PairingServiceException
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.generated.http.model.UploadRequest
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.runUiTestShell
 import com.buddylabs.pinglide.ui.home.PendingTargetTestMessageTest.TestMessageFeedbackEvents
 import java.time.Instant
@@ -139,6 +140,27 @@ class RejectedTargetTestMessageTest {
         }
 
     @Test
+    fun sendFailureStaysVisibleWithTheDividerBelowTheViewport() =
+        assertClippedFailure("send_failed", "投递未确认：发送连接中断")
+
+    @Test
+    fun interruptionStaysVisibleWithTheDividerBelowTheViewport() =
+        assertClippedFailure("interrupted", "投递未确认：服务处理被中断")
+
+    private fun assertClippedFailure(status: String, message: String) = withShortViewport(245) {
+        openTarget(errorCode = status, short = true, deliveryStatus = status)
+        val sheet = compose.onNode(inSheet and hasScrollAction())
+        val rename = sheetText("重命名设备")
+        val send = sheetText(SEND).assertIsDisplayed()
+        assertTrue(rename.getUnclippedBoundsInRoot().top > sheet.getUnclippedBoundsInRoot().bottom)
+        send.performTouchInput { click(center) }
+        val feedback = "$TARGET：$message"
+        awaitText(feedback)
+        captureSettledUiEvidence("245-review-$status-short-zh-1.png", sheetText(feedback))
+        assertSingleUpload(expectedReads = 1)
+    }
+
+    @Test
     fun overlayExpiresAtTheExactRecommendedTimeout() = assertNoticeExpiresAtRecommendedTimeout(
         compose,
         TestMessageOutcome(TARGET, DeliveryResult.InvalidPairing, pairingRemoved = true),
@@ -150,6 +172,7 @@ class RejectedTargetTestMessageTest {
         val originalSize = Regex("Override size: (\\d+x\\d+)").find(runUiTestShell("wm size"))
             ?.groupValues?.get(1)
         val density = compose.activity.resources.displayMetrics.density
+        val originalHeight = compose.activity.resources.configuration.screenHeightDp
         try {
             runUiTestShell(
                 "wm size ${(366 * density).roundToInt()}x${(height * density).roundToInt()}"
@@ -162,6 +185,11 @@ class RejectedTargetTestMessageTest {
             check()
         } finally {
             runUiTestShell("wm size ${originalSize ?: "reset"}")
+            compose.waitUntil(5_000L) {
+                compose.runOnUiThread {
+                    compose.activity.resources.configuration.screenHeightDp == originalHeight
+                }
+            }
         }
     }
 
@@ -231,6 +259,7 @@ class RejectedTargetTestMessageTest {
         errorCode: String = "receiver_not_authorized",
         nightMode: Int = Configuration.UI_MODE_NIGHT_NO,
         short: Boolean = false,
+        deliveryStatus: String = "rejected",
         afterUpload: suspend (List<RemotePairing>) -> List<RemotePairing> = { it }
     ) {
         val now = Instant.now().toString()
@@ -249,7 +278,7 @@ class RejectedTargetTestMessageTest {
             accessibilityManager = accessibility,
             testDelivery = MessageDeliveryService(
                 "https://delivery.test",
-                rejectedUpload(errorCode)
+                rejectedUpload(errorCode, deliveryStatus)
             )
         ) { error("Unexpected Pairing removal") }
         if (short) compose.onNode(hasScrollAction()).performScrollToNode(hasText(TARGET))
@@ -257,23 +286,24 @@ class RejectedTargetTestMessageTest {
         sheetText(TARGET).assertIsDisplayed()
     }
 
-    private fun rejectedUpload(errorCode: String) = testMessageUploadClient { upload ->
-        val item = upload.items.single()
-        val decoder = Base64.getDecoder()
-        val encoder = Base64.getEncoder()
-        val nonce = decoder.decode(item.nonce)
-        val ciphertext = decoder.decode(item.ciphertext)
-        check(item.cryptoVersion == 1L && nonce.size == 12 && ciphertext.size > 16)
-        check(encoder.encodeToString(nonce) == item.nonce)
-        check(encoder.encodeToString(ciphertext) == item.ciphertext)
-        uploads.add(upload)
-        """
+    private fun rejectedUpload(errorCode: String, status: String) =
+        testMessageUploadClient { upload ->
+            val item = upload.items.single()
+            val decoder = Base64.getDecoder()
+            val encoder = Base64.getEncoder()
+            val nonce = decoder.decode(item.nonce)
+            val ciphertext = decoder.decode(item.ciphertext)
+            check(item.cryptoVersion == 1L && nonce.size == 12 && ciphertext.size > 16)
+            check(encoder.encodeToString(nonce) == item.nonce)
+            check(encoder.encodeToString(ciphertext) == item.ciphertext)
+            uploads.add(upload)
+            """
             {"requestId":"request","messageId":"${upload.messageId}","results":[
-              {"index":0,"receiverId":"receiver-home","status":"rejected",
+              {"index":0,"receiverId":"receiver-home","status":"$status",
                "error":{"code":"$errorCode","detail":"Rejected"}}
             ]}
-        """.trimIndent()
-    }
+            """.trimIndent()
+        }
 
     private fun sheetText(text: String) = compose.onNode(inSheet and hasText(text))
 

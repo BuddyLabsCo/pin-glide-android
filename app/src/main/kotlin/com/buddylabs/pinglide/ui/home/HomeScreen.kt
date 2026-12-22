@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.TestMessageLoginLossNotice
 import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.pairing.HomeReadiness
 import com.buddylabs.pinglide.domain.pairing.HomeState
@@ -73,7 +74,8 @@ fun HomeScreen(
     onAdd: () -> Unit,
     onSettings: () -> Unit,
     highlightedPairingId: String? = null,
-    onRecover: (() -> Unit)? = null
+    onRecover: (() -> Unit)? = null,
+    recoveryNotice: TestMessageLoginLossNotice? = null
 ) {
     val readiness = state.readiness(smsGranted)
     val action by home.action.collectAsState()
@@ -86,7 +88,8 @@ fun HomeScreen(
     var restoreFocus by remember { mutableStateOf(false) }
     val rowFocus = remember { FocusRequester() }
     val headingFocus = remember { FocusRequester() }
-    val selectedPairingId = selectedId.takeUnless { readiness == HomeReadiness.LoginRequired }
+    val loginRequired = readiness == HomeReadiness.LoginRequired
+    val selectedPairingId = if (loginRequired) recoveryNotice?.pairingId else selectedId
     val selected = state.targets.find { it.pairingId == selectedPairingId }
     val selectedAction = action.forTarget(selectedPairingId, state.owner)
     val dismiss = {
@@ -96,16 +99,19 @@ fun HomeScreen(
     }
     LaunchedEffect(
         selectedPairingId,
+        loginRequired,
         state.owner,
         state.generation,
         selected?.alias,
         selected?.keyUsable
     ) {
-        if (selectedId != selectedPairingId) {
+        if (loginRequired) {
             selectedId = null
             home.clearAction()
+            home.hideTestForLoginLoss()
+        } else {
+            home.showTestTarget(selectedPairingId)
         }
-        home.showTestTarget(selectedPairingId)
     }
     LaunchedEffect(highlightedPairingId) {
         if (highlightedPairingId != null) {
@@ -192,7 +198,8 @@ fun HomeScreen(
             onRename = { home.rename(state, selected.pairingId, it) },
             onRemove = { home.remove(state, selected.pairingId) },
             onClearAction = home::clearAction,
-            onDismiss = dismiss
+            onDismiss = dismiss,
+            recoveryNotice = recoveryNotice?.outcome
         )
     }
 }

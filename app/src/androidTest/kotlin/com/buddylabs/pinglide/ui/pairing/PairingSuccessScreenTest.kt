@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
@@ -48,8 +50,11 @@ import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.TestMessageAction
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.runUiTestShell
+import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import com.buddylabs.pinglide.ui.home.PendingTargetTestMessageTest.TestMessageFeedbackEvents
 import com.buddylabs.pinglide.ui.home.textTimeoutAccessibility
+import com.buddylabs.pinglide.ui.home.withShortHomeViewport
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -63,7 +68,7 @@ class PairingSuccessScreenTest {
 
     private var sends = 0
     private var leaves = 0
-    private val response = CompletableDeferred<TestMessageOutcome>()
+    private var response = CompletableDeferred<TestMessageOutcome>()
     private var bottom = 0.dp
 
     @Test
@@ -120,7 +125,11 @@ class PairingSuccessScreenTest {
     @Test
     fun darkPairingSuccessShowsPendingAndReceived() = verifyChineseFeedback(dark = true)
 
-    private fun verifyChineseFeedback(dark: Boolean) {
+    private fun verifyChineseFeedback(dark: Boolean) = withNightMode(dark) {
+        verifyPendingAndReceived(dark)
+    }
+
+    private fun withNightMode(dark: Boolean, block: () -> Unit) {
         val originalMode = runUiTestShell("cmd uimode night").trim().substringAfterLast(' ')
         val mode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         try {
@@ -129,9 +138,77 @@ class PairingSuccessScreenTest {
                 compose.activity.resources.configuration.uiMode and
                     Configuration.UI_MODE_NIGHT_MASK == mode
             }
-            verifyPendingAndReceived(dark)
+            block()
         } finally {
             runUiTestShell("cmd uimode night $originalMode")
+        }
+    }
+
+    @Test
+    fun lightChineseFailureFeedback() = verifyFailures(dark = false, compact = false)
+
+    @Test
+    fun darkChineseFailureFeedback() = verifyFailures(dark = true, compact = false)
+
+    @Test
+    fun lightCompactEnglishFailureFeedback() = verifyFailures(dark = false, compact = true)
+
+    @Test
+    fun darkCompactEnglishFailureFeedback() = verifyFailures(dark = true, compact = true)
+
+    private fun verifyFailures(dark: Boolean, compact: Boolean) = withNightMode(dark) {
+        if (compact) {
+            withShortHomeViewport(compose) { verifyFailureStates(dark, compact) }
+        } else {
+            compose.withSystemFontScale(1f) { verifyFailureStates(dark, compact) }
+        }
+    }
+
+    private fun verifyFailureStates(dark: Boolean, compact: Boolean) {
+        val language = if (compact) AppLanguage.English else AppLanguage.SimplifiedChinese
+        render(null, language, if (compact) 2f else 1f, dark, noticeMillis = 120_000)
+        val configuration = Configuration(compose.activity.resources.configuration).apply {
+            setLocale(if (compact) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE)
+        }
+        val resources = compose.activity.createConfigurationContext(configuration).resources
+        val target = if (compact) "My device" else "我的电脑"
+        val suffix = "${if (dark) "dark" else "light"}-${if (compact) "en-2-compact" else "zh-1"}"
+        val send = compose.onNodeWithText(resources.getString(R.string.pairing_test_send))
+        val pending = compose.onNodeWithText(resources.getString(R.string.pairing_test_sending))
+        val results = listOf(
+            DeliveryResult.Offline to R.string.pairing_test_offline,
+            DeliveryResult.Rejected to R.string.pairing_test_rejected,
+            DeliveryResult.SendFailed to R.string.pairing_test_send_failed,
+            DeliveryResult.AckTimeout to R.string.pairing_test_ack_timeout,
+            DeliveryResult.Interrupted to R.string.pairing_test_interrupted,
+            DeliveryResult.RequestError to R.string.pairing_test_request_error,
+            DeliveryResult.InvalidPairing to R.string.pairing_test_invalid_pairing,
+            DeliveryResult.InvalidPayload to R.string.pairing_test_invalid_payload,
+            DeliveryResult.UnsupportedEncryption to R.string.pairing_test_unsupported_encryption,
+            DeliveryResult.DuplicateTarget to R.string.pairing_test_duplicate_target,
+            DeliveryResult.Uncertain to R.string.pairing_test_uncertain,
+            DeliveryResult.NoKey to R.string.pairing_test_no_key,
+            DeliveryResult.AccessRefreshed to R.string.pairing_test_access_refreshed
+        )
+        results.forEachIndexed { index, (result, label) ->
+            compose.runOnIdle { response = CompletableDeferred() }
+            send.performScrollTo().assertIsEnabled().performClick()
+            pending.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            compose.runOnIdle { response.complete(TestMessageOutcome(target, result)) }
+            val message = resources.getString(
+                R.string.pairing_test_target_result,
+                target,
+                resources.getString(label)
+            )
+            val matcher = hasText(message) and
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            val notice = compose.onNode(matcher)
+            if (compact) notice.performScrollTo()
+            notice.assertIsDisplayed()
+            compose.onAllNodes(matcher).assertCountEquals(1)
+            captureSettledUiEvidence("245-review-pairing-${result.name}-$suffix.png", notice)
+            send.performScrollTo().assertIsEnabled()
+            compose.runOnIdle { assertEquals(index + 1, sends) }
         }
     }
 
@@ -197,7 +274,8 @@ class PairingSuccessScreenTest {
         usableHeight: Dp?,
         language: AppLanguage = AppLanguage.English,
         fontScale: Float = 2f,
-        dark: Boolean = false
+        dark: Boolean = false,
+        noticeMillis: Long = 4_000
     ) {
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
@@ -212,7 +290,7 @@ class PairingSuccessScreenTest {
             CompositionLocalProvider(
                 LocalConfiguration provides configuration,
                 LocalDensity provides Density(LocalDensity.current.density, fontScale),
-                LocalAccessibilityManager provides textTimeoutAccessibility(4_000)
+                LocalAccessibilityManager provides textTimeoutAccessibility(noticeMillis)
             ) {
                 val insets = WindowInsets.safeDrawing.asPaddingValues()
                 if (usableHeight != null) bottom = usableHeight + insets.calculateTopPadding()

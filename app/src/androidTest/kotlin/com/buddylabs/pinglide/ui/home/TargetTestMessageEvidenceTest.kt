@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,7 +24,8 @@ import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.RemotePairing
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
-import com.buddylabs.pinglide.ui.components.runUiTestShell
+import com.buddylabs.pinglide.ui.components.detailsNoticeLabel
+import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import java.time.Instant
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
@@ -58,20 +60,8 @@ class TargetTestMessageEvidenceTest {
     fun darkLargeEnglishFeedback() = verifyFeedback(true, true)
 
     private fun verifyFeedback(dark: Boolean, large: Boolean) {
-        val originalFont = runUiTestShell("settings get system font_scale").trim()
-        val scale = if (large) 2f else 1f
-        try {
-            runUiTestShell("settings put system font_scale $scale")
-            compose.waitUntil(5_000) {
-                compose.activity.resources.configuration.fontScale == scale
-            }
+        compose.withSystemFontScale(if (large) 2f else 1f) {
             verifyStates(dark, large)
-        } finally {
-            if (originalFont == "null") {
-                runUiTestShell("settings delete system font_scale")
-            } else {
-                runUiTestShell("settings put system font_scale $originalFont")
-            }
         }
     }
 
@@ -129,7 +119,32 @@ class TargetTestMessageEvidenceTest {
             ),
             Triple("uncertain", DeliveryResult.Uncertain, R.string.home_test_uncertain_notice),
             Triple("no-target", DeliveryResult.NoKey, R.string.home_test_no_target_notice),
-            Triple("auth-expired", DeliveryResult.LoginRequired, R.string.home_test_login_notice)
+            Triple(
+                "access-refreshed",
+                DeliveryResult.AccessRefreshed,
+                R.string.pairing_test_access_refreshed
+            ),
+            Triple("generic-rejected", DeliveryResult.Rejected, R.string.pairing_test_rejected),
+            Triple(
+                "invalid-pairing",
+                DeliveryResult.InvalidPairing,
+                R.string.pairing_test_invalid_pairing
+            ),
+            Triple(
+                "invalid-payload",
+                DeliveryResult.InvalidPayload,
+                R.string.pairing_test_invalid_payload
+            ),
+            Triple(
+                "unsupported-encryption",
+                DeliveryResult.UnsupportedEncryption,
+                R.string.pairing_test_unsupported_encryption
+            ),
+            Triple(
+                "duplicate-target",
+                DeliveryResult.DuplicateTarget,
+                R.string.pairing_test_duplicate_target
+            )
         )
         states.forEachIndexed { index, (name, result, label) ->
             compose.runOnIdle { response = CompletableDeferred() }
@@ -141,21 +156,32 @@ class TargetTestMessageEvidenceTest {
             send.performClick()
             sending.assertIsDisplayed().assertIsNotEnabled()
             if (index == 0) captureSettledUiEvidence("245-pending-$suffix.png", sending)
-            compose.runOnIdle {
-                response.complete(
-                    TestMessageOutcome(
-                        target,
-                        result,
-                        pairingRemoved =
-                            name == "rejected"
-                    )
+            val outcome = TestMessageOutcome(target, result, pairingRemoved = name == "rejected")
+            compose.runOnIdle { response.complete(outcome) }
+            val inline = outcome.detailsNoticeLabel == null
+            val message = if (inline) {
+                resources.getString(
+                    R.string.pairing_test_target_result,
+                    target,
+                    resources.getString(label)
                 )
+            } else {
+                resources.getString(label)
             }
-            val notice = compose.onNode(inSheet and hasText(resources.getString(label)))
+            val notice = compose.onNode(inSheet and hasText(message))
             notice.assertIsDisplayed()
             send.assertIsEnabled()
-            assertEquals(renameBounds, rename.getUnclippedBoundsInRoot())
-            captureSettledUiEvidence("245-$name-$suffix.png", notice)
+            if (inline) {
+                notice.assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.LiveRegion,
+                        LiveRegionMode.Polite
+                    )
+                )
+            } else {
+                assertEquals(renameBounds, rename.getUnclippedBoundsInRoot())
+            }
+            captureSettledUiEvidence("245-review-$name-$suffix.png", notice)
             compose.runOnIdle { assertEquals(List(index + 1) { "home" }, sent) }
         }
     }
