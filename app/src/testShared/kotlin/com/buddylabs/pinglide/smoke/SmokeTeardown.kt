@@ -58,14 +58,12 @@ internal class SmokeTeardown(
     suspend fun <T> run(
         senderId: String,
         checkpoint: ReceiverCheckpoint? = null,
-        retain: ((DisposableReceiver) -> Unit)? = null,
+        retainOnSuccess: Boolean = false,
+        onCheckpoint: (ReceiverCheckpoint) -> Unit = {},
         test: suspend (DisposableReceiver) -> T
     ): T {
         var sender: SenderIdentity? = null
-        var receiver = checkpoint?.let {
-            check(it.senderId == senderId)
-            DisposableReceiver.restore(baseUrl, client, it)
-        }
+        var receiver = restoreReceiver(senderId, checkpoint)
         var probeCredential = checkpoint?.receiverToken
         var retained = false
         var failure: Throwable? = null
@@ -77,15 +75,15 @@ internal class SmokeTeardown(
             // Keep the created handle even if cancellation races the provisioning response.
             if (receiver == null) {
                 withContext(NonCancellable) {
-                    receiver =
-                        DisposableReceiver.provision(baseUrl, client) { probeCredential = it }
+                    receiver = DisposableReceiver.provision(baseUrl, client) {
+                        probeCredential = it.receiverToken ?: probeCredential
+                        onCheckpoint(it)
+                    }
+                    onCheckpoint(checkNotNull(receiver).checkpoint())
                 }
             }
             val result = test(checkNotNull(receiver))
-            if (retain != null) {
-                retain(checkNotNull(receiver))
-                retained = true
-            }
+            retained = retainOnSuccess
             return result
         } catch (problem: Throwable) {
             failure = problem
@@ -107,6 +105,23 @@ internal class SmokeTeardown(
             }
         }
     }
+
+    suspend fun cleanupOnly(senderId: String, checkpoint: ReceiverCheckpoint?) {
+        withContext(NonCancellable) {
+            cleanup(
+                senderId,
+                null,
+                restoreReceiver(senderId, checkpoint),
+                checkpoint?.receiverToken
+            )
+        }
+    }
+
+    private fun restoreReceiver(senderId: String, checkpoint: ReceiverCheckpoint?) =
+        checkpoint?.let {
+            check(it.senderId == null || it.senderId == senderId) { "Smoke Sender changed" }
+            DisposableReceiver.restore(baseUrl, client, it)
+        }
 
     private suspend fun currentSender(
         senderId: String,

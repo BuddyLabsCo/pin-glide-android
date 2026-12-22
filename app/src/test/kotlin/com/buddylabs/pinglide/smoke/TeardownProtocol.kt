@@ -17,8 +17,9 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
         private set
     var senderRevoked = false
         private set
-    var receiverProvisioned = false
+    var receiverProvisionRequests = 0
         private set
+    val receiverProvisioned get() = receiverProvisionRequests != 0
     var receiverRevocationAttempts = 0
         private set
     var hidePairing = false
@@ -108,7 +109,7 @@ internal class TeardownProtocol(private val failReceiverRevocation: Boolean = fa
             return if (mode ==
                 "new_receiver"
             ) {
-                receiverProvisioned = true
+                receiverProvisionRequests++
                 super.dispatch(request)
             } else {
                 problem(503, "service_unavailable")

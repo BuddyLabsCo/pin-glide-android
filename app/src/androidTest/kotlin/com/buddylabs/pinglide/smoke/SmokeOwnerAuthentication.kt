@@ -27,26 +27,25 @@ import kotlinx.coroutines.withTimeout
 private const val SMOKE_USERNAME = "foo"
 private const val SMOKE_PASSWORD = "123456"
 
-/** The success smoke uses this scope immediately after registering its disposable Sender. */
-internal suspend fun <T> PinGlideApplication.withDisposableSmokeReceiver(
-    senderId: String,
-    checkpoint: ReceiverCheckpoint? = null,
-    retain: ((DisposableReceiver) -> Unit)? = null,
-    test: suspend (DisposableReceiver) -> T
+/** Use the real product authorization and owners for each smoke phase. */
+internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
+    action: suspend (SmokeTeardown) -> T
 ): T {
     require(BuildConfig.SERVICE_URL.isNotBlank())
     val client = serviceHttpClient(debug = BuildConfig.DEBUG)
     try {
-        return SmokeTeardown(
-            BuildConfig.SERVICE_URL,
-            client,
-            credentialRenewal,
-            ownPairings,
-            accountSenders,
-            senderRevocation,
-            authorization,
-            authenticate = { target, action -> withSmokeSignIn(target, action) }
-        ).run(senderId, checkpoint, retain, test)
+        return action(
+            SmokeTeardown(
+                BuildConfig.SERVICE_URL,
+                client,
+                credentialRenewal,
+                ownPairings,
+                accountSenders,
+                senderRevocation,
+                authorization,
+                authenticate = { target, action -> withSmokeSignIn(target, action) }
+            )
+        )
     } finally {
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()

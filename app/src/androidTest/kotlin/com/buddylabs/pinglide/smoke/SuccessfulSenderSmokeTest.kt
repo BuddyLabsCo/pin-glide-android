@@ -37,7 +37,14 @@ class SuccessfulSenderSmokeTest {
         ) {
             "Smoke requires a fresh Sender installation"
         }
-        check(DeviceInfo(app).senderName() == "Smoke $runId")
+        check(DeviceInfo(app).senderName() == senderName(runId))
+        checkpoint.save(RestartCheckpoint(Process.myPid()))
+        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+            loginAndPair(runId, checkpoint)
+        }
+    }
+
+    private suspend fun loginAndPair(runId: String, checkpoint: SmokeCheckpoint) {
         SetupPreferences(app).apply {
             start()
             completeSmsPrerequisite()
@@ -50,38 +57,44 @@ class SuccessfulSenderSmokeTest {
             loginResult.getOrThrow()
             error("Smoke login did not establish identity (${login.state.value})")
         }
-        app.withDisposableSmokeReceiver(
-            sender.senderId,
-            retain = { checkpoint.save(it.checkpoint(), Process.myPid()) }
-        ) { receiver ->
-            loginResult.getOrThrow()
-            check(login.state.value == LoginState.FirstDevice)
-            sender.validate(Instant.now(), requireFresh = true)
-            check(app.credentialRenewal.state.value == AuthorizationState.Ready)
-            app.accountSenders.open()
-            try {
-                val inventory =
-                    withTimeout(30_000) { app.accountSenders.state.first { !it.loading } }
-                check(inventory.canSelect)
-                check(
-                    inventory.senders?.single { it.senderId == sender.senderId }?.deviceName ==
-                        "Smoke $runId"
-                )
-            } finally {
-                app.accountSenders.close()
-            }
-            coroutineScope {
-                val entry = app.pairingEntry(this)
-                try {
-                    receiver.pairWith(entry, alias(runId), PairingHost.Onboarding)
-                } finally {
-                    entry.leave()
+        val processId = Process.myPid()
+        checkpoint.save(RestartCheckpoint(processId, sender.senderId))
+        loginResult.getOrThrow()
+        check(login.state.value == LoginState.FirstDevice)
+        sender.validate(Instant.now(), requireFresh = true)
+        check(app.credentialRenewal.state.value == AuthorizationState.Ready)
+        app.accountSenders.open()
+        try {
+            val inventory = withTimeout(30_000) { app.accountSenders.state.first { !it.loading } }
+            check(inventory.canSelect)
+            check(
+                inventory.senders?.single { it.senderId == sender.senderId }?.deviceName ==
+                    senderName(runId)
+            )
+        } finally {
+            app.accountSenders.close()
+        }
+        app.withSmokeTeardown { teardown ->
+            teardown.run(
+                sender.senderId,
+                retainOnSuccess = true,
+                onCheckpoint = {
+                    checkpoint.save(RestartCheckpoint(processId, sender.senderId, it))
                 }
+            ) { receiver ->
+                coroutineScope {
+                    val entry = app.pairingEntry(this)
+                    try {
+                        receiver.pairWith(entry, alias(runId), PairingHost.Onboarding)
+                    } finally {
+                        entry.leave()
+                    }
+                }
+                verifyTarget(runId, receiver)
+                val stored = store.readPairings().items.single()
+                receiver.checkpoint().verifyKey(stored)
+                check(SetupPreferences(app).state.completed)
             }
-            verifyTarget(runId, receiver)
-            val stored = store.readPairings().items.single()
-            check(stored.pairingId == receiver.pairingId && stored.keyUsable)
-            check(SetupPreferences(app).state.completed)
         }
     }
 
@@ -95,21 +108,19 @@ class SuccessfulSenderSmokeTest {
             check(store.read().identity == null) { "Smoke cleanup checkpoint is missing" }
             return@runBlocking
         }
-        val saved = checkpoint.load()
-        if (cleanupOnly && saved.receiver.senderId in store.read().closedSenderIds) {
-            checkpoint.clear()
+        if (cleanupOnly) {
+            cleanup(checkpoint)
             return@runBlocking
         }
-        try {
-            app.withDisposableSmokeReceiver(
-                saved.receiver.senderId,
-                checkpoint = saved.receiver
-            ) { receiver ->
-                val delivery = receiver.connectDelivery()
-                if (!cleanupOnly) {
+        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+            val saved = checkpoint.load()
+            val senderId = checkNotNull(saved.senderId)
+            val savedReceiver = checkNotNull(saved.receiver)
+            app.withSmokeTeardown { teardown ->
+                teardown.run(senderId, savedReceiver) { receiver ->
+                    val delivery = receiver.connectDelivery()
                     check(Process.myPid() != saved.processId) { "Sender process was not restarted" }
-                    check(store.read().identity?.senderId == saved.receiver.senderId)
-                    check(store.readPairings().items.single().keyUsable)
+                    check(store.read().identity?.senderId == senderId)
                     withTimeout(30_000) {
                         do {
                             verifyTarget(runId, receiver)
@@ -118,23 +129,31 @@ class SuccessfulSenderSmokeTest {
                             delay(500)
                         } while (true)
                     }
-                    val outcome = app.sendHomeTestMessage(saved.receiver.pairingId)
+                    savedReceiver.verifyKey(store.readPairings().items.single())
+                    val outcome = app.sendHomeTestMessage(
+                        checkNotNull(savedReceiver.activatedPairingId)
+                    )
                     check(outcome?.result == DeliveryResult.Received) {
                         "Test message was not received (${outcome?.result})"
                     }
                     check(outcome.targetAlias == alias(runId))
                     val receipt = withTimeout(15_000) { delivery.lastReceipt.first { it != null } }
-                    check(receipt?.senderId == saved.receiver.senderId)
+                    check(receipt?.senderId == senderId)
                     check(!receipt.messageId.isBlank())
                 }
             }
-        } finally {
-            if (app.credentialRenewal.state.value == AuthorizationState.RegistrationClosed) {
-                checkpoint.clear()
-            }
+            check(app.credentialRenewal.state.value == AuthorizationState.RegistrationClosed)
+            check(store.read().closedSenderIds.contains(senderId))
+            checkpoint.clear()
         }
-        check(app.credentialRenewal.state.value == AuthorizationState.RegistrationClosed)
-        check(store.read().closedSenderIds.contains(saved.receiver.senderId))
+    }
+
+    private suspend fun cleanup(checkpoint: SmokeCheckpoint) {
+        val saved = checkpoint.load()
+        app.withSmokeTeardown { teardown ->
+            recoverSmokeRun(saved, store::read, teardown::cleanupOnly)
+        }
+        checkpoint.clear()
     }
 
     private suspend fun verifyTarget(runId: String, receiver: DisposableReceiver) {
@@ -153,5 +172,7 @@ class SuccessfulSenderSmokeTest {
         return checkNotNull(runId).also { check(it.matches(Regex("[a-z0-9]{12,30}"))) }
     }
 
-    private fun alias(runId: String) = "Smoke $runId"
+    private fun senderName(runId: String) = "Smoke Sender $runId"
+
+    private fun alias(runId: String) = "Smoke target $runId"
 }

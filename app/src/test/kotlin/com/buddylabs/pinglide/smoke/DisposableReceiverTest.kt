@@ -37,6 +37,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -200,19 +201,129 @@ class DisposableReceiverTest {
     }
 
     @Test
-    fun retainedReceiverCanReconnectAfterRestartAndStillBeCleanedUp() {
+    fun reconstructedReceiverReconnectsAndIsCleanedUpAfterCheckpointRoundTrip() {
         val service = TeardownProtocol()
-        withSender(service, cleanup = true, restart = true) { receiver, _, pairings ->
+        withFixture(service) { fixture ->
+            val codec = checkpointCodec()
+            var envelope = codec.encode(RestartCheckpoint(1, "sender"))
+            fixture.teardown.run(
+                "sender",
+                retainOnSuccess = true,
+                onCheckpoint = { envelope = codec.encode(RestartCheckpoint(1, "sender", it)) }
+            ) { it.pairWith(fixture.entry, "Smoke target") }
+            val saved = codec.decode(envelope)
+            val checkpoint = checkNotNull(saved.receiver)
+            check(saved.senderId == "sender" && saved.processId == 1)
+            val pairing = fixture.store.readPairings().items.single()
+            checkpoint.verifyKey(pairing)
+            val substituted = checkNotNull(pairing.key).copyOf().apply {
+                this[0] =
+                    (this[0].toInt() xor 1).toByte()
+            }
+            try {
+                val failure = runCatching { checkpoint.verifyKey(pairing.copy(key = substituted)) }
+                check(failure.exceptionOrNull()?.message == "Smoke Pairing key changed")
+            } finally {
+                substituted.fill(0)
+            }
             check(!service.removed && !service.receiverRevoked && !service.senderRevoked)
-            check(receiver.pairingId == "pairing" && receiver.senderId == "sender")
-            check(receiver.pairingToken == null && receiver.receiverToken == "receiver-credential")
-            pairings.synchronize()
-            check(pairings.state.value.targets.single().keyUsable)
-            receiver.connectDelivery()
+            fixture.teardown.run("sender", checkpoint) { receiver ->
+                check(receiver.pairingId == "pairing" && receiver.senderId == "sender")
+                check(
+                    receiver.pairingToken == null && receiver.receiverToken == "receiver-credential"
+                )
+                fixture.pairings.synchronize()
+                check(fixture.pairings.state.value.targets.single().keyUsable)
+                receiver.connectDelivery()
+            }
         }
         check(service.removed && service.receiverRevoked && service.senderRevoked)
         check(service.receiverProbed && service.senderProbed)
-        check(service.redemptionRequests == 1)
+        check(service.redemptionRequests == 1 && service.receiverProvisionRequests == 1)
+    }
+
+    @Test
+    fun interruptedAfterActivationRecoversAndRevokesBothRegistrations() {
+        val service = TeardownProtocol()
+        withFixture(service) { fixture ->
+            val codec = checkpointCodec()
+            var envelope = codec.encode(RestartCheckpoint(1, "sender"))
+            fixture.teardown.run(
+                "sender",
+                retainOnSuccess = true,
+                onCheckpoint = { envelope = codec.encode(RestartCheckpoint(1, "sender", it)) }
+            ) { it.pairWith(fixture.entry, "Smoke target") }
+            // Simulate interruption before the phase-one assertions or any final checkpoint write.
+            check(!service.removed && !service.senderRevoked && !service.receiverRevoked)
+            recoverSmokeRun(
+                codec.decode(envelope),
+                fixture.store::read,
+                fixture.teardown::cleanupOnly
+            )
+        }
+        check(service.removed && service.receiverRevoked && service.senderRevoked)
+        check(
+            service.receiverProbed && service.senderProbed && service.receiverProvisionRequests == 1
+        )
+    }
+
+    @Test
+    fun interruptedAfterProvisioningClaimsAndRevokesTheUnpairedReceiver() {
+        val service = TeardownProtocol()
+        withFixture(service) { fixture ->
+            val codec = checkpointCodec()
+            var envelope = codec.encode(RestartCheckpoint(1, "sender"))
+            fixture.teardown.run(
+                "sender",
+                retainOnSuccess = true,
+                onCheckpoint = { envelope = codec.encode(RestartCheckpoint(1, "sender", it)) }
+            ) { check(it.senderId == null) }
+            recoverSmokeRun(
+                codec.decode(envelope),
+                fixture.store::read,
+                fixture.teardown::cleanupOnly
+            )
+        }
+        check(!service.removed && service.receiverRevoked && service.senderRevoked)
+        check(service.senderProbed && service.receiverProvisionRequests == 1)
+    }
+
+    @Test
+    fun failedFirstProtectedReadAfterLoginRevokesSenderWithoutProvisioningReceiver() {
+        val service = TeardownProtocol()
+        withFixture(service, failedAuthorityReads = 1) { fixture ->
+            val codec = checkpointCodec()
+            val marker = codec.decode(codec.encode(RestartCheckpoint(1)))
+            var original: IdentityStorageException? = null
+            val failure = runCatching {
+                withSmokeFailureCleanup({
+                    recoverSmokeRun(marker, fixture.authority::read, fixture.teardown::cleanupOnly)
+                }) {
+                    try {
+                        fixture.authority.read()
+                    } catch (failure: IdentityStorageException) {
+                        original = failure
+                        throw failure
+                    }
+                    error("Receiver phase must not start")
+                }
+            }.exceptionOrNull()
+            check(failure is IdentityStorageException && failure === original)
+            check(failure.suppressed.isEmpty())
+        }
+        check(!service.receiverProvisioned && service.senderRevoked && service.senderProbed)
+    }
+
+    @Test
+    fun malformedCheckpointEnvelopeDoesNotExposeCiphertextInFailure() {
+        val failure = runCatching {
+            checkpointCodec().decode(
+                """{"version":2,"keyAlias":"test-key","nonce":[],"ciphertext":[1,"CIPHERTEXT_SENTINEL""""
+                    .encodeToByteArray()
+            )
+        }.exceptionOrNull()
+        check(failure?.message == "Smoke checkpoint could not be decoded")
+        check(!failure.stackTraceToString().contains("CIPHERTEXT_SENTINEL"))
     }
 
     @Test
@@ -232,8 +343,24 @@ class DisposableReceiverTest {
         service: PairingProtocol,
         cleanup: Boolean = false,
         failedAuthorityReads: Int = 0,
-        restart: Boolean = false,
         test: suspend (DisposableReceiver, PairingEntry, OwnPairings) -> Unit
+    ) = withFixture(service, failedAuthorityReads) { fixture ->
+        if (cleanup) {
+            fixture.teardown.run("sender") { test(it, fixture.entry, fixture.pairings) }
+        } else {
+            DisposableReceiver.provision(fixture.url, fixture.client).use { receiver ->
+                test(receiver, fixture.entry, fixture.pairings)
+            }
+        }
+    }
+
+    private fun checkpointCodec() =
+        SmokeCheckpointCodec(SmokeSnapshotProtection(), "test-key", "run")
+
+    private fun withFixture(
+        service: PairingProtocol,
+        failedAuthorityReads: Int = 0,
+        test: suspend (SmokeFixture) -> Unit
     ) = runBlocking {
         withTimeout(20_000) {
             MockWebServer().use { server ->
@@ -279,56 +406,42 @@ class DisposableReceiverTest {
                         scope,
                         activation = activation
                     )
-                    if (cleanup) {
-                        val inventory =
-                            AccountSenders(store, renewal, AccountSenderService(url, client), scope)
-                        val owner = ServiceSenderRevocation(url, client)
-                        var authenticationTarget: String? = null
-                        val authorization = ChallengeAuthorization { challenge ->
-                            check(challenge.senderId == authenticationTarget)
-                            "proof-${challenge.contextId}"
-                        }
-                        val revocation =
-                            SenderRevocation(
-                                store,
-                                inventory,
-                                renewal,
-                                authorization,
-                                owner,
-                                scope,
-                                owner
-                            )
-                        val teardown = SmokeTeardown(
-                            url,
-                            client,
-                            renewal,
-                            pairings,
+                    val inventory =
+                        AccountSenders(store, renewal, AccountSenderService(url, client), scope)
+                    val owner = ServiceSenderRevocation(url, client)
+                    var authenticationTarget: String? = null
+                    val authorization = ChallengeAuthorization { challenge ->
+                        check(challenge.senderId == authenticationTarget)
+                        "proof-${challenge.contextId}"
+                    }
+                    val revocation =
+                        SenderRevocation(
+                            store,
                             inventory,
-                            revocation,
-                            authorization
-                        ) { target, authenticate ->
-                            check(authenticationTarget == null)
-                            authenticationTarget = target
-                            try {
-                                authenticate()
-                            } finally {
-                                authenticationTarget = null
-                            }
-                        }
-                        if (restart) {
-                            lateinit var checkpoint: ReceiverCheckpoint
-                            teardown.run("sender", retain = { checkpoint = it.checkpoint() }) {
-                                it.pairWith(entry, "Smoke target")
-                            }
-                            teardown.run("sender", checkpoint) { test(it, entry, pairings) }
-                        } else {
-                            teardown.run("sender") { test(it, entry, pairings) }
-                        }
-                    } else {
-                        DisposableReceiver.provision(url, client).use { receiver ->
-                            test(receiver, entry, pairings)
+                            renewal,
+                            authorization,
+                            owner,
+                            scope,
+                            owner
+                        )
+                    val teardown = SmokeTeardown(
+                        url,
+                        client,
+                        renewal,
+                        pairings,
+                        inventory,
+                        revocation,
+                        authorization
+                    ) { target, authenticate ->
+                        check(authenticationTarget == null)
+                        authenticationTarget = target
+                        try {
+                            authenticate()
+                        } finally {
+                            authenticationTarget = null
                         }
                     }
+                    test(SmokeFixture(url, client, store, authority, entry, pairings, teardown))
                 } finally {
                     scope.cancel()
                     client.dispatcher.cancelAll()
@@ -338,6 +451,16 @@ class DisposableReceiverTest {
         }
     }
 }
+
+private class SmokeFixture(
+    val url: String,
+    val client: OkHttpClient,
+    val store: ProtectedIdentityStore,
+    val authority: IdentityStore,
+    val entry: PairingEntry,
+    val pairings: OwnPairings,
+    val teardown: SmokeTeardown
+)
 
 // Keep the generated Sender key encrypted even in the host-side integration test's temporary files.
 private class SmokeSnapshotProtection : SnapshotProtection() {

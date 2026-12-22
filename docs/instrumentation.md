@@ -60,9 +60,10 @@ Run the same Bash command on Windows and Ubuntu:
 bash scripts/quality/successful-sender-smoke.sh
 ```
 
-The opt-in instrumentation scenario registers a uniquely named Sender through
-the real browser, pairs a disposable Receiver, and writes a Keystore-encrypted
-test checkpoint. The runner force-stops and relaunches the Sender, runs the
-restoration and Receipt checks, and invokes owner-authorized teardown even when
-the first phase fails. Use a fresh installation for each run. A cleanup failure
-fails the command. The default Instrumentation suite skips the live smoke.
+The opt-in instrumentation scenario creates a Keystore-encrypted run checkpoint
+before login, records the Sender and disposable Receiver as they are acquired,
+and records the negotiated Pairing key fingerprint. The runner force-stops and
+relaunches the Sender, verifies the restored key and Receipt, and invokes
+owner-authorized teardown using the checkpoint even when the first phase fails.
+Use a fresh installation for each run. A cleanup failure fails the command.
+The default Instrumentation suite skips the live smoke.

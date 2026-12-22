@@ -40,7 +40,7 @@ finish() {
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
-adb shell settings put global device_name "'Smoke $run_id'"
+adb shell settings put global device_name "'Smoke Sender $run_id'"
 trap finish EXIT
 trap 'exit 130' INT TERM
 adb shell am start -W -n "$activity"
