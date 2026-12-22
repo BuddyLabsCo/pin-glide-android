@@ -4,6 +4,7 @@ import com.buddylabs.pinglide.data.service.decodeSessionEvent
 import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.service.sessionView
+import com.buddylabs.pinglide.domain.pairing.OwnPairing
 import com.buddylabs.pinglide.domain.pairing.PairingEntry
 import com.buddylabs.pinglide.domain.pairing.PairingEntryPage
 import com.buddylabs.pinglide.domain.pairing.PairingHost
@@ -13,11 +14,11 @@ import com.buddylabs.pinglide.generated.http.infrastructure.ApiResponse
 import com.buddylabs.pinglide.generated.http.infrastructure.Success
 import com.buddylabs.pinglide.generated.http.model.CompleteRequest
 import com.buddylabs.pinglide.generated.http.model.CreateRequest
-import com.buddylabs.pinglide.generated.http.model.CreatedSession
 import com.buddylabs.pinglide.generated.http.model.PairingSessionView
 import com.buddylabs.pinglide.generated.http.model.RedeemRequest
 import com.buddylabs.pinglide.generated.wss.CredentialReady
 import com.buddylabs.pinglide.generated.wss.PairingRelayOut
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,15 +36,15 @@ import okhttp3.OkHttpClient
 internal class DisposableReceiver private constructor(
     private val baseUrl: String,
     private val client: OkHttpClient,
-    created: CreatedSession,
-    private val onCredentialIssued: (String) -> Unit
+    val receiverId: String,
+    val sessionId: String,
+    private val expiresAt: Instant,
+    initialPairingToken: String?,
+    private val onCheckpoint: (ReceiverCheckpoint) -> Unit
 ) : AutoCloseable {
-    val receiverId = created.session.receiverId
-    val sessionId = created.session.sessionId
-    private val expiresAt = Instant.parse(created.session.expiresAt)
-    var pairingToken: String? = created.pairingToken
+    var pairingToken: String? = initialPairingToken
         private set
-    private val exchange = ReceiverKeyExchange(sessionId, receiverId)
+    private val exchange = initialPairingToken?.let { ReceiverKeyExchange(sessionId, receiverId) }
     private var started = false
     var senderId: String? = null
         private set
@@ -50,6 +52,7 @@ internal class DisposableReceiver private constructor(
         private set
     var activatedPairingId: String? = null
         private set
+    private var keyFingerprint: ByteArray? = null
 
     @Volatile
     var receiverToken: String? = null
@@ -72,7 +75,7 @@ internal class DisposableReceiver private constructor(
                     check(initial.state == "awaiting_authorization")
                     entry.start(host)
                     try {
-                        entry.scan(exchange.qrPayload(), alias)
+                        entry.scan(checkNotNull(exchange).qrPayload(), alias)
                         requirePage(entry, PairingEntryPage.Consent)
                         check(
                             entry.state.value.problem == null &&
@@ -84,8 +87,8 @@ internal class DisposableReceiver private constructor(
                             requirePage(entry, PairingEntryPage.Success)
                             val activated = checkNotNull(entry.state.value.activatedPairingId)
                             check(activated == pairingId)
-                            activatedPairingId = activated
                             receiver.await()
+                            check(activatedPairingId == activated)
                         }
                         check(entry.state.value.activatedPairingId == pairingId)
                     } finally {
@@ -97,6 +100,7 @@ internal class DisposableReceiver private constructor(
     }
 
     private suspend fun finishPairing(relay: ReceiverRelay, token: String) {
+        val exchange = checkNotNull(exchange)
         val init = nextSenderRelay(relay)
         val reply = try {
             exchange.acceptInit(init)
@@ -115,6 +119,8 @@ internal class DisposableReceiver private constructor(
             confirmation.fill(0)
         }
         check(exchange.confirmed)
+        keyFingerprint = pairingKeyFingerprint(exchange.messageKey)
+        onCheckpoint(checkpoint())
         val api = PairingApi(baseUrl, identityCalls(client)).apply {
             accessTokenProvider = { token }
         }
@@ -137,7 +143,7 @@ internal class DisposableReceiver private constructor(
         check(issued.receiverId == receiverId && issued.receiverToken.isNotBlank())
         receiverToken = issued.receiverToken
         pairingToken = null
-        onCredentialIssued(issued.receiverToken)
+        onCheckpoint(checkpoint())
     }
 
     private suspend fun nextSenderRelay(relay: ReceiverRelay): ByteArray {
@@ -171,6 +177,7 @@ internal class DisposableReceiver private constructor(
                 )
                 check(Instant.parse(ready.expiresAt) == expiresAt)
                 activatedPairingId = checkNotNull(pairingId)
+                onCheckpoint(checkpoint())
                 return
             }
             val state = checkNotNull(decodeSessionEvent(text, sessionId))
@@ -188,6 +195,7 @@ internal class DisposableReceiver private constructor(
         pairingId = session.pairingId
         senderId = session.senderId
         if (active(session)) activatedPairingId = checkNotNull(session.pairingId)
+        onCheckpoint(checkpoint())
     }
 
     private fun active(session: PairingSession) =
@@ -218,16 +226,28 @@ internal class DisposableReceiver private constructor(
     @Synchronized
     override fun close() {
         delivery?.close()
-        exchange.close()
+        exchange?.close()
         receiverToken = null
         pairingToken = null
     }
+
+    fun checkpoint(): ReceiverCheckpoint = ReceiverCheckpoint(
+        receiverId,
+        sessionId,
+        expiresAt.toString(),
+        senderId,
+        pairingId,
+        activatedPairingId,
+        pairingToken,
+        receiverToken,
+        keyFingerprint
+    )
 
     companion object {
         suspend fun provision(
             baseUrl: String,
             client: OkHttpClient = serviceHttpClient(debug = false),
-            onCredentialIssued: (String) -> Unit = {}
+            onCheckpoint: (ReceiverCheckpoint) -> Unit = {}
         ): DisposableReceiver = safeReceiverOperation("provisioning") {
             val created = PairingApi(baseUrl, identityCalls(client))
                 .postPairingSessionsWithHttpInfo(CreateRequest(CreateRequest.Mode.new_receiver))
@@ -237,10 +257,68 @@ internal class DisposableReceiver private constructor(
             check(created.session.senderId == null && created.session.pairingId == null)
             check(!created.session.senderConfirmed && !created.session.receiverConfirmed)
             check(created.pairingToken.isNotBlank())
-            DisposableReceiver(baseUrl, client, created, onCredentialIssued)
+            DisposableReceiver(
+                baseUrl,
+                client,
+                created.session.receiverId,
+                created.session.sessionId,
+                Instant.parse(created.session.expiresAt),
+                created.pairingToken,
+                onCheckpoint
+            )
+        }
+
+        fun restore(baseUrl: String, client: OkHttpClient, checkpoint: ReceiverCheckpoint) =
+            DisposableReceiver(
+                baseUrl,
+                client,
+                checkpoint.receiverId,
+                checkpoint.sessionId,
+                Instant.parse(checkpoint.expiresAt),
+                null,
+                {}
+            ).apply {
+                started = true
+                senderId = checkpoint.senderId
+                pairingId = checkpoint.pairingId
+                activatedPairingId = checkpoint.activatedPairingId
+                pairingToken = checkpoint.pairingToken
+                receiverToken = checkpoint.receiverToken
+                keyFingerprint = checkpoint.keyFingerprint
+            }
+    }
+}
+
+@Serializable
+internal class ReceiverCheckpoint(
+    val receiverId: String,
+    val sessionId: String,
+    val expiresAt: String,
+    val senderId: String?,
+    val pairingId: String?,
+    val activatedPairingId: String?,
+    val pairingToken: String?,
+    val receiverToken: String?,
+    val keyFingerprint: ByteArray?
+) {
+    fun verifyKey(pairing: OwnPairing) {
+        check(
+            pairing.pairingId == activatedPairingId && pairing.receiverId == receiverId &&
+                pairing.keyUsable
+        ) { "Smoke Pairing was not restored" }
+        val fingerprint = pairingKeyFingerprint(checkNotNull(pairing.key))
+        try {
+            check(MessageDigest.isEqual(checkNotNull(keyFingerprint), fingerprint)) {
+                "Smoke Pairing key changed"
+            }
+        } finally {
+            fingerprint.fill(0)
         }
     }
 }
+
+private fun pairingKeyFingerprint(key: ByteArray): ByteArray =
+    MessageDigest.getInstance("SHA-256").digest(key)
 
 private fun messageType(text: String) = Json.parseToJsonElement(text).jsonObject
     .getValue("type").jsonPrimitive.content
