@@ -34,6 +34,7 @@ import com.buddylabs.pinglide.ui.components.AnchoredPairingTestAction
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.TestMessageAction
 import com.buddylabs.pinglide.ui.components.runUiTestShell
+import com.buddylabs.pinglide.ui.components.withSystemFontScale
 import java.time.Instant
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -75,9 +76,14 @@ internal fun assertNoticeExpiresAtRecommendedTimeout(
     compose.setContent {
         LocalizedContent(AppLanguage.SimplifiedChinese) {
             PinGlideTheme {
-                AnchoredPairingTestAction(action, accessibility, true, 0f) { _, send, divider ->
+                AnchoredPairingTestAction(action, accessibility, true, 0f) {
+                        _,
+                        send,
+                        divider,
+                        sendAnchor
+                    ->
                     Column {
-                        Button(onClick = send) { Text(sendLabel) }
+                        Button(onClick = send, modifier = sendAnchor) { Text(sendLabel) }
                         HorizontalDivider(divider)
                     }
                 }
@@ -113,29 +119,25 @@ internal fun withShortHomeViewport(
 ) {
     val overrideSize = Regex("Override size: (\\d+x\\d+)").find(runUiTestShell("wm size"))
         ?.groupValues?.get(1)
-    val originalFont = runUiTestShell("settings get system font_scale").trim()
+    val originalHeight = compose.activity.resources.configuration.screenHeightDp
     val density = compose.activity.resources.displayMetrics.density
-    try {
-        runUiTestShell("settings put system font_scale 2.0")
-        runUiTestShell("wm size ${(366 * density).roundToInt()}x${(260 * density).roundToInt()}")
-        compose.waitUntil(5_000L) {
-            compose.runOnUiThread {
-                val configuration = compose.activity.resources.configuration
-                configuration.screenHeightDp <= 260 && configuration.fontScale == 2f
+    compose.withSystemFontScale(2f) {
+        try {
+            runUiTestShell(
+                "wm size ${(366 * density).roundToInt()}x${(260 * density).roundToInt()}"
+            )
+            compose.waitUntil(5_000L) {
+                compose.runOnUiThread {
+                    compose.activity.resources.configuration.screenHeightDp <= 260
+                }
             }
-        }
-        check()
-    } finally {
-        runUiTestShell("wm size ${overrideSize ?: "reset"}")
-        if (originalFont == "null") {
-            runUiTestShell("settings delete system font_scale")
-        } else {
-            runUiTestShell("settings put system font_scale $originalFont")
-        }
-        compose.waitUntil(5_000L) {
-            compose.runOnUiThread {
-                compose.activity.resources.configuration.fontScale ==
-                    (originalFont.toFloatOrNull() ?: 1f)
+            check()
+        } finally {
+            runUiTestShell("wm size ${overrideSize ?: "reset"}")
+            compose.waitUntil(5_000L) {
+                compose.runOnUiThread {
+                    compose.activity.resources.configuration.screenHeightDp == originalHeight
+                }
             }
         }
     }
@@ -153,6 +155,7 @@ internal fun renderReadyHome(
     missingKeyId: String? = null,
     accessibilityManager: AccessibilityManager? = null,
     testDelivery: DeliveryService? = null,
+    smsGranted: Boolean = true,
     onRemove: suspend (String) -> Unit
 ): HomeViewModel {
     val store = HomePairingStore(
@@ -217,7 +220,7 @@ internal fun renderReadyHome(
                 PinGlideTheme {
                     HomeScreen(
                         state,
-                        smsGranted = true,
+                        smsGranted = smsGranted,
                         smsRecovery = SmsRecovery.Idle,
                         home = home,
                         onRestoreSms = {},

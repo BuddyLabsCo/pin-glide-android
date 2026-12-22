@@ -2,8 +2,8 @@ package com.buddylabs.pinglide.ui.components
 
 import android.view.View
 import android.widget.TextView
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -25,13 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -58,13 +58,7 @@ internal fun PairingTestAction(
     ) -> Unit
 ) {
     val state by action.state.collectAsState()
-    val context = LocalContext.current
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(state.announceReceived) {
-        if (action.consumeSuccess()) {
-            Toast.makeText(context, R.string.pairing_test_received, Toast.LENGTH_SHORT).show()
-        }
-    }
     content(
         {
             PairingTestButton(state.pending) {
@@ -73,7 +67,7 @@ internal fun PairingTestAction(
                         TEST_NOTICE_MILLIS,
                         containsText = true
                     ) ?: TEST_NOTICE_MILLIS,
-                    announceSuccess = true
+                    expireAllFeedback = true
                 )
             }
         },
@@ -102,12 +96,18 @@ internal fun PairingTestAction(
 
 @Composable
 private fun PairingTestButton(pending: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Button(
         onClick = onClick,
         enabled = !pending,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-            liveRegion = LiveRegionMode.Polite
-        },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .alpha(if (pending) 0.38f else 1f).semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        colors = ButtonDefaults.buttonColors(
+            disabledContainerColor = colors.primary,
+            disabledContentColor = colors.onPrimary
+        ),
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
     ) {
         Icon(painterResource(R.drawable.ic_send), null, Modifier.size(22.dp))
@@ -153,28 +153,20 @@ internal fun AnchoredPairingTestAction(
     active: Boolean,
     headerBottom: Float,
     modifier: Modifier = Modifier,
+    recoveryNotice: TestMessageOutcome? = null,
+    headerTop: Float = Float.POSITIVE_INFINITY,
     content: @Composable (
         state: TestMessageState,
         send: () -> Unit,
-        feedbackAnchor: Modifier
+        feedbackAnchor: Modifier,
+        sendAnchor: Modifier
     ) -> Unit
 ) {
-    val state by action.state.collectAsState()
-    val notice = state.outcome?.takeIf { active }
-    val label = notice?.detailsNoticeLabel
-    val removed = notice?.pairingRemoved == true
-    val alignNoticeBottom = notice?.feedbackResult == DeliveryResult.Offline ||
-        notice?.feedbackResult == DeliveryResult.AckTimeout
-    val uncertain = notice?.feedbackResult == DeliveryResult.Uncertain
-    val message = if (label == null) "" else stringResource(label)
-    val status = if (removed) {
-        val alias = notice.targetAlias.ifBlank { stringResource(R.string.home_target_device) }
-        stringResource(R.string.pairing_test_target_result, alias, message)
-    } else {
-        message
-    }
+    val actionState by action.state.collectAsState()
+    val state = recoveryNotice?.let { TestMessageState(outcome = it) } ?: actionState
     var dividerTop by remember { mutableFloatStateOf(0f) }
     var dividerVisible by remember { mutableStateOf(false) }
+    var sendVisible by remember { mutableStateOf(false) }
     var viewportTop by remember { mutableFloatStateOf(0f) }
     Box(modifier.onGloballyPositioned { viewportTop = it.positionInRoot().y }) {
         content(
@@ -190,23 +182,61 @@ internal fun AnchoredPairingTestAction(
             Modifier.onGloballyPositioned {
                 dividerTop = it.positionInRoot().y
                 dividerVisible = it.boundsInRoot().height > 0f
-            }
+            },
+            Modifier.onGloballyPositioned { sendVisible = it.boundsInRoot().height > 0f }
         )
-        PairingTestStatus(
-            message = status,
-            modifier = Modifier.align(Alignment.Center)
+        AnchoredTestFeedback(
+            state.outcome.takeIf { active },
+            dividerTop - viewportTop,
+            dividerVisible,
+            headerBottom - viewportTop,
+            sendVisible || dividerVisible,
+            dividerVisible && headerTop >= viewportTop
         )
-        if (label != null && (dividerVisible || removed || alignNoticeBottom || uncertain)) {
-            PairingTestNotice(
-                message = message,
-                anchor = (dividerTop - viewportTop).takeIf { dividerVisible || alignNoticeBottom },
-                headerBottom = if (removed) headerBottom - viewportTop else 0f,
-                alignBottom = alignNoticeBottom,
-                bottomOffset = 164.dp.takeIf { uncertain },
-                modifier = Modifier.matchParentSize()
-            )
-        }
     }
+}
+
+@Composable
+private fun BoxScope.AnchoredTestFeedback(
+    notice: TestMessageOutcome?,
+    anchor: Float,
+    dividerVisible: Boolean,
+    headerBottom: Float,
+    sendOrDividerVisible: Boolean,
+    titleAndDividerVisible: Boolean
+) {
+    val label = notice?.detailsNoticeLabel
+    val message = label?.let { stringResource(it) }.orEmpty()
+    val result = notice?.feedbackResult
+    val removed = notice?.pairingRemoved == true
+    val alignBottom = result in setOf(DeliveryResult.Offline, DeliveryResult.AckTimeout)
+    val fallbackEligible = result in setOf(
+        DeliveryResult.SendFailed,
+        DeliveryResult.Interrupted,
+        DeliveryResult.RequestError,
+        DeliveryResult.NoKey,
+        DeliveryResult.LoginRequired,
+        DeliveryResult.AccessRefreshed
+    )
+    val status = if (label != null && (removed || fallbackEligible)) {
+        val alias = checkNotNull(notice).targetAlias.ifBlank {
+            stringResource(R.string.home_target_device)
+        }
+        stringResource(R.string.pairing_test_target_result, alias, message)
+    } else {
+        message
+    }
+    PairingTestStatus(status, Modifier.align(Alignment.Center))
+    if (label == null || (!sendOrDividerVisible && result == DeliveryResult.Received)) return
+    val fallback = !dividerVisible && fallbackEligible
+    PairingTestNotice(
+        message = if (!titleAndDividerVisible && fallbackEligible) status else message,
+        anchor = anchor.takeIf { dividerVisible || alignBottom },
+        headerBottom = if (removed || fallback) headerBottom else 0f,
+        alignBottom = alignBottom,
+        bottomOffset = 164.dp.takeIf { result == DeliveryResult.Uncertain },
+        modifier = Modifier.matchParentSize()
+    )
 }
 
 @Composable

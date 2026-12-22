@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import com.buddylabs.pinglide.R
+import com.buddylabs.pinglide.domain.forwarding.TestMessageOutcome
 import com.buddylabs.pinglide.domain.pairing.PairingChange
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.TargetDevice
@@ -106,15 +108,18 @@ internal fun TargetDetailsSheet(
     onRename: (String) -> Unit,
     onRemove: () -> Unit,
     onClearAction: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    recoveryNotice: TestMessageOutcome? = null
 ) {
     var page by rememberSaveable(target.pairingId) { mutableStateOf(DetailsPage.Details) }
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
     var restoreRemovalFocus by rememberSaveable(target.pairingId) { mutableStateOf(false) }
     val removalFocus = remember { FocusRequester() }
-    LaunchedEffect(page, target.pairingId) {
-        testMessage.enter(target.pairingId.takeIf { page == DetailsPage.Details })
+    LaunchedEffect(page, target.pairingId, recoveryNotice) {
+        if (recoveryNotice == null) {
+            testMessage.enter(target.pairingId.takeIf { page == DetailsPage.Details })
+        }
     }
     var draft by rememberSaveable(target.pairingId) { mutableStateOf(target.alias) }
     val pending by rememberUpdatedState(action.pending)
@@ -145,6 +150,7 @@ internal fun TargetDetailsSheet(
     val colors = MaterialTheme.colorScheme
     val accessibility = LocalAccessibilityManager.current
     var headerBottom by remember(target.pairingId) { mutableFloatStateOf(0f) }
+    var headerTop by remember(target.pairingId) { mutableFloatStateOf(0f) }
     val confirmation = stringResource(R.string.home_renamed)
         .takeIf { action.result == PairingChange.Renamed }
     val sheetShadow = remember { TargetSheetShadow() }
@@ -183,12 +189,10 @@ internal fun TargetDetailsSheet(
             accessibility,
             showingDetails,
             headerBottom,
-            Modifier.onGloballyPositioned(sheetShadow::update)
-        ) {
-                testState,
-                sendTest,
-                anchor
-            ->
+            Modifier.onGloballyPositioned(sheetShadow::update),
+            recoveryNotice = recoveryNotice,
+            headerTop = headerTop
+        ) { testState, sendTest, anchor, sendAnchor ->
             Column(contentModifier) {
                 val header = if (testState.outcome?.pairingRemoved == true) {
                     Modifier.zIndex(1f).offset { IntOffset(0, scroll.value) }
@@ -199,7 +203,10 @@ internal fun TargetDetailsSheet(
                 TargetDetailsHeader(
                     title,
                     subtitle,
-                    header.onGloballyPositioned { headerBottom = it.boundsInRoot().bottom }
+                    header.onGloballyPositioned {
+                        headerBottom = it.boundsInRoot().bottom
+                        headerTop = it.positionInRoot().y
+                    }
                         .padding(bottom = if (showingDetails) 14.dp else 18.dp),
                     confirmation.takeIf { showingDetails }
                 )
@@ -211,9 +218,11 @@ internal fun TargetDetailsSheet(
                         testState,
                         sendTest,
                         anchor,
+                        sendAnchor,
                         onSelect,
                         removalFocus,
                         renameSaved = action.result == PairingChange.Renamed,
+                        authorized = recoveryNotice == null,
                         onRename = {
                             draft = target.alias
                             testMessage.leave()
@@ -346,9 +355,11 @@ private fun TargetDetailsActions(
     testState: TestMessageState,
     sendTest: () -> Unit,
     feedbackAnchor: Modifier,
+    sendAnchor: Modifier,
     onSelect: (Boolean) -> Unit,
     removalFocus: FocusRequester,
     renameSaved: Boolean,
+    authorized: Boolean,
     onRename: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -358,7 +369,10 @@ private fun TargetDetailsActions(
     val disabledAlpha = 0.38f
     val divider = colors.onSurface.copy(alpha = 0.17f)
     val dividerThickness = if (offline) 1.dp else 0.5.dp
-    val danger = colorResource(R.color.error_emblem)
+    val actionAlpha = if (authorized) 1f else disabledAlpha
+    val actionIconTint = colors.onSurfaceVariant.copy(alpha = actionAlpha)
+    val danger = colorResource(R.color.error_emblem).copy(alpha = actionAlpha)
+    val keyEnabled = authorized && target.keyUsable
     Column(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainer)) {
         TargetDetailsRow(
             R.drawable.ic_sms,
@@ -367,19 +381,19 @@ private fun TargetDetailsActions(
         ) {
             TargetReceiveSwitch(
                 checked = target.enabled,
-                enabled = target.keyUsable,
+                enabled = keyEnabled,
                 label = stringResource(R.string.home_receive, name),
                 onSelect = onSelect
             )
         }
         HorizontalDivider(thickness = dividerThickness, color = divider)
-        val testEnabled = target.keyUsable && !testState.pending
+        val testEnabled = keyEnabled && !testState.pending
         val testAlpha = if (testEnabled) 1f else disabledAlpha
         val testIconTint = colors.onSurfaceVariant.copy(alpha = testAlpha)
         TargetDetailsRow(
             R.drawable.ic_send,
             testMessageButtonLabel(testState.pending),
-            Modifier.clickable(enabled = testEnabled, role = Role.Button, onClick = sendTest)
+            sendAnchor.clickable(enabled = testEnabled, role = Role.Button, onClick = sendTest)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             color = colors.onSurface.copy(alpha = testAlpha),
             iconTint = testIconTint
@@ -406,24 +420,32 @@ private fun TargetDetailsActions(
         TargetDetailsRow(
             R.drawable.ic_edit,
             stringResource(R.string.home_rename),
-            Modifier.clickable(role = Role.Button, onClick = onRename)
+            Modifier.clickable(enabled = authorized, role = Role.Button, onClick = onRename),
+            color = colors.onSurface.copy(alpha = actionAlpha),
+            iconTint = actionIconTint
         ) {
             Icon(
                 painterResource(R.drawable.ic_chevron),
                 null,
                 Modifier.size(20.dp),
-                colors.onSurfaceVariant
+                actionIconTint
             )
         }
         HorizontalDivider(thickness = dividerThickness, color = divider)
         TargetDetailsRow(
             R.drawable.ic_delete,
             stringResource(R.string.home_remove),
-            Modifier.focusRequester(removalFocus).clickable(role = Role.Button, onClick = onRemove),
+            Modifier.focusRequester(removalFocus)
+                .clickable(enabled = authorized, role = Role.Button, onClick = onRemove),
             color = danger,
             iconTint = danger
         ) {
-            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(20.dp), danger)
+            Icon(
+                painterResource(R.drawable.ic_chevron),
+                null,
+                Modifier.size(20.dp),
+                danger
+            )
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
+import com.buddylabs.pinglide.domain.forwarding.TestMessageLoginLossNotice
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.RestorationState
@@ -100,7 +101,7 @@ internal fun AcceptedNavigation(
         completeEntry()
     }
     val cameraHost = if (onboarding) PairingHost.Onboarding else PairingHost.Home
-    LoginLossNoticeHost(testMessages, state, entry, onboarding) {
+    LoginLossNoticeHost(testMessages, state, entry, onboarding) { recoveryNotice ->
         key(cameraHost) {
             PairingCameraGate(pairing, state, cameraHost) { onScan, onRecover ->
                 when {
@@ -143,7 +144,8 @@ internal fun AcceptedNavigation(
                                 onRecover()
                             }.takeIf { pairing.supportsRecovery },
                             highlightedPairingId = entry.duplicatePairingId,
-                            settings = settings
+                            settings = settings,
+                            recoveryNotice = recoveryNotice
                         )
                     }
                 }
@@ -180,47 +182,66 @@ private fun LoginLossNoticeHost(
     state: HomeState,
     entry: PairingEntryState,
     onboarding: Boolean,
-    content: @Composable () -> Unit
+    content: @Composable (TestMessageLoginLossNotice?) -> Unit
 ) {
+    if (testMessages == null) {
+        Box(Modifier.fillMaxSize()) { content(null) }
+        return
+    }
+    val notice by testMessages.loginLossNotice.collectAsState()
+    val details = notice?.takeIf {
+        state.needsLogin() && !onboarding && it.fromHome && !it.priorUncertainty &&
+            testMessages.isLoginLossNoticeCurrent(it.session) &&
+            state.targets.any { target -> target.pairingId == it.pairingId }
+    }
     Box(Modifier.fillMaxSize()) {
-        content()
-        if (testMessages != null) {
-            LoginLossDeliveryNotice(
-                testMessages,
-                state,
-                !entry.isVisible(state) || state.needsPairingLogin(onboarding, entry),
-                Modifier.align(Alignment.BottomCenter)
-            )
-        }
+        content(details)
+        LoginLossDeliveryNotice(
+            testMessages,
+            notice,
+            state,
+            !entry.isVisible(state) || state.needsPairingLogin(onboarding, entry),
+            Modifier.align(Alignment.BottomCenter),
+            insideDetails = details != null
+        )
     }
 }
 
 @Composable
 private fun LoginLossDeliveryNotice(
     testMessages: PairingTestMessage,
+    notice: TestMessageLoginLossNotice?,
     state: HomeState,
     destinationVisible: Boolean,
-    modifier: Modifier
+    modifier: Modifier,
+    insideDetails: Boolean
 ) {
-    val notice by testMessages.loginLossNotice.collectAsState()
-    val session = notice ?: return
+    notice ?: return
+    val session = notice.session
     val current = testMessages.isLoginLossNoticeCurrent(session)
-    LaunchedEffect(session, current, state.generation, state.owner, state.authorization) {
-        if (!current) testMessages.dismissLoginLossNotice(session)
+    LaunchedEffect(notice, current, state.generation, state.owner, state.authorization) {
+        if (!current) testMessages.dismissLoginLossNotice(notice)
     }
     if (!current || !destinationVisible || !state.needsLogin()) return
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(session) {
+    LaunchedEffect(notice) {
         delay(
             accessibility?.calculateRecommendedTimeoutMillis(
                 TEST_NOTICE_MILLIS,
                 containsText = true
             ) ?: TEST_NOTICE_MILLIS
         )
-        testMessages.dismissLoginLossNotice(session)
+        testMessages.dismissLoginLossNotice(notice)
     }
+    if (insideDetails) return
     FeedbackPill(
-        stringResource(R.string.home_test_uncertain_notice),
+        stringResource(
+            if (notice.priorUncertainty) {
+                R.string.home_test_uncertain_notice
+            } else {
+                R.string.home_test_login_notice
+            }
+        ),
         accessible = true,
         modifier = modifier.navigationBarsPadding().padding(
             bottom = 24.dp,
@@ -293,7 +314,8 @@ private fun HomeDestination(
     onAdd: () -> Unit,
     highlightedPairingId: String?,
     onRecover: (() -> Unit)?,
-    settings: @Composable (onDismiss: () -> Unit) -> Unit
+    settings: @Composable (onDismiss: () -> Unit) -> Unit,
+    recoveryNotice: TestMessageLoginLossNotice?
 ) {
     val settingsOpen by home.settingsOpen.collectAsState()
     val restoration by home.loginRestoration.collectAsState()
@@ -313,7 +335,8 @@ private fun HomeDestination(
             onAdd = onAdd,
             highlightedPairingId = highlightedPairingId,
             onRecover = onRecover,
-            onSettings = { home.showSettings(true) }
+            onSettings = { home.showSettings(true) },
+            recoveryNotice = recoveryNotice
         )
     }
     if (settingsOpen && state.authorization != AuthorizationState.RegistrationRevoked) {
