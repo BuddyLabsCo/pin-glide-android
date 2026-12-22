@@ -53,10 +53,7 @@ class SuccessfulSenderSmokeTest {
         }
         check(DeviceInfo(app).senderName() == senderName(runId))
         checkpoint.save(RestartCheckpoint(Process.myPid()))
-        withSmokeFailureCleanup({
-            recordSmokeFailureSurface()
-            cleanup(checkpoint)
-        }) {
+        withSmokeFailureCleanup({ cleanupAfterFailure(checkpoint) }) {
             loginAndPair(runId, checkpoint)
         }
     }
@@ -132,7 +129,7 @@ class SuccessfulSenderSmokeTest {
             InstrumentationRegistry.getArguments().getString("smokeCleanupOnly") == "true"
         if (cleanupOnly && !checkpoint.exists()) {
             check(store.read().identity == null) { "Smoke cleanup checkpoint is missing" }
-            Log.i("SenderSmoke", "Cleanup verified")
+            Log.i("SenderSmoke", "Cleanup verified ${smokeInvocation()}")
             return
         }
         if (cleanupOnly) {
@@ -140,10 +137,7 @@ class SuccessfulSenderSmokeTest {
             return
         }
         Log.i("SenderSmoke", "Restore started")
-        withSmokeFailureCleanup({
-            recordSmokeFailureSurface()
-            cleanup(checkpoint)
-        }) {
+        withSmokeFailureCleanup({ cleanupAfterFailure(checkpoint) }) {
             val saved = checkpoint.load()
             val senderId = checkNotNull(saved.senderId)
             val savedReceiver = checkNotNull(saved.receiver)
@@ -180,7 +174,7 @@ class SuccessfulSenderSmokeTest {
             check(app.credentialRenewal.state.value == AuthorizationState.RegistrationClosed)
             check(store.read().closedSenderIds.contains(senderId))
             checkpoint.clear()
-            Log.i("SenderSmoke", "Teardown verified")
+            Log.i("SenderSmoke", "Teardown verified ${smokeInvocation()}")
         }
     }
 
@@ -191,11 +185,17 @@ class SuccessfulSenderSmokeTest {
             recoverSmokeRun(saved, store::read, teardown::cleanupOnly)
         }
         checkpoint.clear()
-        Log.i("SenderSmoke", "Cleanup verified")
+        Log.i("SenderSmoke", "Cleanup verified ${smokeInvocation()}")
+    }
+
+    private suspend fun cleanupAfterFailure(checkpoint: SmokeCheckpoint) {
+        recordSmokeFailureSurface()
+        cleanup(checkpoint)
     }
 
     @Suppress("SwallowedException")
     private suspend fun smokePhase(action: suspend () -> Unit) {
+        Log.i("SenderSmoke", "Invocation started ${checkNotNull(smokeInvocation())}")
         try {
             action()
         } catch (failure: Throwable) {

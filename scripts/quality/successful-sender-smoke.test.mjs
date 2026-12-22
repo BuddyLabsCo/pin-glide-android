@@ -14,15 +14,24 @@ const debugInstall = "install -r app/build/outputs/apk/debug/app-debug.apk";
 const testInstall = "install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk";
 const sensitive = "private-fixture-value";
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const login = "loginAndPair";
+const restore = "restoreDeliverAndTeardown";
+const recovery = `${restore}-recovery`;
+const home = "shell input keyevent KEYCODE_HOME";
+const captureScreen = "exec-out screencap -p";
+const pngFor = name => Buffer.concat([png, Buffer.from(name)]);
 
 async function runFixture(t, mode) {
   const directory = mkdtempSync(join(tmpdir(), "sender-smoke-test-"));
   const calls = [];
   const deadlines = [];
-  const logs = ["I/SenderSmoke( 123): Login started", "I/SenderSmokeService( 123): HTTP 503",
-    `I/SenderSmoke( 123): ${sensitive}`, `I/SenderSmokeService( 123): HTTP 503 ${sensitive}`,
-    `I/Other( 123): ${sensitive}`];
-  let surface = "Sender";
+  const logs = [];
+  const milestone = message => logs.push(`I/SenderSmoke( 123): ${message}`);
+  let surface = "Other";
+  let invocation = "";
+  let inputVisible = false;
+  let homePressed = false;
+  let startupReady = false;
   const consoleLog = t.mock.method(console, "log", () => {});
   const consoleError = t.mock.method(console, "error", () => {});
   const response = (text = "", ok = true) => ({ ok, stdout: Buffer.from(text) });
@@ -35,18 +44,43 @@ async function runFixture(t, mode) {
       deadlines.push(timeout);
       if (command === "shell settings get global device_name") return response(" Original 'emulator' \r\n");
       if (command.startsWith("install -r") && mode === "install-fails") return response(sensitive, false);
-      if (command.includes("#loginAndPair")) {
-        if (["login-fails", "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible"].includes(mode)) {
+      if (command.includes("shell am instrument")) {
+        invocation = args[args.indexOf("smokeInvocation") + 1];
+        assert.ok([login, restore, recovery].includes(invocation));
+        surface = "Sender";
+        startupReady = false;
+        inputVisible = mode === "input-visible";
+        if (mode === "restore-init-fails" && invocation === restore) return complete(-2);
+        milestone(`Invocation started ${invocation}`);
+        const status = invocation === login ? 503 : invocation === restore ? 409 : 401;
+        logs.push(`I/SenderSmokeService( 123): HTTP ${status}`, `I/SenderSmoke( 123): ${sensitive}`,
+          `I/SenderSmokeService( 123): HTTP 503 ${sensitive}`, `I/Other( 123): ${sensitive}`);
+      }
+      if (invocation === login && command.includes(`#${login}`)) {
+        milestone("Login started");
+        if (["login-fails", "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible", "capture-focus-changes", "capture-input-changes"].includes(mode)) {
           const failureSurface = mode.startsWith("browser-") ? "Chrome" : "Sender";
-          logs.push(`I/SenderSmoke( 123): Failure surface loginAndPair ${failureSurface}`);
+          milestone(`Failure surface ${invocation} ${failureSurface}`);
           surface = mode === "browser-focus" ? "Chrome" : "Sender";
           return complete(-2);
         }
         if (mode === "login-skipped") return { ...complete(-4), ok: false };
         return complete(0);
       }
-      if (command.includes("#restoreDeliverAndTeardown")) {
-        if (mode === "teardown-fails") return complete(-2);
+      if (command.includes(`#${restore}`)) {
+        if (mode === "teardown-fails") {
+          milestone(`Failure surface ${invocation} Sender`);
+          milestone(`Cleanup verified ${invocation}`);
+          return complete(-2);
+        }
+        if (["sender-then-chrome", "chrome-then-sender"].includes(mode)) {
+          const first = mode === "sender-then-chrome" ? "Sender" : "Chrome";
+          const second = first === "Sender" ? "Chrome" : "Sender";
+          const failureSurface = invocation === restore ? first : second;
+          milestone(`Failure surface ${invocation} ${failureSurface}`);
+          milestone(`Failure surface ${invocation} Other`);
+          return complete(-2);
+        }
         if (["restore-interrupted", "restore-recovery-fails"].includes(mode) && command.includes("smokeCleanupOnly false")) {
           surface = "Chrome";
           return response(`partial instrumentation ${sensitive}`, false);
@@ -56,17 +90,38 @@ async function runFixture(t, mode) {
         if (mode === "restore-crashed" && command.includes("smokeCleanupOnly false")) {
           return response(`INSTRUMENTATION_RESULT: shortMsg=Process crashed. ${sensitive}\nINSTRUMENTATION_CODE: 0\n`);
         }
+        milestone(`${command.includes("smokeCleanupOnly true") ? "Cleanup" : "Teardown"} verified ${invocation}`);
         return complete(0);
       }
       if (command.startsWith("logcat -d")) return response(logs.join("\r\n"));
       if (command === "shell am force-stop com.android.chrome" && mode === "chrome-stop-fails") return response(sensitive, false);
-      if (command === start) surface = mode === "browser-focus" ? "Chrome" : "Sender";
+      if (command === stop) {
+        surface = "Other";
+        inputVisible = false;
+        startupReady = false;
+      }
+      if (command === home) {
+        surface = "Other";
+        homePressed = true;
+      }
+      if (command === start) {
+        if (mode === "relaunch-fails" && invocation) return response("Error: activity did not launch", false);
+        surface = mode === "browser-focus" ? "Chrome" : "Sender";
+        inputVisible = mode === "input-visible";
+        startupReady = homePressed;
+        homePressed = false;
+      }
       if (command === "shell dumpsys window") {
-        const component = surface === "Sender" ? activity : "com.android.chrome/com.example.BrowserActivity";
+        const component = surface === "Sender" ? activity : surface === "Chrome"
+          ? "com.android.chrome/com.example.BrowserActivity" : "com.android.launcher3/.Launcher";
         return response(`mCurrentFocus=Window{123 u0 ${component}}\n`);
       }
-      if (command === "shell dumpsys input_method") return response(`mInputShown=${mode === "input-visible"}\n`);
-      if (command === "exec-out screencap -p") return response(png);
+      if (command === "shell dumpsys input_method") return response(`mInputShown=${inputVisible}\n`);
+      if (command === captureScreen) {
+        if (!startupReady && mode === "capture-focus-changes") surface = "Chrome";
+        if (!startupReady && mode === "capture-input-changes") inputVisible = true;
+        return response(pngFor(startupReady ? "startup" : invocation));
+      }
       return response();
     });
     const reports = join(directory, "build", "successful-sender-smoke");
@@ -121,20 +176,60 @@ test("failed login still invokes cleanup and captures safe failure and startup e
   assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="0" skipped="0"/);
   assert.match(evidence["logcat.txt"], /Login started/);
   assert.match(evidence["service-diagnostics.txt"], /HTTP 503/);
-  assert.equal(evidence["loginAndPair-failure-sender.png"], png.toString());
-  assert.equal(evidence["post-failure-sender.png"], png.toString());
+  assert.equal(evidence["loginAndPair-failure-sender.png"], pngFor(login).toString());
+  assert.equal(evidence["post-failure-sender.png"], pngFor("startup").toString());
   const chromeStop = calls.indexOf("shell am force-stop com.android.chrome");
   const capture = calls.indexOf("exec-out screencap -p");
   assert.ok(chromeStop >= 0 && capture >= 0 && chromeStop < capture);
   assert.ok(capture < calls.indexOf(phaseCalls(calls)[1]), "current failure evidence precedes cleanup");
+  const afterCleanup = calls.slice(calls.indexOf(phaseCalls(calls)[1]) + 1);
+  const stopped = afterCleanup.indexOf(stop);
+  const homed = afterCleanup.indexOf(home);
+  const relaunched = afterCleanup.indexOf(start);
+  const startupCapture = afterCleanup.indexOf(captureScreen);
+  assert.ok(stopped >= 0 && homed > stopped && relaunched > homed && startupCapture > relaunched,
+    "startup evidence requires stopping Sender, going Home, relaunching, and capturing in order");
 });
 
-test("teardown failure fails the smoke even after successful login and Pairing", async t => {
+test("completed teardown after a failed restore preserves the failure without another cleanup", async t => {
   const { result, calls, evidence } = await runFixture(t, "teardown-fails");
   assert.equal(result, 1);
   assert.equal(phaseCalls(calls).length, 2);
   assert.match(evidence["loginAndPair.xml"], /failures="0" skipped="0"/);
   assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0"/);
+  assert.match(evidence["logcat.txt"], /Cleanup verified restoreDeliverAndTeardown/);
+  assert.equal(evidence["restoreDeliverAndTeardown-recovery.xml"], undefined);
+});
+
+test("JUnit initialization failure before restore enters its body still requires cleanup recovery", async t => {
+  const { result, calls, deadlines, evidence } = await runFixture(t, "restore-init-fails");
+  assert.equal(result, 1);
+  const phases = phaseCalls(calls);
+  assert.equal(phases.length, 3);
+  assert.match(phases[1], /#restoreDeliverAndTeardown .*smokeCleanupOnly false/);
+  assert.match(phases[2], /#restoreDeliverAndTeardown .*smokeCleanupOnly true .*smokeInvocation restoreDeliverAndTeardown-recovery/);
+  assertRestart(calls, phases[1], phases[2]);
+  assert.equal(new Set(phases.map(call => call.match(/smokeRunId ([a-z0-9]+)/)[1])).size, 1);
+  assert.equal(deadlines[calls.indexOf(phases[2])], 25 * 60 * 1000);
+  assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0".*instrumentation failed/);
+  assert.match(evidence["restoreDeliverAndTeardown-recovery.xml"], /failures="0" skipped="0"/);
+  assert.match(evidence["service-diagnostics.txt"], /restoreDeliverAndTeardown \(invocation boundary unavailable\)\n\nrestoreDeliverAndTeardown-recovery\nI\/SenderSmokeService\( 123\): HTTP 401/);
+});
+
+test("activity relaunch failure still attempts bounded cleanup-only instrumentation", async t => {
+  const { result, calls, deadlines, evidence } = await runFixture(t, "relaunch-fails");
+  assert.equal(result, 1);
+  const phases = phaseCalls(calls);
+  assert.equal(phases.length, 2);
+  assert.match(phases[1], /#restoreDeliverAndTeardown .*smokeCleanupOnly true .*smokeInvocation restoreDeliverAndTeardown-recovery/);
+  const between = calls.slice(calls.indexOf(phases[0]) + 1, calls.indexOf(phases[1]));
+  assert.equal(between.filter(call => call === stop).length, 2);
+  assert.equal(between.filter(call => call === start).length, 2);
+  assertRestart(calls, phases[0], phases[1]);
+  assert.equal(new Set(phases.map(call => call.match(/smokeRunId ([a-z0-9]+)/)[1])).size, 1);
+  assert.equal(deadlines[calls.indexOf(phases[1])], 25 * 60 * 1000);
+  assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0".*interrupted/);
+  assert.match(evidence["restoreDeliverAndTeardown-recovery.xml"], /failures="0" skipped="0"/);
 });
 
 for (const mode of ["restore-interrupted", "restore-crashed"]) {
@@ -188,9 +283,45 @@ test("instrumented browser failure is redacted even after the Sender regains foc
   assert.match(evidence["ui-evidence.txt"], /loginAndPair foreground at collection: Sender/);
   assert.match(evidence["ui-evidence.txt"], /loginAndPair failure screenshot redacted/);
   assert.equal(evidence["loginAndPair-failure-sender.png"], undefined);
-  assert.equal(evidence["post-failure-sender.png"], png.toString());
+  assert.equal(evidence["post-failure-sender.png"], pngFor("startup").toString());
   assert.ok(calls.indexOf("shell dumpsys window") < calls.indexOf(phaseCalls(calls)[1]));
 });
+
+for (const [mode, restoreSurface, recoverySurface] of [["sender-then-chrome", "Sender", "Chrome"], ["chrome-then-sender", "Chrome", "Sender"]]) {
+  test(`${mode} attributes the first failure surface and diagnostics to each invocation`, async t => {
+    const { result, calls, evidence } = await runFixture(t, mode);
+    assert.equal(result, 1);
+    assert.equal(phaseCalls(calls).length, 3);
+    for (const [name, surface] of [[restore, restoreSurface], [recovery, recoverySurface]]) {
+      assert.match(evidence["ui-evidence.txt"], new RegExp(`${name} failure surface: ${surface}`));
+      assert.match(evidence["ui-evidence.txt"], new RegExp(`${name} foreground at collection: Sender`));
+      if (surface === "Sender") {
+        assert.equal(evidence[`${name}-failure-sender.png`], pngFor(name).toString());
+      } else {
+        assert.equal(evidence[`${name}-failure-sender.png`], undefined);
+        assert.match(evidence["ui-evidence.txt"], new RegExp(`${name} failure screenshot redacted`));
+      }
+    }
+    assert.equal(evidence["post-failure-sender.png"], pngFor("startup").toString());
+    assert.match(evidence["service-diagnostics.txt"], /restoreDeliverAndTeardown\nI\/SenderSmokeService\( 123\): HTTP 409\nrestoreDeliverAndTeardown-recovery\nI\/SenderSmokeService\( 123\): HTTP 401\n$/);
+    assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0"/);
+    assert.match(evidence["restoreDeliverAndTeardown-recovery.xml"], /failures="1" skipped="0"/);
+  });
+}
+
+for (const mode of ["capture-focus-changes", "capture-input-changes"]) {
+  test(`${mode} discards the captured PNG when the post-capture guard fails`, async t => {
+    const { result, calls, evidence } = await runFixture(t, mode);
+    assert.equal(result, 1);
+    const capture = calls.indexOf(captureScreen);
+    const cleanup = calls.indexOf(phaseCalls(calls)[1]);
+    assert.ok(capture >= 0 && cleanup > capture, "failure capture was attempted before cleanup");
+    assert.equal(evidence["loginAndPair-failure-sender.png"], undefined);
+    assert.match(evidence["ui-evidence.txt"], /loginAndPair failure screenshot redacted/);
+    assert.equal(evidence["post-failure-sender.png"], pngFor("startup").toString());
+    assert.equal(calls.filter(call => call === captureScreen).length, 2);
+  });
+}
 
 for (const mode of ["browser-focus", "chrome-stop-fails", "input-visible"]) {
   test(`${mode} prevents any screen capture while retaining safe failure evidence`, async t => {

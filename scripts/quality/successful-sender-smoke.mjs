@@ -12,7 +12,7 @@ const runner = `${app}.test/com.buddylabs.pinglide.app.PinGlideTestRunner`;
 const testClass = "com.buddylabs.pinglide.smoke.SuccessfulSenderSmokeTest";
 const phaseTimeout = 25 * 60 * 1000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const milestone = /^I\/SenderSmoke\( *\d+\): (Browser form submitted|Login started|Login established|Pairing started|Pairing activated|Restore started|Target restored|Test message received|Teardown started|Teardown verified|Cleanup started|Cleanup verified|Smoke phase failed|Failure surface (loginAndPair|restoreDeliverAndTeardown) (Sender|Chrome|Other))$/;
+const milestone = /^I\/SenderSmoke\( *\d+\): (Browser form submitted|Login started|Login established|Pairing started|Pairing activated|Restore started|Target restored|Test message received|Teardown started|Cleanup started|Smoke phase failed|(?:Invocation started|Teardown verified|Cleanup verified) (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?)|Failure surface (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?) (Sender|Chrome|Other))$/;
 const service = /^I\/SenderSmokeService\( *\d+\): (HTTP [1-5]\d{2}|HTTP transport failure|Login (Restoring|Entry|Cancelled|Loading|Error|Unavailable|RestorationError|StorageError|FirstDevice|Revoked|Welcome)|Delivery (Received|Offline|Rejected|SendFailed|AckTimeout|Interrupted|RequestError|InvalidPairing|InvalidPayload|UnsupportedEncryption|DuplicateTarget|Uncertain|NoKey|LoginRequired|AccessRefreshed|null))$/;
 const executeFile = promisify(execFile);
 const outputLines = result => result.stdout.toString().replaceAll("\r", "").split("\n");
@@ -54,7 +54,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
 
   async function phase(method, cleanupOnly, name = method) {
     const result = await adb(["shell", "am", "instrument", "-w", "-r", "-e", "class", `${testClass}#${method}`,
-      "-e", "smokeRunId", runId, "-e", "smokeCleanupOnly", String(cleanupOnly), runner],
+      "-e", "smokeRunId", runId, "-e", "smokeCleanupOnly", String(cleanupOnly), "-e", "smokeInvocation", name, runner],
     phaseTimeout, cleanupOnly ? undefined : signal);
     const lines = new Set(outputLines(result));
     const complete = lines.has("INSTRUMENTATION_CODE: -1");
@@ -67,7 +67,9 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     else if (complete && result.ok && passed) outcome = "passed";
     report(name, method, outcome);
     console.log(`${name} (cleanup-only=${cleanupOnly}): ${outcome}`);
-    return outcome;
+    if (outcome !== "passed") return { outcome, cleanupVerified: await failureEvidence(name) };
+    try { await collectLogs(name); } catch { console.error("Smoke phase diagnostics unavailable"); }
+    return { outcome, cleanupVerified: true };
   }
 
   async function foreground() {
@@ -102,21 +104,30 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
   async function collectLogs(label) {
     const result = await adb(["logcat", "-d", "-v", "brief", "-s", "SenderSmoke:I", "SenderSmokeService:I", "*:S"]);
     const lines = outputLines(result);
-    const milestones = lines.filter(line => milestone.test(line));
-    for (const [file, entries] of [["logcat.txt", milestones], ["service-diagnostics.txt", lines.filter(line => service.test(line))]]) {
-      appendFileSync(join(reports, file), `${label}\n${entries.join("\n")}\n`);
+    const boundary = lines.findLastIndex(line => milestone.test(line) && line.endsWith(`: Invocation started ${label}`));
+    const scoped = result.ok && boundary >= 0;
+    const invocationLines = boundary >= 0 ? lines.slice(boundary) : lines.filter(line => milestone.test(line) &&
+      (line.endsWith(`: Cleanup verified ${label}`) || line.endsWith(`: Teardown verified ${label}`) ||
+        line.includes(`: Failure surface ${label} `)));
+    const milestones = invocationLines.filter(line => milestone.test(line));
+    const heading = scoped ? label : `${label} (invocation boundary unavailable)`;
+    for (const [file, entries] of [["logcat.txt", milestones], ["service-diagnostics.txt", invocationLines.filter(line => service.test(line))]]) {
+      appendFileSync(join(reports, file), `${heading}\n${entries.join("\n")}\n`);
     }
-    return milestones;
+    return { milestones, scoped };
   }
 
-  async function failureEvidence(name, method) {
+  async function failureEvidence(name) {
+    let cleanupVerified = false;
     try {
       const surface = await foreground();
-      const logs = await collectLogs(name);
-      const original = logs.find(line => line.includes(`: Failure surface ${method} `))?.split(" ").at(-1);
+      const { milestones, scoped } = await collectLogs(name);
+      cleanupVerified = milestones.some(line => line.endsWith(`: Cleanup verified ${name}`) ||
+        line.endsWith(`: Teardown verified ${name}`));
+      const original = milestones.find(line => line.includes(`: Failure surface ${name} `))?.split(" ").at(-1);
       note(`${name} failure surface: ${original ?? surface}`);
       note(`${name} foreground at collection: ${surface}`);
-      const safe = cleanupNeeded && surface === "Sender" && (original === undefined || original === "Sender");
+      const safe = cleanupNeeded && scoped && surface === "Sender" && (original === undefined || original === "Sender");
       if (safe && await stopChrome() && await captureSender(`${name}-failure-sender.png`)) {
         note(`${name} Sender failure screenshot captured`);
       } else {
@@ -125,6 +136,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     } catch {
       console.error("Smoke failure evidence unavailable");
     }
+    return cleanupVerified;
   }
 
   const stopSender = () => adb(["shell", "am", "force-stop", app]);
@@ -136,7 +148,6 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
 
   async function startupEvidence() {
     try {
-      await collectLogs("after teardown");
       if (await stopChrome() && (await stopSender()).ok &&
           (await adb(["shell", "input", "keyevent", "KEYCODE_HOME"])).ok && (await startSender()).ok) {
         await delay(2000);
@@ -165,8 +176,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     await requireDevice(["shell", "settings", "put", "global", "device_name", `'Smoke Sender ${runId}'`]);
     cleanupNeeded = true;
     await requireDevice(["shell", "am", "start", "-W", "-n", activity]);
-    failed = await phase("loginAndPair", false) !== "passed";
-    if (failed) await failureEvidence("loginAndPair", "loginAndPair");
+    failed = (await phase("loginAndPair", false)).outcome !== "passed";
   } catch {
     failed = true;
     try { report("setup", "setup", "failed"); } catch { console.error("Smoke setup report unavailable"); }
@@ -175,29 +185,33 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     if (cleanupNeeded) {
       failed ||= signal?.aborted === true;
       const method = "restoreDeliverAndTeardown";
-      let outcome = "interrupted";
+      let restore = { outcome: "interrupted", cleanupVerified: false };
       try {
-        if (await restartSender()) outcome = await phase(method, failed);
-        else report(method, method, outcome);
+        if (await restartSender()) restore = await phase(method, failed);
+        else {
+          report(method, method, restore.outcome);
+          restore.cleanupVerified = await failureEvidence(method);
+        }
       } catch {
         console.error("Smoke restore report unavailable");
+        restore.cleanupVerified = await failureEvidence(method);
       }
-      if (outcome !== "passed") {
+      if (restore.outcome !== "passed") {
         failed = true;
-        await failureEvidence(method, method);
-        if (outcome === "interrupted" || outcome === "skipped") {
-          // An interrupted or skipped test may never have reached its in-process cleanup.
+        if (!restore.cleanupVerified) {
+          // A failed test or activity launch may never reach its in-process cleanup.
           const recovery = `${method}-recovery`;
-          await stopChrome();
           try {
-            if (await restartSender()) {
-              if (await phase(method, true, recovery) !== "passed") await failureEvidence(recovery, method);
-            } else {
-              report(recovery, method, "interrupted");
-              await failureEvidence(recovery, method);
-            }
+            await stopChrome();
+            if (!await restartSender()) console.error("Smoke recovery relaunch failed; attempting cleanup instrumentation");
+          } catch {
+            console.error("Smoke recovery preparation failed; attempting cleanup instrumentation");
+          }
+          try {
+            await phase(method, true, recovery);
           } catch {
             console.error("Smoke recovery report unavailable");
+            await failureEvidence(recovery);
           }
         }
       }

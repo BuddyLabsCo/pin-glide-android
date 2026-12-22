@@ -65,12 +65,15 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
     }
 }
 
+internal fun smokeInvocation(): String? = InstrumentationRegistry.getArguments()
+    .getString("smokeInvocation")?.takeIf {
+        it in
+            setOf("loginAndPair", "restoreDeliverAndTeardown", "restoreDeliverAndTeardown-recovery")
+    }
+
 internal fun recordSmokeFailureSurface() {
     runCatching {
-        val method = InstrumentationRegistry.getArguments().getString(
-            "class"
-        )?.substringAfterLast('#')
-        if (method != "loginAndPair" && method != "restoreDeliverAndTeardown") return@runCatching
+        val invocation = smokeInvocation() ?: return@runCatching
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val foreground = runCatching {
             instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()
@@ -80,7 +83,7 @@ internal fun recordSmokeFailureSurface() {
             "com.android.chrome" -> "Chrome"
             else -> "Other"
         }
-        Log.i("SenderSmoke", "Failure surface $method $surface")
+        Log.i("SenderSmoke", "Failure surface $invocation $surface")
     }
 }
 

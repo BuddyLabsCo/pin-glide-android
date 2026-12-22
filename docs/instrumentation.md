@@ -81,10 +81,11 @@ before login, records the Sender and disposable Receiver as they are acquired,
 and records the negotiated Pairing key fingerprint. The runner force-stops and
 relaunches the Sender, verifies the restored key and Receipt, and invokes
 owner-authorized teardown using the checkpoint even when the first phase fails.
-If the second phase is interrupted or skipped, the runner restarts the Sender
-and makes one bounded cleanup-only recovery with the same run checkpoint. The
-original failed or skipped result is preserved. Use a fresh installation for
-each run. A cleanup failure fails the task.
+If the second phase fails, is interrupted, or is skipped without confirming
+cleanup, the runner makes one bounded cleanup-only recovery with the same run
+checkpoint. It attempts instrumentation even if the activity relaunch fails.
+The original failed or skipped result is preserved. Use a fresh installation
+for each run. A cleanup failure fails the task.
 The default Instrumentation suite skips the live smoke.
 
 The task allows 25 minutes for each instrumentation phase, including the single
@@ -92,10 +93,12 @@ recovery attempt, and writes separate phase-level JUnit XML under
 `build/successful-sender-smoke/<run-id>/`. Skips have their own JUnit count and
 fail the task because packaging requires an actual pass. On failure, the runner
 retains allowlisted logcat milestones, numeric Service HTTP outcomes and domain
-result categories. It records the foreground category before in-process cleanup
-and at host failure collection. It captures a current Sender screenshot only
-after successful Chrome shutdown and confirmation of Sender focus and a hidden
-input method. Browser and other unverified surfaces receive redacted evidence.
+result categories for each instrumentation invocation. It records the first
+foreground category for that invocation before in-process cleanup and at host
+failure collection. It captures a current Sender screenshot only after
+successful Chrome shutdown and confirmation of Sender focus and a hidden input
+method both before and after capture. Browser, changed, and other unverified
+surfaces receive redacted evidence.
 A separate startup screenshot is captured if the Sender can safely relaunch
 after teardown under the same checks.
 The workflow uploads this directory on failure and stops the emulator. Raw
