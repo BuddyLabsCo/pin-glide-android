@@ -102,6 +102,26 @@ class OidcRequestTest {
     }
 
     @Test
+    fun browserTargetIsPublishedOnlyForTheLiveDispatchedTransaction() = runTest {
+        val fixture = Fixture(this)
+        assertNull(fixture.authorization.currentBrowserTransaction())
+        val waiting = fixture.request(IdentityPurpose.OwnerAuthentication)
+        val pending = checkNotNull(fixture.authorization.currentBrowserTransaction())
+        assertFalse(pending.matches("com.android.chrome", "https://id.example/login"))
+        assertTrue(pending.isRevocationFor("bound-sender"))
+        waiting.cancelAndJoin()
+
+        val launched = fixture.begin(IdentityPurpose.OwnerAuthentication)
+        val browser = checkNotNull(fixture.authorization.currentBrowserTransaction())
+        assertNotEquals(pending.id, browser.id)
+        assertEquals(launched.id, browser.id)
+        assertTrue(browser.matches("com.android.chrome", "https://id.example/login"))
+        assertTrue(browser.isRevocationFor("bound-sender"))
+        fixture.succeed(launched)
+        assertNull(fixture.authorization.currentBrowserTransaction())
+    }
+
+    @Test
     fun matchingMalformedCallbackFailsAndReleasesPendingAuthorization() = runTest {
         val fixture = Fixture(this)
         val attempt = fixture.begin()
@@ -268,7 +288,11 @@ class OidcRequestTest {
                 }
             },
             browser = { request ->
-                OidcBrowserSession(Intent(Intent.ACTION_VIEW, request.toUri())) { closedSessions++ }
+                OidcBrowserSession(
+                    Intent(Intent.ACTION_VIEW, request.toUri()).setPackage("com.android.chrome")
+                ) {
+                    closedSessions++
+                }
             },
             launchHost = { hosts += it },
             exchange = { request ->
