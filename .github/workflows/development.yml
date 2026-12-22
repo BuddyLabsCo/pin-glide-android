@@ -29,7 +29,7 @@ jobs:
     needs: preflight
     environment: development
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 165
     env:
       ANDROID_SERIAL: emulator-5554
     steps:
@@ -83,29 +83,12 @@ jobs:
         run: |
           version=$(node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Install the pinned emulator
-        shell: bash
-        run: |
-          android="$ANDROID_CLI_BIN/android"
-          "$android" sdk install 'emulator@37.3.10' --force
-          "$android" sdk install 'system-images/android-37.0/google_apis/x86_64@8.0.0' --force
-          sudo chown "$USER" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Boot a fresh emulator
-        shell: bash
-        timeout-minutes: 8
-        run: |
-          echo no | "$ANDROID_CLI_BIN/avdmanager" create avd \
-            -n pinglide-smoke -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
-          "$ANDROID_HOME/emulator/emulator" -avd pinglide-smoke -port 5554 \
-            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
-            -memory 4096 -cores 4 -camera-back emulated -camera-front emulated \
-            >/dev/null 2>&1 &
-          bash scripts/quality/prepare-instrumentation-emulator.sh
+      - uses: ./.github/actions/setup-instrumentation-emulator
+        timeout-minutes: 20
       - name: Run successful Sender smoke and teardown
         shell: bash
-        timeout-minutes: 65
-        run: bash scripts/quality/successful-sender-smoke.sh
+        timeout-minutes: 110
+        run: bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
       - name: Stop the smoke emulator
         if: always()
         shell: bash

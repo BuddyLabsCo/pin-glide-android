@@ -38,13 +38,6 @@ jobs:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - uses: ./.github/actions/setup-android-sdk
-      - name: Install the pinned emulator
-        run: |
-          android="$ANDROID_CLI_BIN/android"
-          "$android" sdk install 'emulator@37.3.10' --force
-          "$android" sdk install 'system-images/android-37.0/google_apis/x86_64@8.0.0' --force
-          "$ANDROID_HOME/emulator/emulator" -version
-          adb version
       - uses: ./.github/actions/download-service-contracts
         with:
           app-id: ${{ secrets.APP_ID }}
@@ -53,23 +46,10 @@ jobs:
         run: |
           bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --build-cache --console=plain
           bash ./gradlew --stop
-      - name: Enable hardware acceleration
-        run: |
-          sudo chown "$USER" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Boot a fresh emulator
-        timeout-minutes: 8
-        run: |
-          mkdir -p build/instrumentation
-          echo no | "$ANDROID_CLI_BIN/avdmanager" create avd \
-            -n pinglide-instrumentation -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
-          cores=$(nproc)
-          if (( cores > 4 )); then cores=4; fi
-          "$ANDROID_HOME/emulator/emulator" -avd pinglide-instrumentation -port 5554 \
-            -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
-            -memory 4096 -cores "$cores" -camera-back emulated -camera-front emulated \
-            > build/instrumentation/emulator.log 2>&1 &
-          bash scripts/quality/prepare-instrumentation-emulator.sh
+      - uses: ./.github/actions/setup-instrumentation-emulator
+        timeout-minutes: 20
+        with:
+          emulator-log: build/instrumentation/emulator.log
       - name: Run the complete Instrumentation suite
         timeout-minutes: 28
         run: |

@@ -54,6 +54,7 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
                 accountSenders,
                 senderRevocation,
                 authorization,
+                onFailure = ::recordSmokeFailureSurface,
                 authenticate = { target, action -> withSmokeSignIn(target, action) }
             )
         )
@@ -61,6 +62,25 @@ internal suspend fun <T> PinGlideApplication.withSmokeTeardown(
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
+    }
+}
+
+internal fun recordSmokeFailureSurface() {
+    runCatching {
+        val method = InstrumentationRegistry.getArguments().getString(
+            "class"
+        )?.substringAfterLast('#')
+        if (method != "loginAndPair" && method != "restoreDeliverAndTeardown") return@runCatching
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val foreground = runCatching {
+            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()
+        }.getOrNull()
+        val surface = when (foreground) {
+            instrumentation.targetContext.packageName -> "Sender"
+            "com.android.chrome" -> "Chrome"
+            else -> "Other"
+        }
+        Log.i("SenderSmoke", "Failure surface $method $surface")
     }
 }
 

@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
-/** Invoked in two separate instrumentation processes by scripts/quality/successful-sender-smoke.sh. */
+/** Invoked in separate instrumentation processes by the successfulSenderSmoke Gradle task. */
 class SuccessfulSenderSmokeTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         as PinGlideApplication
@@ -53,7 +53,10 @@ class SuccessfulSenderSmokeTest {
         }
         check(DeviceInfo(app).senderName() == senderName(runId))
         checkpoint.save(RestartCheckpoint(Process.myPid()))
-        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+        withSmokeFailureCleanup({
+            recordSmokeFailureSurface()
+            cleanup(checkpoint)
+        }) {
             loginAndPair(runId, checkpoint)
         }
     }
@@ -137,7 +140,10 @@ class SuccessfulSenderSmokeTest {
             return
         }
         Log.i("SenderSmoke", "Restore started")
-        withSmokeFailureCleanup({ cleanup(checkpoint) }) {
+        withSmokeFailureCleanup({
+            recordSmokeFailureSurface()
+            cleanup(checkpoint)
+        }) {
             val saved = checkpoint.load()
             val senderId = checkNotNull(saved.senderId)
             val savedReceiver = checkNotNull(saved.receiver)
@@ -193,6 +199,7 @@ class SuccessfulSenderSmokeTest {
         try {
             action()
         } catch (failure: Throwable) {
+            recordSmokeFailureSurface()
             Log.i("SenderSmoke", "Smoke phase failed")
             // External exceptions may carry response content or browser transaction details.
             throw AssertionError("Smoke phase failed").apply { stackTrace = failure.stackTrace }

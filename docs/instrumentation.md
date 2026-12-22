@@ -17,7 +17,7 @@ write caches, with the Android job owning the shared npm cache.
 
 ## Local execution
 
-Install the SDK pinned in [the shared setup action](../.github/actions/setup-android-sdk/action.yml) and the emulator and toolchain pinned in [the workflow](../.github/workflows/instrumentation.yml), authenticate `gh`, and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
+Install the SDK pinned in [the shared SDK setup action](../.github/actions/setup-android-sdk/action.yml), the emulator and image pinned in [the shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml), and the toolchain pinned in [the workflow](../.github/workflows/instrumentation.yml). Authenticate `gh` and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
 
 ```sh
 bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
@@ -64,16 +64,16 @@ bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDi
 node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
 ```
 
-After verification, boot a dedicated fresh emulator as above with emulator
-`37.3.10`, Google APIs x86_64 image `android-37.0` revision `8`, and the
-same Pixel 2 profile, four cores and 4096 MB RAM. Select it with
+After verification, boot a dedicated fresh emulator as above with the versions
+pinned in the shared emulator setup action and the same Pixel 2 profile, four
+cores and 4096 MB RAM. Select it with
 `ANDROID_SERIAL` and run `bash scripts/quality/prepare-instrumentation-emulator.sh`
 to apply the shared English locale, display, navigation and animation requirements.
 The smoke drives Chrome's English first-run prompts and Custom Tab.
-Run the same Bash command on both hosts:
+Run the same Gradle smoke task on both hosts. It uses the existing verified APKs.
 
 ```sh
-bash scripts/quality/successful-sender-smoke.sh
+bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
 ```
 
 The opt-in instrumentation scenario creates a Keystore-encrypted run checkpoint
@@ -81,15 +81,23 @@ before login, records the Sender and disposable Receiver as they are acquired,
 and records the negotiated Pairing key fingerprint. The runner force-stops and
 relaunches the Sender, verifies the restored key and Receipt, and invokes
 owner-authorized teardown using the checkpoint even when the first phase fails.
-Use a fresh installation for each run. A cleanup failure fails the command.
+If the second phase is interrupted or skipped, the runner restarts the Sender
+and makes one bounded cleanup-only recovery with the same run checkpoint. The
+original failed or skipped result is preserved. Use a fresh installation for
+each run. A cleanup failure fails the task.
 The default Instrumentation suite skips the live smoke.
 
-Each invocation allows 25 minutes for each instrumentation phase and writes
-phase-level JUnit XML under `build/successful-sender-smoke/<run-id>/`. On failure,
-the runner retains allowlisted logcat milestones, numeric Service HTTP outcomes
-and domain result categories, the foreground surface category, and a screenshot
-of the Sender startup UI if it can safely relaunch after closing Chrome and
-stopping the original process.
+The task allows 25 minutes for each instrumentation phase, including the single
+recovery attempt, and writes separate phase-level JUnit XML under
+`build/successful-sender-smoke/<run-id>/`. Skips have their own JUnit count and
+fail the task because packaging requires an actual pass. On failure, the runner
+retains allowlisted logcat milestones, numeric Service HTTP outcomes and domain
+result categories. It records the foreground category before in-process cleanup
+and at host failure collection. It captures a current Sender screenshot only
+after successful Chrome shutdown and confirmation of Sender focus and a hidden
+input method. Browser and other unverified surfaces receive redacted evidence.
+A separate startup screenshot is captured if the Sender can safely relaunch
+after teardown under the same checks.
 The workflow uploads this directory on failure and stops the emulator. Raw
 instrumentation output, browser screenshots, full logcat and device dumps are
 excluded from the artifacts. Stop the dedicated emulator after a local run.

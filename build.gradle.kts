@@ -187,6 +187,13 @@ tasks.register<Exec>("checkFileSize") {
     commandLine("node", "scripts/quality/check-file-size.mjs")
 }
 
+tasks.register<Exec>("successfulSenderSmoke") {
+    group = "verification"
+    description =
+        "Runs the successful Sender smoke and teardown against the already verified Development APKs."
+    commandLine("node", "scripts/quality/successful-sender-smoke.mjs")
+}
+
 tasks.register("qualityCheck") {
     group = "verification"
     description = "Runs the four agreed static checks."
