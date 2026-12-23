@@ -117,10 +117,18 @@ jobs:
   instrumentation:
     needs: classify
     if: needs.classify.outputs.instrumentation == 'true'
-    uses: ./.github/workflows/instrumentation.yml
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/run-instrumentation
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
   quality:
     needs: [classify, lightweight, android, instrumentation]

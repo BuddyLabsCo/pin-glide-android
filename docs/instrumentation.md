@@ -2,8 +2,9 @@
 
 CI: Actions → **Android Instrumentation** → **Run workflow** (select ref).
 
-The same workflow runs independently as part of **Android quality** on main
-and UI/SMS-facing PRs. PR selection includes `ui/`, `domain/identity/`,
+The `manual-instrumentation` job shares the [Instrumentation action](../.github/actions/run-instrumentation/action.yml)
+with the `instrumentation` job in **Android quality**.
+Quality runs the suite on main and UI/SMS-facing PRs. PR selection includes `ui/`, `domain/identity/`,
 `domain/pairing/`, `domain/settings/`, and
 `domain/forwarding/PairingTestMessage.kt`, `domain/forwarding/SmsForwarding.kt`
 and `platform/sms/` under the main Kotlin package,
@@ -17,7 +18,7 @@ write caches, with the Android job owning the shared npm cache.
 
 ## Local execution
 
-Install the SDK pinned in [the shared SDK setup action](../.github/actions/setup-android-sdk/action.yml), the emulator and image pinned in [the shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml), and the toolchain pinned in [the workflow](../.github/workflows/instrumentation.yml). Authenticate `gh` and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
+Install the SDK pinned in [the shared SDK setup action](../.github/actions/setup-android-sdk/action.yml), the emulator and image pinned in [the shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml), and the toolchain pinned in [the Instrumentation action](../.github/actions/run-instrumentation/action.yml). Authenticate `gh` and use a dedicated accelerated Google APIs (non-Play-Store) emulator.
 
 ```sh
 bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
