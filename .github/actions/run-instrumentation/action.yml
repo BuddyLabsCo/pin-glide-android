@@ -1,0 +1,63 @@
+name: Run Android Instrumentation
+description: Build the APKs, run the complete suite on a fresh emulator and upload reports.
+inputs:
+  app-id:
+    description: Service GitHub App ID
+    required: true
+  private-key:
+    description: Service GitHub App private key
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: "25.0.3"
+    - uses: actions/setup-node@v6
+      with:
+        node-version: "24.18.0"
+        package-manager-cache: false
+    - uses: gradle/actions/setup-gradle@v5
+      with:
+        cache-read-only: ${{ github.event_name != 'push' }}
+    - uses: actions/cache/restore@v4
+      with:
+        path: ~/.npm
+        key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+    - uses: ./.github/actions/setup-android-sdk
+    - uses: ./.github/actions/download-service-contracts
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+    - name: Assemble the debug and test APKs
+      shell: bash
+      run: |
+        bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --build-cache --console=plain
+        bash ./gradlew --stop
+    - uses: ./.github/actions/setup-instrumentation-emulator
+      with:
+        emulator-log: build/instrumentation/emulator.log
+    - name: Run the complete Instrumentation suite
+      shell: timeout --kill-after=30s 28m bash -eo pipefail {0}
+      run: |
+        timeout --kill-after=30s 25m bash ./gradlew :app:connectedDebugAndroidTest \
+          '-Dorg.gradle.jvmargs=-Xmx1536m -Dfile.encoding=UTF-8' --console=plain
+    - name: Collect emulator diagnostics
+      shell: bash
+      if: always()
+      run: |
+        mkdir -p build/instrumentation
+        timeout 30s adb logcat -d -v threadtime > build/instrumentation/logcat.txt 2>&1 || true
+        timeout 30s adb shell dumpsys window > build/instrumentation/windows.txt 2>&1 || true
+        timeout 30s adb emu kill || true
+    - name: Upload Instrumentation reports
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: instrumentation-reports
+        path: |
+          app/build/outputs/androidTest-results/connected/
+          app/build/reports/androidTests/connected/
+          build/instrumentation/
+        if-no-files-found: error

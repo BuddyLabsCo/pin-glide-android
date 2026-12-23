@@ -8,24 +8,23 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install the pinned emulator and image
-      shell: bash
+    - name: Install and boot the pinned emulator with KVM
+      shell: timeout --kill-after=30s 20m bash -eo pipefail {0}
+      env:
+        EMULATOR_LOG: ${{ inputs.emulator-log }}
       run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libpulse0
+
         android="$ANDROID_CLI_BIN/android"
         "$android" sdk install 'emulator@37.3.10' --force
         "$android" sdk install 'system-images/android-37.0/google_apis/x86_64@8.0.0' --force
         "$ANDROID_HOME/emulator/emulator" -version
         adb version
-    - name: Enable hardware acceleration
-      shell: bash
-      run: |
+
         sudo chown "$USER" /dev/kvm
         "$ANDROID_HOME/emulator/emulator" -accel-check
-    - name: Boot a fresh emulator
-      shell: bash
-      env:
-        EMULATOR_LOG: ${{ inputs.emulator-log }}
-      run: |
+
         mkdir -p "$(dirname "$EMULATOR_LOG")"
         echo no | "$ANDROID_CLI_BIN/avdmanager" create avd \
           -n pinglide-instrumentation -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
