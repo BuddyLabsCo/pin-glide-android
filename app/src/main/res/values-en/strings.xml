@@ -23,12 +23,9 @@
     <string name="setup_title">Complete setup</string>
     <string name="setup_step">Step %1$d of 4</string>
     <string name="setup_sms_title">Receive SMS</string>
-    <string name="setup_sms_description">Allow Pin Glide to read new incoming SMS messages.</string>
-    <string name="setup_allow_sms">Allow incoming SMS</string>
-    <string name="setup_sms_denied_title">SMS permission is off</string>
-    <string name="setup_sms_denied_description">Allow SMS permission in system settings to continue. Forwarding stays paused while permission is off.</string>
-    <string name="setup_sms_denied_hint">Android may not show the permission dialog again. You may need to allow access in application settings.</string>
-    <string name="setup_open_application_settings">Open application settings</string>
+    <string name="setup_sms_description">On Pin Glide’s permissions page, allow all permissions related to receiving new SMS messages.</string>
+    <string name="setup_sms_manufacturer_hint">Xiaomi and some other brands also have a &lt;b>Notification SMS&lt;/b> permission. If you see it, allow it as well.</string>
+    <string name="setup_open_application_settings">Open Pin Glide permissions</string>
     <string name="setup_check_again">Check again</string>
     <string name="setup_sms_still_denied">SMS permission is still off. Allow SMS permission in application settings.</string>
     <string name="setup_battery_title">More reliable background processing</string>
@@ -195,6 +192,8 @@
     <string name="settings_language">Language</string>
     <string name="settings_app_language">App language</string>
     <string name="settings_follow_system">Follow system</string>
+    <string name="settings_appearance_light">Light</string>
+    <string name="settings_appearance_dark">Dark</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_background">Background operation</string>
     <string name="settings_battery">Battery optimization</string>

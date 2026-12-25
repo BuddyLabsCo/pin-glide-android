@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.identity.AccountState
+import com.buddylabs.pinglide.domain.settings.AppAppearance
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.AccountAvatar
 
@@ -55,7 +56,8 @@ internal fun SettingsScreen(
     onBatterySettings: () -> Boolean,
     onNavigate: (SettingsDestination) -> Unit,
     onBack: () -> Unit,
-    account: AccountState = AccountState(established = true)
+    account: AccountState = AccountState(established = true),
+    appearance: AppAppearance = AppAppearance.System
 ) {
     var focused by rememberSaveable { mutableStateOf(0) }
     var batteryError by rememberSaveable { mutableStateOf(false) }
@@ -91,8 +93,12 @@ internal fun SettingsScreen(
             SettingsRow(
                 stringResource(R.string.settings_appearance),
                 R.drawable.ic_theme,
-                value = stringResource(R.string.settings_follow_system)
-            )
+                value = appearanceLabel(appearance),
+                modifier = focus(R.string.settings_appearance)
+            ) {
+                focused = R.string.settings_appearance
+                onNavigate(SettingsDestination.Appearance)
+            }
         }
         SettingsGroup(stringResource(R.string.settings_background)) {
             SettingsRow(

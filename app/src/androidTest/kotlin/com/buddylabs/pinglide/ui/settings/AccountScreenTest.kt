@@ -2,7 +2,6 @@ package com.buddylabs.pinglide.ui.settings
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -35,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.settings.AppLanguage
-import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
+import com.buddylabs.pinglide.ui.components.assertAccountFallbackIcon
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withCompactViewport
 import java.io.ByteArrayOutputStream
@@ -64,14 +63,7 @@ class AccountScreenTest {
         AccountLayoutAssertions(compose).assertApprovedLayout("正在获取账户资料…")
         compose.capturePendingAccountAndOpenThenCancelLogout()
         compose.runOnIdle { assertEquals(0, fixture.logoutCount) }
-        val approvedAvatar = ByteArrayOutputStream().use { output ->
-            BitmapFactory.decodeResource(
-                compose.activity.resources,
-                R.drawable.account_default_avatar
-            ).compress(Bitmap.CompressFormat.PNG, 100, output)
-            output.toByteArray()
-        }
-        fixture.respond("示例昵称", approvedAvatar)
+        fixture.respond("示例昵称", solidPicture())
         compose.onNodeWithText("示例昵称").assertIsDisplayed().assertHasNoClickAction()
         compose.onNodeWithText("账户").assertIsDisplayed()
         captureSettledUiEvidence(
@@ -162,9 +154,12 @@ class AccountScreenTest {
         fixture.respond(null, picture)
         compose.waitUntil(5_000) { compose.onNodeWithText("Account").isDisplayed() }
         compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
-            .assertIsDisplayed().assertApprovedAccountPortrait(compose.activity)
+            .assertIsDisplayed().assertAccountFallbackIcon(compose.activity)
         compose.onNodeWithText("Account").assertIsDisplayed()
         captureSettledUiEvidence(evidence, compose.onNodeWithText("Account"))
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
+            .assertIsDisplayed().assertAccountFallbackIcon(compose.activity)
     }
 
     @Test
@@ -260,8 +255,8 @@ internal class AccountLayoutAssertions(
             assertEquals(container, image.getPixel(4, image.height / 2))
         }
         assertTrue(
-            "Avatar center has artwork",
-            !profile.hasColor(37, 39, 37, 39, container)
+            "Avatar has artwork above center",
+            !profile.hasColor(37, 39, 22, 24, container)
         )
         assertTrue(
             "Avatar corner is clipped",

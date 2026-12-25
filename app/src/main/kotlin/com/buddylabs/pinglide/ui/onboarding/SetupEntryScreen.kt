@@ -30,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -51,8 +49,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -60,54 +61,66 @@ import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.ui.components.BrandIcon
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
-import com.buddylabs.pinglide.ui.components.WarningInfoCard
 
 @Composable
-fun SmsPermissionScreen(
-    denied: Boolean,
-    requestPending: Boolean,
-    onRequest: () -> Unit,
-    onSettings: () -> Boolean,
-    onCheckAgain: () -> Boolean
-) {
+fun SmsPermissionScreen(onSettings: () -> Boolean, onCheckAgain: () -> Boolean) {
+    var permissionStillDenied by rememberSaveable { mutableStateOf(false) }
     CompactSetupStepScreen(
         step = 1,
-        title = if (denied) R.string.setup_sms_denied_title else R.string.setup_sms_title,
-        description = if (denied) {
-            R.string.setup_sms_denied_description
-        } else {
-            R.string.setup_sms_description
-        },
+        title = R.string.setup_sms_title,
+        description = R.string.setup_sms_description,
+        compactDescription = true,
+        descriptionWidth = 252.dp,
+        topInset = 24.dp,
+        headerHeight = 48.dp,
+        bodyBottomPadding = 8.dp,
         emblem = {
-            RingedEmblem(RoundedCornerShape(44.dp), error = denied) {
+            RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
-                    painterResource(R.drawable.ic_sms),
+                    painterResource(R.drawable.ic_message_filled),
                     contentDescription = null,
-                    modifier = Modifier.size(54.dp),
-                    tint = if (denied) {
-                        colorResource(R.color.error_emblem)
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    }
+                    modifier = Modifier.size(36.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         },
         notice = {
-            if (denied) {
-                WarningInfoCard(R.string.setup_sms_denied_hint, Modifier.padding(top = 14.dp))
-            }
-        }
-    ) {
-        if (denied) {
-            DeniedSmsActions(requestPending, onSettings, onCheckAgain)
-        } else {
-            CompactSetupButton(
-                R.string.setup_allow_sms,
-                R.drawable.ic_check,
-                onRequest,
-                enabled = !requestPending
+            Text(
+                AnnotatedString.fromHtml(stringResource(R.string.setup_sms_manufacturer_hint)),
+                modifier = Modifier.padding(top = 14.dp).widthIn(max = 268.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainer,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                    letterSpacing = 0.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    ) {
+        SetupSettingsActions(
+            R.string.setup_open_application_settings,
+            onSettings = {
+                permissionStillDenied = false
+                onSettings()
+            },
+            onNext = {
+                permissionStillDenied = !onCheckAgain()
+            },
+            feedback = {
+                if (permissionStillDenied) {
+                    Text(
+                        stringResource(R.string.setup_sms_still_denied),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -118,21 +131,25 @@ internal fun CompactSetupStepScreen(
     @StringRes description: Int,
     emblem: @Composable () -> Unit,
     compactDescription: Boolean = false,
+    descriptionWidth: Dp = if (compactDescription) 286.dp else 305.dp,
+    topInset: Dp = 32.dp,
+    headerHeight: Dp = 64.dp,
+    bodyBottomPadding: Dp = 62.dp,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
 ) {
     val pane = stringResource(title)
     SetupStepFrame(
         pane = pane,
-        modifier = Modifier.windowInsetsPadding(WindowInsets(top = 32.dp, bottom = 22.dp)),
-        header = { CompactSetupStepHeader(step) },
+        modifier = Modifier.windowInsetsPadding(WindowInsets(top = topInset, bottom = 22.dp)),
+        header = { CompactSetupStepHeader(step, headerHeight) },
         body = {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(
                     start = 2.dp,
                     top = 12.dp,
                     end = 2.dp,
-                    bottom = 62.dp
+                    bottom = bodyBottomPadding
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -163,7 +180,7 @@ internal fun CompactSetupStepScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = if (compactDescription) 10.dp else 12.dp)
-                        .widthIn(max = if (compactDescription) 286.dp else 305.dp)
+                        .widthIn(max = descriptionWidth)
                 )
                 notice()
             }
@@ -176,12 +193,10 @@ internal fun CompactSetupStepScreen(
 internal fun CompactSetupButton(
     @StringRes label: Int,
     @DrawableRes icon: Int,
-    onClick: () -> Unit,
-    enabled: Boolean = true
+    onClick: () -> Unit
 ) {
     Button(
         onClick = onClick,
-        enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
     ) {
@@ -192,45 +207,6 @@ internal fun CompactSetupButton(
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.14.sp
         )
-    }
-}
-
-@Composable
-private fun DeniedSmsActions(
-    requestPending: Boolean,
-    onSettings: () -> Boolean,
-    onCheckAgain: () -> Boolean
-) {
-    var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
-    var permissionStillDenied by rememberSaveable { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsError(settingsUnavailable)
-        if (permissionStillDenied) {
-            Text(
-                stringResource(R.string.setup_sms_still_denied),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            )
-        }
-        CompactSetupButton(
-            R.string.setup_open_application_settings,
-            R.drawable.ic_settings_filled,
-            onClick = { settingsUnavailable = !onSettings() },
-            enabled = !requestPending
-        )
-        TextButton(
-            onClick = {
-                settingsUnavailable = false
-                permissionStillDenied = !onCheckAgain()
-            },
-            enabled = !requestPending,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            Text(
-                stringResource(R.string.setup_check_again),
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.14.sp
-            )
-        }
     }
 }
 
@@ -315,9 +291,12 @@ private fun SetupStepFrame(
 }
 
 @Composable
-private fun CompactSetupStepHeader(step: Int) {
+private fun CompactSetupStepHeader(step: Int, height: Dp) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).heightIn(min = 64.dp),
+        modifier = Modifier.fillMaxWidth().padding(
+            top = 8.dp,
+            bottom = 8.dp
+        ).heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp)
     ) {

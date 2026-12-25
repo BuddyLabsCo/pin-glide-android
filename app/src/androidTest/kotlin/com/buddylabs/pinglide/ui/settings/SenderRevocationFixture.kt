@@ -227,8 +227,6 @@ private fun AndroidComposeTestRule<*, ComponentActivity>.renderProductionHost(
             SetupNavigation(
                 progress = progress,
                 smsGranted = true,
-                smsRequestPending = false,
-                onRequestSms = { error("Unexpected SMS request") },
                 onCheckSms = { true },
                 onApplicationSettings = { false },
                 onBatterySettings = { false },

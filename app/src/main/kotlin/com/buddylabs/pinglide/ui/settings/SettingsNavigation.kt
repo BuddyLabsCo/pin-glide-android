@@ -43,12 +43,20 @@ import com.buddylabs.pinglide.domain.identity.AccountSenders
 import com.buddylabs.pinglide.domain.identity.AccountSession
 import com.buddylabs.pinglide.domain.identity.RevocationStep
 import com.buddylabs.pinglide.domain.identity.SenderRevocation
+import com.buddylabs.pinglide.domain.settings.AppAppearance
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.FullScreenDialog
 import com.buddylabs.pinglide.ui.components.PrivacyContent
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
-internal enum class SettingsDestination { Root, Language, Privacy, Account, DeviceAccess }
+internal enum class SettingsDestination {
+    Root,
+    Language,
+    Appearance,
+    Privacy,
+    Account,
+    DeviceAccess
+}
 
 @Composable
 fun SettingsNavigation(
@@ -60,7 +68,9 @@ fun SettingsNavigation(
     senders: AccountSenders,
     revocation: SenderRevocation,
     onLogout: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    appearance: AppAppearance = AppAppearance.System,
+    onAppearance: (AppAppearance) -> Unit = {}
 ) {
     var destination by rememberSaveable { mutableStateOf(SettingsDestination.Root) }
     val operation = revocation.state.collectAsState().value
@@ -105,6 +115,11 @@ fun SettingsNavigation(
                     destination = SettingsDestination.Root
                     onLanguage(it)
                 },
+                appearance = appearance,
+                onAppearance = {
+                    destination = SettingsDestination.Root
+                    onAppearance(it)
+                },
                 account = account,
                 senders = senders,
                 revocation = revocation,
@@ -123,6 +138,8 @@ private fun SettingsDestinationContent(
     onBack: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
     onLanguage: (AppLanguage) -> Unit,
+    appearance: AppAppearance,
+    onAppearance: (AppAppearance) -> Unit,
     account: AccountSession,
     senders: AccountSenders,
     revocation: SenderRevocation,
@@ -144,7 +161,8 @@ private fun SettingsDestinationContent(
                 onBatterySettings,
                 onNavigate,
                 onBack,
-                accountState
+                accountState,
+                appearance
             )
 
         SettingsDestination.Privacy -> SettingsPage(
@@ -165,6 +183,20 @@ private fun SettingsDestinationContent(
             contentTopPadding = 10.dp
         ) {
             LanguageScreen(language, onLanguage)
+        }
+
+        SettingsDestination.Appearance -> SettingsPage(
+            stringResource(R.string.settings_title),
+            onBack,
+            rootLayout = true,
+            contentTopPadding = 10.dp
+        ) {
+            SettingsChoiceList(
+                R.string.settings_appearance,
+                AppAppearance.entries,
+                appearance,
+                onAppearance
+            ) { appearanceLabel(it) }
         }
 
         SettingsDestination.DeviceAccess -> SettingsPage(

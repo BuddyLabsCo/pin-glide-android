@@ -24,12 +24,9 @@
     <string name="setup_step">第 %1$d 步，共 4 步</string>
     <string name="setup_step_fraction" translatable="false">%1$d / 4</string>
     <string name="setup_sms_title">接收短信</string>
-    <string name="setup_sms_description">允许鹊信读取到达的新短信。</string>
-    <string name="setup_allow_sms">允许接收短信</string>
-    <string name="setup_sms_denied_title">短信权限未开启</string>
-    <string name="setup_sms_denied_description">在系统设置中允许“短信”权限后才能继续。权限关闭期间，转发会保持暂停。</string>
-    <string name="setup_sms_denied_hint">系统可能不会再次弹出权限窗口，需要从应用设置中手动开启。</string>
-    <string name="setup_open_application_settings">前往系统设置</string>
+    <string name="setup_sms_description">请在鹊信的权限页面，允许所有与接收新短信有关的权限。</string>
+    <string name="setup_sms_manufacturer_hint">小米等部分品牌还有&lt;b>「通知类短信」&lt;/b>权限。若看到此项，请一并允许。</string>
+    <string name="setup_open_application_settings">前往鹊信权限页面</string>
     <string name="setup_check_again">重新检查</string>
     <string name="setup_sms_still_denied">短信权限仍未开启。请在系统设置中允许短信权限。</string>
     <string name="setup_battery_title">让后台处理更可靠</string>
@@ -196,6 +193,8 @@
     <string name="settings_language">语言</string>
     <string name="settings_app_language">应用语言</string>
     <string name="settings_follow_system">跟随系统</string>
+    <string name="settings_appearance_light">明亮</string>
+    <string name="settings_appearance_dark">黑暗</string>
     <string name="settings_simplified_chinese" translatable="false">简体中文</string>
     <string name="settings_english" translatable="false">English</string>
     <string name="settings_appearance">外观</string>

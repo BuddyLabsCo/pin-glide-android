@@ -11,6 +11,7 @@ import androidx.core.view.WindowCompat
 
 @Composable
 internal fun FullScreenDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val lightBars = !isSystemInDarkTheme()
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -20,9 +21,8 @@ internal fun FullScreenDialog(onDismissRequest: () -> Unit, content: @Composable
     ) {
         val view = LocalView.current
         val window = (view.parent as DialogWindowProvider).window
-        val lightBars = !isSystemInDarkTheme()
         SideEffect {
-            WindowCompat.getInsetsController(window, view).apply {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = lightBars
                 isAppearanceLightNavigationBars = lightBars
             }

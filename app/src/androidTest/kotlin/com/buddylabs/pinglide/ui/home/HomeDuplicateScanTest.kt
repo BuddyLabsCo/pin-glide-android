@@ -492,7 +492,6 @@ private class DuplicateScanFixture(
 private object CompletedSetup : SetupProgress {
     override val state = SetupState(completed = true)
     override fun start() = error("Unexpected setup")
-    override fun recordSmsRequest() = error("Unexpected permission request")
     override fun completeSmsPrerequisite() = error("Unexpected permission request")
     override fun acknowledgeBattery() = error("Unexpected battery setup")
     override fun complete() = Unit

@@ -185,7 +185,6 @@ private class SuccessSetupProgress(completed: Boolean) : SetupProgress {
         private set
 
     override fun start() = error("Unexpected setup")
-    override fun recordSmsRequest() = error("Unexpected SMS request")
     override fun completeSmsPrerequisite() = error("Unexpected SMS prerequisite")
     override fun acknowledgeBattery() = error("Unexpected battery setup")
     override fun complete() {

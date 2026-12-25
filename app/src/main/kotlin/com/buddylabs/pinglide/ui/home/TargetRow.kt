@@ -10,6 +10,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,8 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,6 +42,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.colorResource
@@ -80,22 +85,31 @@ internal fun TargetRow(
     )
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val background = if (pressed) {
+        colors.primary.copy(alpha = if (isSystemInDarkTheme()) 0.21f else 0.10f)
+            .compositeOver(colors.surfaceContainer)
+    } else {
+        colors.surfaceContainer
+    }
     Row(
-        Modifier.fillMaxWidth().scanHalo(shape, colors.primary, highlightAlpha)
-            .clip(shape).background(colors.surfaceContainer)
+        modifier.fillMaxWidth().scanHalo(shape, colors.primary, highlightAlpha)
+            .clip(shape).background(background)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = colors.primary),
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.home_details),
+                onClick = onOpen
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(
-            modifier.weight(1f).heightIn(min = 54.dp)
-                .alpha(if (enabled) 1f else 0.38f)
-                .clickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.home_details),
-                    onClick = onOpen
-                ),
+            Modifier.weight(1f).heightIn(min = 54.dp).alpha(if (enabled) 1f else 0.38f),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

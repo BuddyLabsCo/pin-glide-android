@@ -98,12 +98,12 @@ class SettingsScreenTest {
         compose.onNodeWithText("隐私与数据").assertHasClickAction()
         compose.onNodeWithText(version).assertHasNoClickAction()
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("外观").assertHasNoClickAction()
+        compose.onNodeWithText("外观").assertHasClickAction()
         compose.onNodeWithTag("settings-account-entry").performScrollTo().assertIsDisplayed()
             .assertHasClickAction().assertTextEquals("账户")
         assertApprovedGroups()
         compose.onNodeWithTag("settings-account-entry").performClick()
-        listOf("语言", "设备访问管理", "隐私与数据").forEach { label ->
+        listOf("语言", "外观", "设备访问管理", "隐私与数据").forEach { label ->
             compose.onNodeWithText(label).performScrollTo().performClick()
         }
         compose.onNodeWithText("电池优化").performScrollTo().performClick()
@@ -114,6 +114,7 @@ class SettingsScreenTest {
                 listOf(
                     SettingsDestination.Account,
                     SettingsDestination.Language,
+                    SettingsDestination.Appearance,
                     SettingsDestination.DeviceAccess,
                     SettingsDestination.Privacy
                 ),
@@ -156,8 +157,9 @@ class SettingsScreenTest {
             if (height == 76) {
                 assertTrue(
                     "$title avatar",
-                    image.getPixel(with(compose.density) { 38.dp.roundToPx() }, image.height / 2) !=
-                        container
+                    with(compose.density) {
+                        image.getPixel(38.dp.roundToPx(), 23.dp.roundToPx())
+                    } != container
                 )
                 assertTrue(
                     "$title theme-matched chevron",
