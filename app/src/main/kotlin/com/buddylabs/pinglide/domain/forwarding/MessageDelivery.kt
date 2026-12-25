@@ -89,7 +89,7 @@ internal suspend fun DeliveryService.send(
     return upload(token, messageId, items, current).outcomes(messageId, items, true)
 }
 
-private fun DeliveryAttempt.outcomes(
+internal fun DeliveryAttempt.outcomes(
     messageId: String,
     items: List<DeliveryItem>,
     recovered: Boolean
@@ -106,7 +106,7 @@ private fun DeliveryAttempt.outcomes(
     }
 }
 
-internal fun DeliveryAttempt.Results.indexedResults(
+private fun DeliveryAttempt.Results.indexedResults(
     messageId: String,
     items: List<DeliveryItem>
 ): List<DeliveryResult> {

@@ -100,11 +100,11 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
             image.recycle()
         }
         LocalServerSocket("sender-smoke-$runId").use { server ->
-            val rd = StructPollfd().apply {
+            val listenerPoll = StructPollfd().apply {
                 fd = server.fileDescriptor
                 events = OsConstants.POLLIN.toShort()
             }
-            check(Os.poll(arrayOf(rd), 30_000) == 1) { "Smoke QR connection timed out" }
+            check(Os.poll(arrayOf(listenerPoll), 30_000) == 1) { "Smoke QR connection timed out" }
             server.accept().use { socket ->
                 // ADB forwards connections as shell, or root after an explicit adb root.
                 check(socket.peerCredentials.uid in setOf(0, 2000))
