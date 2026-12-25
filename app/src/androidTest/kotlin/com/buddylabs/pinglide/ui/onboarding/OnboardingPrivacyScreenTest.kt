@@ -114,8 +114,6 @@ class OnboardingPrivacyScreenTest {
                     SetupNavigation(
                         progress = UnstartedSetup,
                         smsGranted = false,
-                        smsRequestPending = false,
-                        onRequestSms = { error("Unexpected SMS request") },
                         onCheckSms = { error("Unexpected SMS check") },
                         onApplicationSettings = { error("Unexpected application settings") },
                         onBatterySettings = { error("Unexpected battery settings") },
@@ -137,7 +135,6 @@ class OnboardingPrivacyScreenTest {
 private object UnstartedSetup : SetupProgress {
     override val state = SetupState()
     override fun start() = error("Privacy must not start setup")
-    override fun recordSmsRequest() = error("Unexpected SMS request")
     override fun completeSmsPrerequisite() = error("Unexpected SMS completion")
     override fun acknowledgeBattery() = error("Unexpected battery acknowledgment")
     override fun complete() = error("Privacy must not complete setup")

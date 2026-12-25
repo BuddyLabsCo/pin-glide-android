@@ -60,7 +60,7 @@ import com.buddylabs.pinglide.platform.oidc.RecordingOidcActivity
 import com.buddylabs.pinglide.platform.oidc.oidcFixtureConfiguration
 import com.buddylabs.pinglide.ui.components.AccountPresentationHost
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
-import com.buddylabs.pinglide.ui.components.assertApprovedAccountPortrait
+import com.buddylabs.pinglide.ui.components.assertAccountFallbackIcon
 import com.buddylabs.pinglide.ui.components.assertLargeAccountShadow
 import com.buddylabs.pinglide.ui.components.assertSingleNativeToast
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
@@ -386,7 +386,7 @@ class AccountAvatarRestorationTest {
 
     private fun assertDefaultPortrait(evidence: String) {
         val avatar = avatar().assertWidthIsEqualTo(92.dp).assertHeightIsEqualTo(92.dp)
-        avatar.assertApprovedAccountPortrait(compose.activity)
+        avatar.assertAccountFallbackIcon(compose.activity)
         compose.assertLargeAccountShadow(avatar, compose.onRoot(), compose.activity)
         captureSettledUiEvidence(evidence, avatar)
     }

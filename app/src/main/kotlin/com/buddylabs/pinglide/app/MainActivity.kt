@@ -6,18 +6,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.buddylabs.pinglide.data.storage.LanguagePreferences
+import com.buddylabs.pinglide.data.storage.InstallationPreferences
 import com.buddylabs.pinglide.data.storage.SetupPreferences
 import com.buddylabs.pinglide.domain.identity.AccountSwitchState
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.LogoutState
+import com.buddylabs.pinglide.domain.settings.AppAppearance
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
@@ -31,8 +35,9 @@ import com.buddylabs.pinglide.ui.pairing.PairingEntryViewModel
 import com.buddylabs.pinglide.ui.settings.SettingsNavigation
 
 class MainActivity : ComponentActivity() {
-    private val languagePreferences by lazy { LanguagePreferences(applicationContext) }
+    private val installation by lazy { InstallationPreferences(applicationContext) }
     private var language by mutableStateOf(AppLanguage.System)
+    private var appearance by mutableStateOf(AppAppearance.System)
     private val permissions by lazy { SetupPermissions(this) }
     private val login by lazy {
         ViewModelProvider(
@@ -99,9 +104,17 @@ class MainActivity : ComponentActivity() {
         smsRequestPending = savedInstanceState?.getBoolean("sms_request_pending") ?: false
         checkSmsPermission()
         val progress = SetupPreferences(applicationContext)
-        language = languagePreferences.language
+        language = installation.language
+        appearance = installation.appearance
         setContent {
-            LocalizedContent(language) {
+            LocalizedContent(language, appearance) {
+                val lightBars = !isSystemInDarkTheme()
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightBars
+                        isAppearanceLightNavigationBars = lightBars
+                    }
+                }
                 PinGlideTheme {
                     val loginState by login.state.collectAsState()
                     val app = application as PinGlideApplication
@@ -140,8 +153,13 @@ class MainActivity : ComponentActivity() {
                                 SettingsNavigation(
                                     language = language,
                                     onLanguage = {
-                                        languagePreferences.language = it
+                                        installation.language = it
                                         language = it
+                                    },
+                                    appearance = appearance,
+                                    onAppearance = {
+                                        installation.appearance = it
+                                        appearance = it
                                     },
                                     onBatterySettings = permissions::openBatterySettings,
                                     installedVersion = DeviceInfo(this).installedVersion(),
@@ -161,13 +179,6 @@ class MainActivity : ComponentActivity() {
                             SetupNavigation(
                                 progress = progress,
                                 smsGranted = smsGranted,
-                                smsRequestPending = smsRequestPending,
-                                onRequestSms = {
-                                    if (!smsRequestPending) {
-                                        smsRequestPending = true
-                                        smsPermissionRequest.launch(Manifest.permission.RECEIVE_SMS)
-                                    }
-                                },
                                 onCheckSms = ::checkSmsPermission,
                                 onApplicationSettings = { permissions.openApplicationSettings() },
                                 onBatterySettings = permissions::openBatterySettings,

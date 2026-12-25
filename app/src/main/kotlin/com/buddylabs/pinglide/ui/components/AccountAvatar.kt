@@ -33,16 +33,7 @@ internal fun AccountAvatar(
     shape: Shape = CircleShape
 ) {
     val modifier = Modifier.size(size).testTag("account-avatar")
-    if (!state.established) {
-        Icon(
-            painterResource(R.drawable.ic_account_circle),
-            contentDescription = null,
-            modifier = modifier,
-            tint = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        return
-    }
-    val picture = state.presentation?.picture
+    val picture = state.presentation?.picture.takeIf { state.established }
     val image = remember(picture) {
         picture?.let {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -58,7 +49,7 @@ internal fun AccountAvatar(
             }
         }
     }
-    val portraitModifier = if (size == 92.dp) {
+    val portraitModifier = if (size == 92.dp && state.established) {
         modifier.dropShadow(
             shape,
             Shadow(
@@ -72,11 +63,12 @@ internal fun AccountAvatar(
         modifier
     }.clip(shape)
     if (image == null) {
-        Image(
-            painterResource(R.drawable.account_default_avatar),
+        val colors = MaterialTheme.colorScheme
+        Icon(
+            painterResource(R.drawable.ic_account_circle),
             contentDescription = null,
             modifier = portraitModifier,
-            contentScale = ContentScale.Crop
+            tint = if (state.established) colors.primary else colors.onPrimaryContainer
         )
     } else {
         Image(

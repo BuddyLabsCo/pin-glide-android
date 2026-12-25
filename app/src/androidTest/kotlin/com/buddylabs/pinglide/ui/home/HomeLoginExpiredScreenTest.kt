@@ -210,7 +210,7 @@ class HomeLoginExpiredScreenTest {
         assertMutedColor(
             "Device icon",
             mutedPrimary,
-            row.getPixel(21.dp.roundToPx(), row.height / 2 - 6.dp.roundToPx())
+            row.getPixel(33.dp.roundToPx(), row.height / 2 - 6.dp.roundToPx())
         )
         assertMutedColor(
             "Checked receive switch",

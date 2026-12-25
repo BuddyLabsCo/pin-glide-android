@@ -10,7 +10,6 @@ class SetupPreferences(context: Context) : SetupProgress {
     override val state: SetupState
         get() = SetupState(
             started = preferences.getBoolean("setup_started", false),
-            smsRequested = preferences.getBoolean("sms_requested", false),
             smsCompleted = preferences.getBoolean("sms_completed", false),
             batteryAcknowledged = preferences.getBoolean("battery_acknowledged", false),
             completed = preferences.getBoolean("setup_completed", false)
@@ -18,10 +17,6 @@ class SetupPreferences(context: Context) : SetupProgress {
 
     override fun start() {
         preferences.edit().putBoolean("setup_started", true).apply()
-    }
-
-    override fun recordSmsRequest() {
-        preferences.edit().putBoolean("sms_requested", true).apply()
     }
 
     override fun completeSmsPrerequisite() {

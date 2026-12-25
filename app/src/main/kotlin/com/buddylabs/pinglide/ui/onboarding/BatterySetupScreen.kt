@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.ui.onboarding
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,7 +30,6 @@ import com.buddylabs.pinglide.ui.components.RingedEmblem
 
 @Composable
 internal fun BatterySetupScreen(onSettings: () -> Boolean, onNext: () -> Unit) {
-    var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
     CompactSetupStepScreen(
         step = 2,
         title = R.string.setup_battery_title,
@@ -45,31 +45,46 @@ internal fun BatterySetupScreen(onSettings: () -> Boolean, onNext: () -> Unit) {
             }
         }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsError(settingsUnavailable)
-            CompactSetupButton(
-                R.string.setup_open_battery_settings,
-                R.drawable.ic_settings_filled,
-                onClick = { settingsUnavailable = !onSettings() }
+        SetupSettingsActions(R.string.setup_open_battery_settings, onSettings, onNext)
+    }
+}
+
+@Composable
+internal fun SetupSettingsActions(
+    @StringRes settingsLabel: Int,
+    onSettings: () -> Boolean,
+    onNext: () -> Unit,
+    feedback: @Composable () -> Unit = {}
+) {
+    var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsError(settingsUnavailable)
+        feedback()
+        CompactSetupButton(
+            settingsLabel,
+            R.drawable.ic_settings_filled,
+            onClick = { settingsUnavailable = !onSettings() }
+        )
+        OutlinedButton(
+            onClick = {
+                settingsUnavailable = false
+                onNext()
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.primary
+            ),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+            ),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+        ) {
+            Text(
+                stringResource(R.string.setup_next),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.14.sp
             )
-            OutlinedButton(
-                onClick = onNext,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.primary
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
-                ),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    stringResource(R.string.setup_next),
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.14.sp
-                )
-            }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.ui.home
 
 import android.icu.text.RelativeDateTimeFormatter
+import android.os.SystemClock
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,7 +10,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +34,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,6 +49,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.colorResource
@@ -57,7 +69,11 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterIsInstance
 
+private const val MINIMUM_TARGET_PRESS_MILLIS = 120L
 private val TargetOutlineOutset = 4.dp
 private val TargetOutlineWidth = 2.dp
 internal val TargetOutlineClearance = TargetOutlineOutset + TargetOutlineWidth / 2
@@ -80,22 +96,33 @@ internal fun TargetRow(
     )
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = rememberTargetPress(interaction)
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val background = when {
+        pressed -> colorResource(R.color.home_target_pressed)
+        hovered -> colors.primary.copy(alpha = 0.08f).compositeOver(colors.surfaceContainer)
+        else -> colors.surfaceContainer
+    }
     Row(
-        Modifier.fillMaxWidth().scanHalo(shape, colors.primary, highlightAlpha)
-            .clip(shape).background(colors.surfaceContainer)
+        modifier.fillMaxWidth().scanHalo(shape, colors.primary, highlightAlpha)
+            .clip(shape).background(background)
+            .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.home_details),
+                onClick = onOpen
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(
-            modifier.weight(1f).heightIn(min = 54.dp)
-                .alpha(if (enabled) 1f else 0.38f)
-                .clickable(
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.home_details),
-                    onClick = onOpen
-                ),
+            Modifier.weight(1f).heightIn(min = 54.dp).alpha(if (enabled) 1f else 0.38f),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -113,6 +140,32 @@ internal fun TargetRow(
             onSelect = onSelect
         )
     }
+}
+
+@Composable
+private fun rememberTargetPress(interaction: InteractionSource): Boolean {
+    var pressed by remember(interaction) { mutableStateOf(false) }
+    LaunchedEffect(interaction) {
+        val pressTimes = mutableMapOf<PressInteraction.Press, Long>()
+        interaction.interactions.filterIsInstance<PressInteraction>().collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> pressTimes[event] = SystemClock.uptimeMillis()
+
+                is PressInteraction.Cancel -> pressTimes.remove(event.press)
+
+                is PressInteraction.Release -> {
+                    val startedAt = pressTimes.remove(event.press)
+                    if (startedAt != null && pressTimes.isEmpty()) {
+                        // A scrolling container can deliver a quick press and release in one frame.
+                        val elapsed = SystemClock.uptimeMillis() - startedAt
+                        delay((MINIMUM_TARGET_PRESS_MILLIS - elapsed).coerceAtLeast(0L))
+                    }
+                }
+            }
+            pressed = pressTimes.isNotEmpty()
+        }
+    }
+    return pressed
 }
 
 @Composable

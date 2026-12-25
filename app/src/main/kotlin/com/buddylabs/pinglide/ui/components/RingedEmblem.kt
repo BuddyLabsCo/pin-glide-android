@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.buddylabs.pinglide.R
 
@@ -22,17 +23,18 @@ internal fun RingedEmblem(
     shape: Shape,
     error: Boolean = false,
     containerColor: Color? = null,
+    size: Dp = 222.dp,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val ring = colors.primary.copy(alpha = 0.22f)
     Box(
-        modifier = Modifier.size(222.dp).border(1.dp, ring, CircleShape),
+        modifier = Modifier.size(size).border(1.dp, ring, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(186.dp).border(1.dp, ring, CircleShape))
+        Box(Modifier.size(size * (186f / 222f)).border(1.dp, ring, CircleShape))
         Box(
-            modifier = Modifier.size(148.dp).background(
+            modifier = Modifier.size(size * (148f / 222f)).background(
                 if (containerColor != null) {
                     SolidColor(containerColor)
                 } else if (error) {

@@ -50,9 +50,49 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
 
     suspend fun advanceToLogin() {
         click(R.string.start_setup)
-        click(R.string.setup_allow_sms)
-        grant(Manifest.permission.RECEIVE_SMS, "Allow")
+        click(R.string.setup_open_application_settings)
+        clickSettingsAction("Permissions")
+        clickSettingsAction("SMS")
+        clickSettingsAction("Allow")
+        withTimeout(20_000) {
+            while (app.checkSelfPermission(Manifest.permission.RECEIVE_SMS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                delay(200)
+            }
+        }
+        val automation = instrumentation.uiAutomation
+        repeat(3) {
+            if (automation.rootInActiveWindow?.packageName?.toString() != app.packageName) {
+                automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+                delay(400)
+            }
+        }
         click(R.string.setup_next)
+        click(R.string.setup_next)
+    }
+
+    private suspend fun clickSettingsAction(label: String) {
+        val automation = instrumentation.uiAutomation
+        withTimeout(20_000) {
+            while (true) {
+                val root = automation.rootInActiveWindow
+                if (root?.packageName?.toString() in setOf(
+                        "com.android.settings",
+                        "com.google.android.permissioncontroller",
+                        "com.android.permissioncontroller"
+                    )
+                ) {
+                    val option = root?.findAccessibilityNodeInfosByText(label)
+                        ?.firstOrNull { it.text?.toString() == label && it.isEnabled }
+                    val action = generateSequence(option) {
+                        it.parent
+                    }.firstOrNull { it.isClickable }
+                    if (action?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) break
+                }
+                delay(200)
+            }
+        }
     }
 
     suspend fun signIn() = click(R.string.setup_account_sign_in)

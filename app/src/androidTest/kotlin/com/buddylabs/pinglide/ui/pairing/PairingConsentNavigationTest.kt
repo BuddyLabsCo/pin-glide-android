@@ -387,8 +387,6 @@ class PairingConsentNavigationTest {
                                 SetupNavigation(
                                     progress = progress,
                                     smsGranted = true,
-                                    smsRequestPending = false,
-                                    onRequestSms = { error("Unexpected SMS request") },
                                     onCheckSms = { true },
                                     onApplicationSettings = { false },
                                     onBatterySettings = { false },
@@ -469,7 +467,6 @@ class PairingConsentNavigationTest {
 private object FirstDeviceSetup : SetupProgress {
     override val state = SetupState(started = true, smsCompleted = true, batteryAcknowledged = true)
     override fun start() = error("Unexpected setup")
-    override fun recordSmsRequest() = error("Unexpected permission request")
     override fun completeSmsPrerequisite() = error("Unexpected permission request")
     override fun acknowledgeBattery() = error("Unexpected battery setup")
     override fun complete() = error("Cancel must not complete onboarding")

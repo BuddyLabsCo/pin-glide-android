@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,19 +19,17 @@ import com.buddylabs.pinglide.ui.onboarding.BatterySetupScreen
 import com.buddylabs.pinglide.ui.onboarding.SmsPermissionScreen
 import com.buddylabs.pinglide.ui.onboarding.WelcomeScreen
 
-private enum class SetupDestination { Welcome, Sms, SmsDenied, Battery, AccountLogin }
+private enum class SetupDestination { Welcome, Sms, Battery, AccountLogin }
 
 private fun SetupState.destination(
     smsGranted: Boolean,
-    smsRequestPending: Boolean,
     identityAccepted: Boolean,
     registrationClosed: Boolean
 ): SetupDestination = when {
     registrationClosed -> SetupDestination.Welcome
     !started && !identityAccepted -> SetupDestination.Welcome
-    !smsGranted && smsRequestPending -> SetupDestination.Sms
-    !smsGranted && (smsRequested || smsCompleted || identityAccepted) -> SetupDestination.SmsDenied
     !smsGranted -> SetupDestination.Sms
+    !smsCompleted && !batteryAcknowledged && !identityAccepted -> SetupDestination.Sms
     !batteryAcknowledged && !identityAccepted -> SetupDestination.Battery
     else -> SetupDestination.AccountLogin
 }
@@ -41,8 +38,6 @@ private fun SetupState.destination(
 fun SetupNavigation(
     progress: SetupProgress,
     smsGranted: Boolean,
-    smsRequestPending: Boolean,
-    onRequestSms: () -> Unit,
     onCheckSms: () -> Boolean,
     onApplicationSettings: () -> Boolean,
     onBatterySettings: () -> Boolean,
@@ -58,15 +53,8 @@ fun SetupNavigation(
 ) {
     var setup by remember { mutableStateOf(progress.state) }
     var privacyOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(smsGranted, setup.started) {
-        if (smsGranted && setup.started && !setup.smsCompleted) {
-            progress.completeSmsPrerequisite()
-            setup = progress.state
-        }
-    }
     val destination = setup.destination(
         smsGranted,
-        smsRequestPending,
         loginState == LoginState.FirstDevice,
         loginState == LoginState.Welcome
     )
@@ -112,19 +100,16 @@ fun SetupNavigation(
             onRetryLogout = onRetryLogout
         )
 
-        SetupDestination.Sms, SetupDestination.SmsDenied -> key(destination) {
-            SmsPermissionScreen(
-                denied = destination == SetupDestination.SmsDenied,
-                requestPending = smsRequestPending,
-                onRequest = {
-                    progress.recordSmsRequest()
+        SetupDestination.Sms -> SmsPermissionScreen(
+            smsGranted = smsGranted,
+            onSettings = onApplicationSettings,
+            onCheckAgain = {
+                onCheckSms().also { granted ->
+                    if (granted) progress.completeSmsPrerequisite()
                     setup = progress.state
-                    onRequestSms()
-                },
-                onSettings = onApplicationSettings,
-                onCheckAgain = onCheckSms
-            )
-        }
+                }
+            }
+        )
 
         SetupDestination.Battery -> BatterySetupScreen(
             onSettings = onBatterySettings,

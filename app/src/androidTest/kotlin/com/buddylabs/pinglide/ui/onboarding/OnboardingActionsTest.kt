@@ -25,9 +25,12 @@ import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.LogoutState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.domain.settings.SetupProgress
+import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withSystemFontScale
+import com.buddylabs.pinglide.ui.navigation.SetupNavigation
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -197,29 +200,72 @@ class OnboardingActionsTest {
     }
 
     @Test
-    fun smsPermissionCannotBeRequestedAgainWhilePending() {
-        val pending = mutableStateOf(false)
-        var permissionRequests = 0
+    fun smsSetupWaitsForNextAndChecksTheActualPermission() {
+        val observedGrant = mutableStateOf(true)
+        var actualGrant = false
+        var permissionChecks = 0
+        val progress = object : SetupProgress {
+            override var state = SetupState(started = true)
+            override fun start() = error("Setup already started")
+            override fun completeSmsPrerequisite() {
+                state = state.copy(smsCompleted = true)
+            }
+            override fun acknowledgeBattery() = error("Battery step not acknowledged")
+            override fun complete() = error("Setup still in progress")
+        }
+        var settingsOpened = 0
         compose.setContent {
-            PinGlideTheme {
-                SmsPermissionScreen(
-                    denied = false,
-                    requestPending = pending.value,
-                    onRequest = {
-                        permissionRequests++
-                        pending.value = true
-                    },
-                    onSettings = { false },
-                    onCheckAgain = { false }
-                )
+            LocalizedContent(AppLanguage.English) {
+                PinGlideTheme {
+                    SetupNavigation(
+                        progress = progress,
+                        smsGranted = observedGrant.value,
+                        onCheckSms = {
+                            permissionChecks++
+                            observedGrant.value = actualGrant
+                            actualGrant
+                        },
+                        onApplicationSettings = {
+                            settingsOpened++
+                            true
+                        },
+                        onBatterySettings = { error("Battery settings not requested") },
+                        loginState = LoginState.Entry,
+                        onLogin = { error("Login not requested") },
+                        logoutState = LogoutState.Ready,
+                        onRetryLogout = {},
+                        onCancelLogin = {},
+                        onRetryIdentity = {},
+                        onNewRegistration = {},
+                        onBackground = {}
+                    )
+                }
             }
         }
-
-        val action = compose.onNodeWithText(text(R.string.setup_allow_sms)).performScrollTo()
-        action.performTouchInput { click() }
-        compose.runOnIdle { assertEquals(1, permissionRequests) }
-        action.assertIsNotEnabled().performTouchInput { click() }
-        compose.runOnIdle { assertEquals(1, permissionRequests) }
+        compose.onNodeWithText("Open Pin Glide permissions").performScrollTo().performClick()
+        val next = compose.onNodeWithText("Next")
+        next.performScrollTo().performClick()
+        compose.onNodeWithText("Receive SMS").assertIsDisplayed()
+        val deniedFeedback = compose.onNodeWithText(
+            "SMS permission is still off.",
+            substring = true
+        )
+        deniedFeedback.assertExists()
+        compose.runOnIdle {
+            assertEquals(1, settingsOpened)
+            assertEquals(1, permissionChecks)
+            assertEquals(false, progress.state.smsCompleted)
+            actualGrant = true
+            observedGrant.value = true
+        }
+        compose.onNodeWithText("Receive SMS").assertIsDisplayed()
+        deniedFeedback.assertDoesNotExist()
+        next.performScrollTo().performClick()
+        compose.onNodeWithText("More reliable background processing").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(2, permissionChecks)
+            assertEquals(true, progress.state.smsCompleted)
+        }
     }
 
     @Test
@@ -227,21 +273,18 @@ class OnboardingActionsTest {
         compose.setContent {
             PinGlideTheme {
                 SmsPermissionScreen(
-                    denied = true,
-                    requestPending = false,
-                    onRequest = { error("Denied SMS permission must use recovery actions") },
+                    smsGranted = false,
                     onSettings = { false },
                     onCheckAgain = { false }
                 )
             }
         }
 
-        compose.onNodeWithText(text(R.string.setup_sms_denied_hint)).assertExists()
         compose.onNodeWithText(text(R.string.setup_open_application_settings))
             .performScrollTo()
             .performTouchInput { click() }
         compose.onNodeWithText(text(R.string.setup_settings_unavailable)).assertExists()
-        compose.onNodeWithText(text(R.string.setup_check_again))
+        compose.onNodeWithText(text(R.string.setup_next))
             .performScrollTo()
             .performTouchInput { click() }
         compose.onNodeWithText(text(R.string.setup_settings_unavailable)).assertDoesNotExist()
