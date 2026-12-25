@@ -201,7 +201,9 @@ class OnboardingActionsTest {
 
     @Test
     fun smsSetupWaitsForNextAndChecksTheActualPermission() {
-        val permission = mutableStateOf(false)
+        val observedGrant = mutableStateOf(true)
+        var actualGrant = false
+        var permissionChecks = 0
         val progress = object : SetupProgress {
             override var state = SetupState(started = true)
             override fun start() = error("Setup already started")
@@ -217,8 +219,12 @@ class OnboardingActionsTest {
                 PinGlideTheme {
                     SetupNavigation(
                         progress = progress,
-                        smsGranted = permission.value,
-                        onCheckSms = { permission.value },
+                        smsGranted = observedGrant.value,
+                        onCheckSms = {
+                            permissionChecks++
+                            observedGrant.value = actualGrant
+                            actualGrant
+                        },
                         onApplicationSettings = {
                             settingsOpened++
                             true
@@ -240,16 +246,26 @@ class OnboardingActionsTest {
         val next = compose.onNodeWithText("Next")
         next.performScrollTo().performClick()
         compose.onNodeWithText("Receive SMS").assertIsDisplayed()
-        compose.onNodeWithText("SMS permission is still off.", substring = true).assertExists()
+        val deniedFeedback = compose.onNodeWithText(
+            "SMS permission is still off.",
+            substring = true
+        )
+        deniedFeedback.assertExists()
         compose.runOnIdle {
             assertEquals(1, settingsOpened)
+            assertEquals(1, permissionChecks)
             assertEquals(false, progress.state.smsCompleted)
-            permission.value = true
+            actualGrant = true
+            observedGrant.value = true
         }
         compose.onNodeWithText("Receive SMS").assertIsDisplayed()
+        deniedFeedback.assertDoesNotExist()
         next.performScrollTo().performClick()
         compose.onNodeWithText("More reliable background processing").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(true, progress.state.smsCompleted) }
+        compose.runOnIdle {
+            assertEquals(2, permissionChecks)
+            assertEquals(true, progress.state.smsCompleted)
+        }
     }
 
     @Test
@@ -257,6 +273,7 @@ class OnboardingActionsTest {
         compose.setContent {
             PinGlideTheme {
                 SmsPermissionScreen(
+                    smsGranted = false,
                     onSettings = { false },
                     onCheckAgain = { false }
                 )

@@ -101,6 +101,7 @@ fun SetupNavigation(
         )
 
         SetupDestination.Sms -> SmsPermissionScreen(
+            smsGranted = smsGranted,
             onSettings = onApplicationSettings,
             onCheckAgain = {
                 onCheckSms().also { granted ->

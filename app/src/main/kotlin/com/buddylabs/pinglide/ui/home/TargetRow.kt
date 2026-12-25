@@ -9,8 +9,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -87,18 +89,20 @@ internal fun TargetRow(
     val shape = RoundedCornerShape(16.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val background = if (pressed) {
-        colors.primary.copy(alpha = if (isSystemInDarkTheme()) 0.21f else 0.10f)
-            .compositeOver(colors.surfaceContainer)
-    } else {
-        colors.surfaceContainer
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val background = when {
+        pressed -> colorResource(R.color.home_target_pressed)
+        hovered -> colors.primary.copy(alpha = 0.08f).compositeOver(colors.surfaceContainer)
+        else -> colors.surfaceContainer
     }
     Row(
         modifier.fillMaxWidth().scanHalo(shape, colors.primary, highlightAlpha)
             .clip(shape).background(background)
+            .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
             .clickable(
                 interactionSource = interaction,
-                indication = ripple(color = colors.primary),
+                indication = null,
                 enabled = enabled,
                 role = Role.Button,
                 onClickLabel = stringResource(R.string.home_details),

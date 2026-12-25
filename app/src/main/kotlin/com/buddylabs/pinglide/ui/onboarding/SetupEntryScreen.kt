@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextAlign
@@ -63,17 +65,30 @@ import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
-fun SmsPermissionScreen(onSettings: () -> Boolean, onCheckAgain: () -> Boolean) {
+fun SmsPermissionScreen(
+    smsGranted: Boolean,
+    onSettings: () -> Boolean,
+    onCheckAgain: () -> Boolean
+) {
     var permissionStillDenied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(smsGranted) {
+        if (smsGranted) permissionStillDenied = false
+    }
+    val descriptionStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.sp
+    )
     CompactSetupStepScreen(
         step = 1,
         title = R.string.setup_sms_title,
         description = R.string.setup_sms_description,
         compactDescription = true,
+        descriptionStyle = descriptionStyle,
         descriptionWidth = 252.dp,
         topInset = 24.dp,
         headerHeight = 48.dp,
-        bodyBottomPadding = 8.dp,
+        bodyBottomPadding = 4.dp,
         emblem = {
             RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
@@ -87,17 +102,13 @@ fun SmsPermissionScreen(onSettings: () -> Boolean, onCheckAgain: () -> Boolean) 
         notice = {
             Text(
                 AnnotatedString.fromHtml(stringResource(R.string.setup_sms_manufacturer_hint)),
-                modifier = Modifier.padding(top = 14.dp).widthIn(max = 268.dp)
+                modifier = Modifier.padding(top = 12.dp).widthIn(max = 268.dp)
                     .background(
                         MaterialTheme.colorScheme.surfaceContainer,
                         RoundedCornerShape(14.dp)
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
-                    letterSpacing = 0.sp
-                ),
+                style = descriptionStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -112,7 +123,7 @@ fun SmsPermissionScreen(onSettings: () -> Boolean, onCheckAgain: () -> Boolean) 
                 permissionStillDenied = !onCheckAgain()
             },
             feedback = {
-                if (permissionStillDenied) {
+                if (permissionStillDenied && !smsGranted) {
                     Text(
                         stringResource(R.string.setup_sms_still_denied),
                         color = MaterialTheme.colorScheme.error,
@@ -131,6 +142,16 @@ internal fun CompactSetupStepScreen(
     @StringRes description: Int,
     emblem: @Composable () -> Unit,
     compactDescription: Boolean = false,
+    descriptionStyle: TextStyle = (
+        if (compactDescription) {
+            MaterialTheme.typography.bodySmall
+        } else {
+            MaterialTheme.typography.bodyMedium
+        }
+        ).copy(
+        lineHeight = if (compactDescription) 18.sp else 22.sp,
+        letterSpacing = 0.sp
+    ),
     descriptionWidth: Dp = if (compactDescription) 286.dp else 305.dp,
     topInset: Dp = 32.dp,
     headerHeight: Dp = 64.dp,
@@ -167,16 +188,7 @@ internal fun CompactSetupStepScreen(
                 )
                 Text(
                     stringResource(description),
-                    style = (
-                        if (compactDescription) {
-                            MaterialTheme.typography.bodySmall
-                        } else {
-                            MaterialTheme.typography.bodyMedium
-                        }
-                        ).copy(
-                        lineHeight = if (compactDescription) 18.sp else 22.sp,
-                        letterSpacing = 0.sp
-                    ),
+                    style = descriptionStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = if (compactDescription) 10.dp else 12.dp)
