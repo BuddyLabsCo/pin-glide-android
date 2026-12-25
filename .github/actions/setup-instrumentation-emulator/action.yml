@@ -36,7 +36,9 @@ runs:
         back_camera=emulated
         if [[ "$SMOKE_CAMERA" == true ]]; then
           umask 077
-          camera_dir=$(mktemp -d "$RUNNER_TEMP/pinglide-smoke-camera.XXXXXXXX")
+          camera_root="$RUNNER_TEMP"
+          if [[ -d /dev/shm && -w /dev/shm ]]; then camera_root=/dev/shm; fi
+          camera_dir=$(mktemp -d "$camera_root/pinglide-smoke-camera.XXXXXXXX")
           camera_image="$camera_dir/frame.png"
           cp "$ANDROID_HOME/emulator/resources/poster.png" "$camera_image"
           echo "PINGLIDE_SMOKE_CAMERA_IMAGE=$camera_image" >> "$GITHUB_ENV"

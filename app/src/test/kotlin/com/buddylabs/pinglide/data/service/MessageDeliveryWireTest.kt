@@ -39,10 +39,7 @@ class MessageDeliveryWireTest {
                     ).build()
             )
             val service = MessageDeliveryService(server.url("/").toString(), OkHttpClient())
-            val observed = mutableListOf<Triple<String, String, DeliveryResult>>()
-            val results = service.send("upload", "message", { pairing, receiver, result ->
-                observed.add(Triple(pairing, receiver, result))
-            }) {
+            val results = service.send("upload", "message") {
                 listOf(
                     DeliveryItem("p1", "one", DeliveryCiphertext("n1", "c1")),
                     DeliveryItem("p2", "two", DeliveryCiphertext("n2", "c2"))
@@ -53,13 +50,6 @@ class MessageDeliveryWireTest {
                 results?.map {
                     it.result
                 }
-            )
-            assertEquals(
-                listOf(
-                    Triple("p1", "one", DeliveryResult.Received),
-                    Triple("p2", "two", DeliveryResult.Offline)
-                ),
-                observed
             )
             val request = server.takeRequest()
             assertEquals("/v2/messages", request.target)

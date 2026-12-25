@@ -62,27 +62,26 @@ internal class DisposableReceiver private constructor(
     val activeDelivery: ReceiverDelivery? get() = delivery?.takeUnless { it.isClosed }
 
     /** Called with a logged-in Sender's real PairingEntry on its owning coroutine context. */
-    suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) =
-        participate { qr, finish ->
-            entry.start(host)
-            try {
-                entry.scan(qr, alias)
-                requirePage(entry, PairingEntryPage.Consent)
-                check(entry.state.value.problem == null && entry.state.value.aliasError == null)
-                coroutineScope {
-                    val receiver = async { finish() }
-                    entry.confirm()
-                    requirePage(entry, PairingEntryPage.Success)
-                    val activated = checkNotNull(entry.state.value.activatedPairingId)
-                    check(activated == pairingId)
-                    receiver.await()
-                    check(activatedPairingId == activated)
-                }
-                check(entry.state.value.activatedPairingId == pairingId)
-            } finally {
-                if (entry.state.value.page == PairingEntryPage.Consent) entry.leave()
+    suspend fun pairWith(entry: PairingEntry, alias: String) = participate { qr, finish ->
+        entry.start(PairingHost.Home)
+        try {
+            entry.scan(qr, alias)
+            requirePage(entry, PairingEntryPage.Consent)
+            check(entry.state.value.problem == null && entry.state.value.aliasError == null)
+            coroutineScope {
+                val receiver = async { finish() }
+                entry.confirm()
+                requirePage(entry, PairingEntryPage.Success)
+                val activated = checkNotNull(entry.state.value.activatedPairingId)
+                check(activated == pairingId)
+                receiver.await()
+                check(activatedPairingId == activated)
             }
+            check(entry.state.value.activatedPairingId == pairingId)
+        } finally {
+            if (entry.state.value.page == PairingEntryPage.Consent) entry.leave()
         }
+    }
 
     /** Keep the Receiver live while the real Sender UI scans and confirms the QR. */
     suspend fun pairThroughUi(driveSender: suspend (String) -> Unit) = participate { qr, finish ->

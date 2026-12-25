@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,9 +21,6 @@ const recovery = `${restore}-recovery`;
 const home = "shell input keyevent KEYCODE_HOME";
 const captureScreen = "exec-out screencap -p";
 const pngFor = name => Buffer.concat([png, Buffer.from(name)]);
-const qrReady = `shell -T run-as ${app} test -f cache/sender-smoke-qr.png`;
-const qrRead = `exec-out run-as ${app} cat cache/sender-smoke-qr.png`;
-const cameraReady = `shell run-as ${app} touch cache/sender-smoke-camera-ready`;
 const smsReady = `shell -T run-as ${app} test -f cache/sender-smoke-sms-ready`;
 
 async function runFixture(t, mode) {
@@ -36,15 +34,39 @@ async function runFixture(t, mode) {
   const deadlines = [];
   const logs = [];
   const milestone = message => logs.push(`I/SenderSmoke( 123): ${message}`);
+  const failsBeforeCamera = ["login-fails", "chrome-stop-fails", "browser-focus", "browser-to-sender",
+    "input-visible", "capture-focus-changes", "capture-input-changes"].includes(mode);
   let surface = "Other";
   let invocation = "";
   let inputVisible = false;
   let homePressed = false;
   let startupReady = false;
+  let frameAcknowledged = false;
   const consoleLog = t.mock.method(console, "log", () => {});
   const consoleError = t.mock.method(console, "error", () => {});
   const response = (text = "", ok = true) => ({ ok, stdout: Buffer.from(text) });
   const complete = code => response(`${sensitive}\r\n${code === -2 ? "FAILURES!!!" : "OK (1 test)"}\r\nINSTRUMENTATION_STATUS_CODE: ${code}\r\nINSTRUMENTATION_CODE: -1\r\n`);
+  const sockets = new Set();
+  const camera = createServer(socket => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("close", () => sockets.delete(socket));
+    if (invocation !== login || failsBeforeCamera || mode === "login-skipped") return socket.destroy();
+    const pngFrame = pngFor(sensitive);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(pngFrame.length);
+    socket.write(Buffer.concat([size, pngFrame]));
+    socket.once("data", ack => {
+      assert.deepEqual(ack, Buffer.of(1));
+      assert.deepEqual(readFileSync(cameraImage), pngFrame);
+      frameAcknowledged = true;
+      if (mode === "scanner-interrupted") cameraAck.resolve();
+      else socket.once("close", () => cameraAck.resolve());
+      socket.end();
+    });
+  });
+  await new Promise(resolve => camera.listen(0, "127.0.0.1", resolve));
+  const cameraPort = camera.address().port;
   try {
     const result = await runSmoke(serial, directory, async (args, timeout) => {
       assert.deepEqual(args.slice(0, 2), ["-s", serial]);
@@ -52,19 +74,8 @@ async function runFixture(t, mode) {
       calls.push(command);
       deadlines.push(timeout);
       if (command === "shell settings get global device_name") return response(" Original 'emulator' \r\n");
-      if (command === qrRead) return { ok: true, stdout: pngFor(sensitive) };
-      if (command === `shell -T run-as ${app} cat cache/sender-smoke-qr.png`) {
-        cameraAck.resolve(false);
-        return response("PNG with Windows newline translation");
-      }
-      if (command === qrReady) return response("", invocation === login && !["login-fails", "login-skipped",
-        "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible",
-        "capture-focus-changes", "capture-input-changes"].includes(mode));
-      if (command === cameraReady) {
-        assert.deepEqual(readFileSync(cameraImage), pngFor(sensitive));
-        cameraAck.resolve(true);
-        return response();
-      }
+      if (command.startsWith("forward tcp:0 localabstract:sender-smoke-")) return response(`${cameraPort}\r\n`);
+      if (command === `forward --remove tcp:${cameraPort}`) return response();
       if (command === smsReady) return response();
       if (command.startsWith("emu sms send ")) {
         smsAck.resolve();
@@ -79,20 +90,23 @@ async function runFixture(t, mode) {
         inputVisible = mode === "input-visible";
         if (mode === "restore-init-fails" && invocation === restore) return complete(-2);
         milestone(`Invocation started ${invocation}`);
-        const status = invocation === login ? 503 : invocation === restore ? 409 : 401;
-        logs.push(`I/SenderSmokeService( 123): HTTP ${status}`, `I/SenderSmoke( 123): ${sensitive}`,
-          `I/SenderSmokeService( 123): HTTP 503 ${sensitive}`, `I/Other( 123): ${sensitive}`);
+        if (invocation !== login) logs.push(`I/SenderSmokeService( 123): HTTP ${invocation === restore ? 409 : 401}`);
+        logs.push(`I/SenderSmoke( 123): ${sensitive}`, `I/SenderSmokeService( 123): HTTP 503 ${sensitive}`,
+          `I/Other( 123): ${sensitive}`);
       }
       if (invocation === login && command.includes(`#${login}`)) {
         milestone("Login started");
-        if (["login-fails", "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible", "capture-focus-changes", "capture-input-changes"].includes(mode)) {
+        if (failsBeforeCamera) {
           const failureSurface = mode.startsWith("browser-") ? "Chrome" : "Sender";
           milestone(`Failure surface ${invocation} ${failureSurface}`);
+          logs.push("I/SenderSmokeService( 123): Login Unavailable",
+            `I/SenderSmokeService( 123): Login Unavailable ${sensitive}`);
           surface = mode === "browser-focus" ? "Chrome" : "Sender";
           return complete(-2);
         }
         if (mode === "login-skipped") return { ...complete(-4), ok: false };
-        if (!(await cameraAck.promise)) return complete(-2);
+        await cameraAck.promise;
+        if (mode === "scanner-interrupted") return response("Process crashed during camera staging", false);
         if (mode === "scanner-fails") {
           milestone(`Failure surface ${invocation} Sender`);
           return complete(-2);
@@ -170,8 +184,10 @@ async function runFixture(t, mode) {
     const evidence = Object.fromEntries(readdirSync(files).map(name => [name, readFileSync(join(files, name))]));
     const messages = [...consoleLog.mock.calls, ...consoleError.mock.calls].flatMap(call => call.arguments).join("\n");
     assert.doesNotMatch([messages, ...Object.values(evidence).map(value => value.toString())].join("\n"), new RegExp(sensitive));
-    return { result, calls, deadlines, evidence: Object.fromEntries(Object.entries(evidence).map(([name, value]) => [name, value.toString()])) };
+    return { result, calls, deadlines, frameAcknowledged, evidence: Object.fromEntries(Object.entries(evidence).map(([name, value]) => [name, value.toString()])) };
   } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => camera.close(resolve));
     rmSync(directory, { recursive: true, force: true });
   }
 }
@@ -191,7 +207,7 @@ function assertRestart(calls, phaseBefore, phaseAfter) {
 }
 
 test("successful packaging smoke installs each APK once and restarts between both phases", async t => {
-  const { result, calls, evidence } = await runFixture(t, "success");
+  const { result, calls, evidence, frameAcknowledged } = await runFixture(t, "success");
   assert.equal(result, 0);
   assert.deepEqual(calls.filter(call => call.startsWith("install -r")), [debugInstall, testInstall]);
   const phases = phaseCalls(calls);
@@ -202,9 +218,9 @@ test("successful packaging smoke installs each APK once and restarts between bot
   assertRestart(calls, phases[0], phases[1]);
   const ids = phases.map(call => call.match(/smokeRunId ([a-z0-9]+)/)[1]);
   assert.equal(ids[0], ids[1]);
-  assert.ok(calls.includes(qrReady));
-  assert.ok(calls.indexOf(qrReady) < calls.indexOf(qrRead));
-  assert.ok(calls.includes(cameraReady));
+  assert.ok(calls.includes(`forward tcp:0 localabstract:sender-smoke-${ids[0]}`));
+  assert.ok(frameAcknowledged);
+  assert.ok(calls.some(call => call.startsWith("forward --remove tcp:")));
   assert.ok(calls.includes(`emu sms send 2025550147 Pin Glide smoke ${ids[0]}`));
   assert.ok(!calls.some(call => call.includes("pm grant")));
   assert.ok(calls.includes(String.raw`shell settings put global device_name ' Original '\''emulator'\'' '`));
@@ -219,6 +235,16 @@ test("scanner failure with a staged QR redacts the screenshot and still cleans u
   assert.equal(evidence["loginAndPair-failure-sender.png"], undefined);
   assert.match(phaseCalls(calls)[1], /smokeCleanupOnly true/);
   assert.ok(!calls.some(call => call.startsWith("emu sms send")));
+});
+
+test("instrumentation termination during QR staging restores the frame and removes the forward", async t => {
+  const { result, evidence, calls, frameAcknowledged } = await runFixture(t, "scanner-interrupted");
+  assert.equal(result, 1);
+  assert.ok(frameAcknowledged);
+  assert.ok(calls.some(call => call.startsWith("forward --remove tcp:")));
+  assert.match(evidence["loginAndPair.xml"], /Smoke instrumentation interrupted/);
+  assert.match(evidence["ui-evidence.txt"], /loginAndPair failure screenshot redacted/);
+  assert.match(phaseCalls(calls)[1], /smokeCleanupOnly true/);
 });
 
 test("failed system SMS injection blocks packaging even with a passing instrumentation report", async t => {
@@ -243,7 +269,8 @@ test("failed login still invokes cleanup and captures safe failure and startup e
   assert.match(evidence["loginAndPair.xml"], /failures="1" skipped="0"/);
   assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="0" skipped="0"/);
   assert.match(evidence["logcat.txt"], /Login started/);
-  assert.match(evidence["service-diagnostics.txt"], /HTTP 503/);
+  assert.match(evidence["service-diagnostics.txt"], /loginAndPair\nI\/SenderSmokeService\( 123\): Login Unavailable\n/);
+  assert.doesNotMatch(evidence["service-diagnostics.txt"], /HTTP 503/);
   assert.equal(evidence["loginAndPair-failure-sender.png"], pngFor(login).toString());
   assert.equal(evidence["post-failure-sender.png"], pngFor("startup").toString());
   const chromeStop = calls.indexOf("shell am force-stop com.android.chrome");
@@ -401,7 +428,7 @@ for (const mode of ["browser-focus", "chrome-stop-fails", "input-visible"]) {
     assert.match(evidence["ui-evidence.txt"], /startup screenshot unavailable/);
     if (mode === "chrome-stop-fails") assert.match(evidence["ui-evidence.txt"], /foreground at collection: Sender/);
     assert.match(evidence["logcat.txt"], /Login started/);
-    assert.match(evidence["service-diagnostics.txt"], /HTTP 503/);
+    assert.match(evidence["service-diagnostics.txt"], /Login Unavailable/);
   });
 }
 

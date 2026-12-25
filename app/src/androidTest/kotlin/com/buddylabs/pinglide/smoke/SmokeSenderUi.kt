@@ -6,6 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.LocalServerSocket
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.StringRes
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -19,13 +23,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.MainActivity
+import com.buddylabs.pinglide.ui.onboarding.LoginViewModel
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 internal class SmokeSenderUi(private val compose: ComposeTestRule, private val app: Context) {
@@ -46,13 +57,19 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
 
     suspend fun signIn() = click(R.string.setup_account_sign_in)
 
+    fun loginState() = compose.runOnIdle {
+        val activity = ActivityLifecycleMonitorRegistry.getInstance()
+            .getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().single()
+        ViewModelProvider(activity)[LoginViewModel::class.java].state
+    }
+
     suspend fun awaitFirstDevice() {
         label(R.string.setup_first_device_title).assertIsDisplayed()
         label(R.string.pairing_scan_title).assertIsEnabled()
     }
 
-    suspend fun pair(qr: String, alias: String) {
-        stageCameraImage(qr)
+    suspend fun pair(runId: String, qr: String, alias: String) {
+        stageCameraImage(runId, qr)
         click(R.string.pairing_scan_title)
         grant(Manifest.permission.CAMERA, "While using the app")
         label(R.string.pairing_consent_title, timeout = 45_000).assertIsDisplayed()
@@ -62,37 +79,42 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
         label(R.string.pairing_success, timeout = 60_000).assertIsDisplayed()
     }
 
-    private suspend fun stageCameraImage(qr: String) {
-        val frame = File(app.cacheDir, "sender-smoke-qr.png")
-        val ready = File(app.cacheDir, "sender-smoke-camera-ready")
-        val draft = File.createTempFile("sender-smoke-", ".png", app.cacheDir)
+    private suspend fun stageCameraImage(runId: String, qr: String) = withContext(Dispatchers.IO) {
+        val side = 960
+        val qrSide = 360
+        // The portrait imagefile feed crops the right side of the source frame.
+        val left = 32
+        val top = (side - qrSide) / 2
+        val code = QRCodeWriter().encode(qr, BarcodeFormat.QR_CODE, qrSide, qrSide)
+        val pixels = IntArray(side * side) { Color.WHITE }
+        for (y in 0 until qrSide) {
+            for (x in 0 until qrSide) {
+                if (code[x, y]) pixels[(y + top) * side + x + left] = Color.BLACK
+            }
+        }
+        val image = Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
+        val png = ByteArrayOutputStream()
         try {
-            val side = 960
-            val qrSide = 360
-            // The portrait imagefile feed crops the right side of the source frame.
-            val left = 32
-            val top = (side - qrSide) / 2
-            val code = QRCodeWriter().encode(qr, BarcodeFormat.QR_CODE, qrSide, qrSide)
-            val pixels = IntArray(side * side) { Color.WHITE }
-            for (y in 0 until qrSide) {
-                for (x in 0 until qrSide) {
-                    if (code[x, y]) pixels[(y + top) * side + x + left] = Color.BLACK
-                }
-            }
-            val image = Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
-            try {
-                draft.outputStream().use {
-                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
-                }
-            } finally {
-                image.recycle()
-            }
-            check(draft.renameTo(frame))
-            withTimeout(30_000) { while (!ready.isFile) delay(200) }
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, png))
         } finally {
-            draft.delete()
-            frame.delete()
-            ready.delete()
+            image.recycle()
+        }
+        LocalServerSocket("sender-smoke-$runId").use { server ->
+            val rd = StructPollfd().apply {
+                fd = server.fileDescriptor
+                events = OsConstants.POLLIN.toShort()
+            }
+            check(Os.poll(arrayOf(rd), 30_000) == 1) { "Smoke QR connection timed out" }
+            server.accept().use { socket ->
+                // ADB forwards connections as shell, or root after an explicit adb root.
+                check(socket.peerCredentials.uid in setOf(0, 2000))
+                socket.soTimeout = 10_000
+                val output = DataOutputStream(socket.outputStream)
+                output.writeInt(png.size())
+                png.writeTo(output)
+                output.flush()
+                check(socket.inputStream.read() == 1) { "Smoke QR staging was not acknowledged" }
+            }
         }
     }
 

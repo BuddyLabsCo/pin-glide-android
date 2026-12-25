@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -13,7 +14,7 @@ const testClass = "com.buddylabs.pinglide.smoke.SuccessfulSenderSmokeTest";
 const phaseTimeout = 25 * 60 * 1000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const milestone = /^I\/SenderSmoke\( *\d+\): (Browser form submitted|Login started|Login established|Pairing started|Pairing activated|Restore started|Target restored|System SMS push verified|Teardown started|Cleanup started|Smoke phase failed|(?:Invocation started|Teardown verified|Cleanup verified) (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?)|Failure surface (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?) (Sender|Chrome|Other))$/;
-const service = /^I\/SenderSmokeService\( *\d+\): (HTTP [1-5]\d{2}|HTTP transport failure|Delivery (Received|Offline|Rejected|SendFailed|AckTimeout|Interrupted|RequestError|InvalidPairing|InvalidPayload|UnsupportedEncryption|DuplicateTarget|Uncertain|NoKey|LoginRequired|AccessRefreshed))$/;
+const service = /^I\/SenderSmokeService\( *\d+\): (HTTP [1-5]\d{2}|HTTP transport failure|Login (Restoring|Entry|Cancelled|Loading|Error|Unavailable|RestorationError|StorageError|FirstDevice|Revoked|Welcome)|Delivery (Received|Offline|Rejected|SendFailed|AckTimeout|Interrupted|RequestError|InvalidPairing|InvalidPayload|UnsupportedEncryption|DuplicateTarget|Uncertain|NoKey|LoginRequired|AccessRefreshed))$/;
 const executeFile = promisify(execFile);
 const outputLines = result => result.stdout.toString().replaceAll("\r", "").split("\n");
 
@@ -29,36 +30,72 @@ async function runAdb(args, timeout, cwd, signal) {
   }
 }
 
+function receiveCameraFrame(port, stage, signal) {
+  return new Promise(resolve => {
+    const socket = createConnection({ host: "127.0.0.1", port, signal });
+    const finish = result => {
+      socket.destroy();
+      resolve(result);
+    };
+    let bytes = Buffer.alloc(0);
+    let acknowledged = false;
+    socket.setTimeout(5_000, () => finish(false));
+    socket.once("error", () => finish(false));
+    socket.once("end", () => finish(acknowledged));
+    socket.once("close", () => finish(false));
+    socket.on("data", chunk => {
+      if (acknowledged) return finish(false);
+      bytes = Buffer.concat([bytes, chunk]);
+      if (bytes.length < 4) return;
+      const size = bytes.readUInt32BE();
+      if (size < pngSignature.length || size > 1024 * 1024 || bytes.length > size + 4) return finish(false);
+      if (bytes.length < size + 4) return;
+      const frame = bytes.subarray(4);
+      if (!frame.subarray(0, pngSignature.length).equals(pngSignature)) return finish(false);
+      try {
+        stage(frame);
+        acknowledged = true;
+        socket.write(Buffer.of(1));
+      } catch {
+        finish(false);
+      } finally {
+        bytes.fill(0);
+      }
+    });
+  });
+}
+
 function emulatorInput(cameraImage, runId, adb) {
   if (!isAbsolute(cameraImage ?? "")) throw new Error("Set PINGLIDE_SMOKE_CAMERA_IMAGE to the emulator's absolute imagefile path");
   const placeholder = readFileSync(cameraImage);
   let qrLoaded = false;
 
-  function setCameraFrame(png) {
-    const draft = `${cameraImage}.${runId}.tmp`;
+  async function supplyCamera(signal) {
+    const forwarded = await adb(["forward", "tcp:0", `localabstract:sender-smoke-${runId}`], 10_000);
+    const port = Number(forwarded.stdout.toString().trim());
+    if (!forwarded.ok || !Number.isInteger(port) || port < 1 || port > 65535) return false;
     try {
-      writeFileSync(draft, png, { mode: 0o600, flag: "wx" });
-      renameSync(draft, cameraImage);
+      while (!signal.aborted) {
+        const received = await receiveCameraFrame(port, frame => {
+          qrLoaded = true;
+          // The scanner opens after acknowledgement, so only the required frame file is written.
+          writeFileSync(cameraImage, frame);
+        }, signal);
+        if (received || qrLoaded) return received;
+        await delay(250, undefined, { signal });
+      }
+      return false;
     } finally {
-      rmSync(draft, { force: true });
+      const removed = await adb(["forward", "--remove", `tcp:${port}`], 10_000);
+      if (!removed.ok) throw new Error("Smoke camera forward cleanup failed");
     }
   }
 
-  async function supplyInput(method, inputSignal) {
-    const camera = method === "loginAndPair";
-    const path = camera ? "cache/sender-smoke-qr.png" : "cache/sender-smoke-sms-ready";
+  async function supplySms(inputSignal) {
     while (!inputSignal.aborted) {
-      const ready = await adb(["shell", "-T", "run-as", app, "test", "-f", path], 10_000, inputSignal);
+      const ready = await adb(["shell", "-T", "run-as", app, "test", "-f", "cache/sender-smoke-sms-ready"], 10_000, inputSignal);
       if (inputSignal.aborted) return false;
       if (ready.ok) {
-        if (camera) {
-          // Windows adb shell translates newlines in binary output, even without a PTY.
-          const frame = await adb(["exec-out", "run-as", app, "cat", path], 10_000, inputSignal);
-          if (!frame.ok || !frame.stdout.subarray(0, pngSignature.length).equals(pngSignature)) return false;
-          qrLoaded = true;
-          setCameraFrame(frame.stdout);
-          return (await adb(["shell", "run-as", app, "touch", "cache/sender-smoke-camera-ready"], 10_000, inputSignal)).ok;
-        }
         const sent = await adb(["emu", "sms", "send", "2025550147", `Pin Glide smoke ${runId}`], 10_000, inputSignal);
         return sent.ok && outputLines(sent).includes("OK");
       }
@@ -71,13 +108,14 @@ function emulatorInput(cameraImage, runId, adb) {
     get qrLoaded() { return qrLoaded; },
     resetCamera() {
       if (!qrLoaded) return;
-      setCameraFrame(placeholder);
+      writeFileSync(cameraImage, placeholder);
+      if (!readFileSync(cameraImage).equals(placeholder)) throw new Error("Smoke camera frame was not restored");
       qrLoaded = false;
     },
     async run(instrumentation, method, signal) {
       const input = new AbortController();
       const inputSignal = signal ? AbortSignal.any([input.signal, signal]) : input.signal;
-      const supplied = supplyInput(method, inputSignal).catch(() => false);
+      const supplied = (method === "loginAndPair" ? supplyCamera(inputSignal) : supplySms(inputSignal)).catch(() => false);
       const result = await instrumentation.finally(() => input.abort());
       return { result, inputSucceeded: await supplied };
     },

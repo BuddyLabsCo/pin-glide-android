@@ -42,12 +42,7 @@ class SmsForwarding(
         }
     }
 
-    suspend fun forward(
-        smsText: String,
-        receivedAt: Long?,
-        session: Long,
-        observe: ((pairingId: String, receiverId: String, result: DeliveryResult) -> Unit)? = null
-    ) {
+    suspend fun forward(smsText: String, receivedAt: Long?, session: Long) {
         try {
             if (!permitted() || !renewal.isSessionCurrent(session)) return
             val origin = store.readPairings()
@@ -61,7 +56,7 @@ class SmsForwarding(
                     identity.senderId == origin.authority.identity.senderId &&
                     renewal.isSessionCurrent(session)
                 ) {
-                    deliver(smsText, receivedAt, targets, authorized, session, observe)
+                    deliver(smsText, receivedAt, targets, authorized, session)
                 }
             }
         } catch (_: AuthorizationException) {
@@ -78,8 +73,7 @@ class SmsForwarding(
         receivedAt: Long?,
         targets: List<OwnPairing>,
         authorized: IdentitySnapshot,
-        session: Long,
-        observe: ((pairingId: String, receiverId: String, result: DeliveryResult) -> Unit)?
+        session: Long
     ) {
         val initial = store.readPairings()
         if (!initial.authority.canSubmitDelivery(authorized, renewal, session)) return
@@ -106,7 +100,7 @@ class SmsForwarding(
         if (encrypted.isEmpty()) return
         val messageId = UUID.randomUUID().toString()
         try {
-            val result = service.send(identity.upload.token, messageId, observe) {
+            val result = service.send(identity.upload.token, messageId) {
                 val latest = store.readPairings()
                 if (latest.authorized(initial, session)) {
                     encrypted.filter { (target, _) ->

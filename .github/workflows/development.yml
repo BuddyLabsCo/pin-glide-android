@@ -97,7 +97,7 @@ jobs:
         run: |
           timeout 30s adb emu kill >/dev/null 2>&1 || true
           if [[ -n "${PINGLIDE_SMOKE_CAMERA_IMAGE:-}" ]]; then
-            rm -f -- "$PINGLIDE_SMOKE_CAMERA_IMAGE" "$PINGLIDE_SMOKE_CAMERA_IMAGE".*.tmp
+            rm -f -- "$PINGLIDE_SMOKE_CAMERA_IMAGE"
             rmdir -- "$(dirname "$PINGLIDE_SMOKE_CAMERA_IMAGE")"
           fi
       - name: Upload smoke failure evidence

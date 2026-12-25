@@ -112,7 +112,10 @@ hosts against the verified APKs. The smoke requires a fresh Sender installation.
 
 ```sh
 bash scripts/quality/prepare-instrumentation-emulator.sh
-bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
+(
+  trap 'cp "$ANDROID_HOME/emulator/resources/poster.png" "$PINGLIDE_SMOKE_CAMERA_IMAGE"' EXIT
+  bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
+)
 ```
 
 The opt-in instrumentation scenario drives onboarding, Android SMS permission,
@@ -139,14 +142,19 @@ The task allows 25 minutes for each instrumentation phase, including the single
 recovery attempt, and writes separate phase-level JUnit XML under
 `build/successful-sender-smoke/<run-id>/`. Skips have their own JUnit count and
 fail the task because packaging requires an actual pass. On failure, the runner
-retains allowlisted logcat milestones, numeric Service HTTP outcomes and domain
-result categories for each instrumentation invocation. It records the first
+retains allowlisted logcat milestones, numeric Service HTTP outcomes, failed
+UI login states, and domain result categories for each instrumentation
+invocation. It records the first
 foreground category for that invocation before in-process cleanup and at host
 failure collection. It captures a current Sender screenshot only after
 successful Chrome shutdown and confirmation of Sender focus and a hidden input
 method both before and after capture. While a live QR is staged, the entire
 camera phase screenshot is redacted. Browser and unverified surfaces also
-receive redacted evidence. The private image is restored when the phase ends.
+receive redacted evidence. Instrumentation streams the QR from memory over a
+run-scoped ADB forward. The host closes the forward and verifies that the
+camera file is restored after the camera phase, including an instrumentation
+crash. CI stages the camera image in shared memory when available and removes
+the file in its emulator cleanup step.
 A separate startup screenshot is captured if the Sender can safely relaunch
 after teardown under the same checks.
 The workflow uploads this directory on failure and stops the emulator. Raw
@@ -158,6 +166,6 @@ remove the private camera directory from the same shell.
 adb -s "$ANDROID_SERIAL" emu kill
 wait
 avdmanager.bat delete avd -n "$avd_name"
-rm -f -- "$camera_dir/frame.png" "$camera_dir/frame.png".*.tmp "$camera_dir/emulator.log"
+rm -f -- "$camera_dir/frame.png" "$camera_dir/emulator.log"
 rmdir -- "$camera_dir"
 ```

@@ -6,16 +6,19 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.BuildConfig
 import com.buddylabs.pinglide.app.TestPinGlideApplication
+import com.buddylabs.pinglide.data.service.MessageDeliveryService
+import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
-import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
+import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
+import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.validPairingAlias
 import com.buddylabs.pinglide.platform.DeviceInfo
+import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 import java.io.File
 import java.time.Instant
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -66,19 +69,21 @@ class SuccessfulSenderSmokeTest {
         ui.launch()
         ui.advanceToLogin()
         Log.i("SenderSmoke", "Login started")
-        val sender = app.withSmokeSignIn(null) {
-            ui.signIn()
-            val accepted = withTimeout(80_000) {
-                var identity = store.read().identity
-                while (identity == null) {
-                    delay(200)
-                    identity = store.read().identity
-                }
-                identity
+        val loginState = ui.loginState()
+        val sender = try {
+            app.withSmokeSignIn(null) {
+                ui.signIn()
+                val waiting = setOf(LoginState.Entry, LoginState.Restoring, LoginState.Loading)
+                val terminal = withTimeout(80_000) { loginState.first { it !in waiting } }
+                check(terminal == LoginState.FirstDevice) { "Sender did not complete login" }
+                val accepted = checkNotNull(store.read().identity)
+                checkpoint.save(RestartCheckpoint(Process.myPid(), accepted.senderId))
+                ui.awaitFirstDevice()
+                accepted
             }
-            checkpoint.save(RestartCheckpoint(Process.myPid(), accepted.senderId))
-            ui.awaitFirstDevice()
-            accepted
+        } catch (failure: Throwable) {
+            Log.i("SenderSmokeService", "Login ${loginState.value.name}")
+            throw failure
         }
         val processId = Process.myPid()
         sender.validate(Instant.now(), requireFresh = true)
@@ -104,7 +109,7 @@ class SuccessfulSenderSmokeTest {
                     checkpoint.save(RestartCheckpoint(processId, sender.senderId, it))
                 }
             ) { receiver ->
-                receiver.pairThroughUi { qr -> ui.pair(qr, alias(runId)) }
+                receiver.pairThroughUi { qr -> ui.pair(runId, qr, alias(runId)) }
                 verifyTarget(runId, receiver)
                 val stored = store.readPairings().items.single()
                 receiver.checkpoint().verifyKey(stored)
@@ -169,24 +174,29 @@ class SuccessfulSenderSmokeTest {
     }
 
     private suspend fun verifySystemSms(runId: String, pairingId: String, receiverId: String) {
-        val outcome = CompletableDeferred<DeliveryResult>()
         val ready = File(app.cacheDir, "sender-smoke-sms-ready")
-        app.observeSmsDelivery = { body, actualPairing, actualReceiver, result ->
-            if (body == "Pin Glide smoke $runId" && actualPairing == pairingId &&
-                actualReceiver == receiverId
-            ) {
-                outcome.complete(result)
-            }
-        }
+        val push =
+            SmokeSmsPush("Pin Glide smoke $runId", pairingId = pairingId, receiverId = receiverId)
+        val client = serviceHttpClient(BuildConfig.DEBUG)
+        val forwarding = SmsForwarding(
+            store,
+            app.credentialRenewal,
+            push.observe(MessageDeliveryService(BuildConfig.SERVICE_URL, client)),
+            push::encrypt,
+            permitted = { SetupPermissions(app).smsGranted }
+        )
+        app.forwardingOverride = { forwarding }
         try {
             check(ready.createNewFile())
-            val result = withTimeout(60_000) { outcome.await() }
-            Log.i("SenderSmokeService", "Delivery $result")
-            check(result == DeliveryResult.Received) { "System SMS push failed" }
+            withTimeout(60_000) {
+                push.requireReceived { Log.i("SenderSmokeService", "Delivery $it") }
+            }
             Log.i("SenderSmoke", "System SMS push verified")
         } finally {
-            app.observeSmsDelivery = null
+            app.forwardingOverride = null
             ready.delete()
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
         }
     }
 
