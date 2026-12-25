@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -189,7 +188,7 @@ class PairingConsentNavigationTest {
         compose.onNodeWithContentDescription(if (chinese) "第 4 步，共 4 步" else "Step 4 of 4")
             .assertExists()
         compose.onNodeWithText(if (chinese) "扫描二维码" else "Scan QR code")
-            .performScrollTo().assertIsDisplayed()
+            .performScrollTo().assertIsDisplayed().assertIsEnabled()
         entry.assertDoesNotExist()
     }
 
@@ -367,10 +366,8 @@ class PairingConsentNavigationTest {
             )
         }
         configureWindow()
-        val activity = compose.activity
         compose.setContent {
             CompositionLocalProvider(
-                LocalActivityResultRegistryOwner provides activity,
                 LocalDensity provides Density(LocalDensity.current.density, fontScale)
             ) {
                 LocalizedContent(language) {

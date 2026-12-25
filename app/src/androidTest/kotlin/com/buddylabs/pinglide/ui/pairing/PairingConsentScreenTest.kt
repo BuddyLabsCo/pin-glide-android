@@ -221,10 +221,18 @@ class PairingConsentScreenTest {
                 abs(expected.blue - actual.blue)
             ).all { it <= 1f / 255f }
         )
+        compose.mainClock.autoAdvance = true
+        val decor = compose.activity.window.decorView
         alias.performTextReplacement("书房设备")
-        compose.mainClock.advanceTimeBy(100)
+        compose.waitUntil(5_000) {
+            ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) {
+            ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
         compose.onNodeWithText(guidance).assertDoesNotExist()
-        confirm.assertIsEnabled().performClick()
+        confirm.assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf("confirm"), actions) }
     }
 

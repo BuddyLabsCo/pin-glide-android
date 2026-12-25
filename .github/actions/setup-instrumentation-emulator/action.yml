@@ -5,6 +5,10 @@ inputs:
     description: Emulator output destination for the calling workflow.
     default: /dev/null
     required: false
+  smoke-camera:
+    description: Use a private, replaceable image file for the Sender smoke back camera.
+    default: "false"
+    required: false
 runs:
   using: composite
   steps:
@@ -12,6 +16,7 @@ runs:
       shell: timeout --kill-after=30s 20m bash -eo pipefail {0}
       env:
         EMULATOR_LOG: ${{ inputs.emulator-log }}
+        SMOKE_CAMERA: ${{ inputs.smoke-camera }}
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libpulse0
@@ -28,8 +33,19 @@ runs:
         mkdir -p "$(dirname "$EMULATOR_LOG")"
         echo no | "$ANDROID_CLI_BIN/avdmanager" create avd \
           -n pinglide-instrumentation -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
+        back_camera=emulated
+        if [[ "$SMOKE_CAMERA" == true ]]; then
+          umask 077
+          camera_root="$RUNNER_TEMP"
+          if [[ -d /dev/shm && -w /dev/shm ]]; then camera_root=/dev/shm; fi
+          camera_dir=$(mktemp -d "$camera_root/pinglide-smoke-camera.XXXXXXXX")
+          camera_image="$camera_dir/frame.png"
+          cp "$ANDROID_HOME/emulator/resources/poster.png" "$camera_image"
+          echo "PINGLIDE_SMOKE_CAMERA_IMAGE=$camera_image" >> "$GITHUB_ENV"
+          back_camera="imagefile:$camera_image"
+        fi
         "$ANDROID_HOME/emulator/emulator" -avd pinglide-instrumentation -port "${ANDROID_SERIAL#emulator-}" \
           -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
-          -memory 4096 -cores 4 -camera-back emulated -camera-front emulated \
+          -memory 4096 -cores 4 -camera-back "$back_camera" -camera-front emulated \
           > "$EMULATOR_LOG" 2>&1 &
         bash scripts/quality/prepare-instrumentation-emulator.sh

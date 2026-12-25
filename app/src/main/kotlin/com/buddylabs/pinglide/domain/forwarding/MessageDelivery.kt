@@ -77,8 +77,8 @@ internal suspend fun DeliveryService.send(
 ): List<DeliveryOutcome>? {
     val items = selectItems().toList()
     if (items.isEmpty()) return emptyList()
-    suspend fun current() = selectItems() == items
-    val first = upload(token, messageId, items, ::current)
+    val current: suspend () -> Boolean = { selectItems() == items }
+    val first = upload(token, messageId, items, current)
     if (first != DeliveryAttempt.Recoverable) return first.outcomes(messageId, items, false)
     val currentForRecovery = try {
         current()
@@ -86,10 +86,10 @@ internal suspend fun DeliveryService.send(
         return DeliveryAttempt.SelectionUnavailable.outcomes(messageId, items, true)
     }
     if (!currentForRecovery) return null
-    return upload(token, messageId, items, ::current).outcomes(messageId, items, true)
+    return upload(token, messageId, items, current).outcomes(messageId, items, true)
 }
 
-private fun DeliveryAttempt.outcomes(
+internal fun DeliveryAttempt.outcomes(
     messageId: String,
     items: List<DeliveryItem>,
     recovered: Boolean
