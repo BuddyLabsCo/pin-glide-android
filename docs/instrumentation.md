@@ -118,16 +118,18 @@ bash scripts/quality/prepare-instrumentation-emulator.sh
 )
 ```
 
-The opt-in instrumentation scenario drives onboarding, Android SMS permission,
-and Casdoor sign-in in Chrome. It checks that the first-device screen opens,
-loads the disposable Receiver QR into the virtual camera, grants Android camera
-permission through the dialog, and confirms Pairing in the app. It creates a
-Keystore-encrypted run checkpoint before login and records the Sender, Receiver,
-and Pairing identifiers as they become available. The runner force-stops and
-relaunches the Sender, verifies the restored target, and injects a uniquely
-marked SMS with the emulator console. The Sender must observe the Service's
-`Received` delivery result for that SMS and the run's Pairing and Receiver.
-The Receiver harness participates in the protocol and cleanup.
+After installing both APKs, the runner explicitly grants `RECEIVE_SMS` and
+`CAMERA` to the Sender on the dedicated emulator before opening the app.
+The opt-in instrumentation scenario drives the app's onboarding screens and
+Casdoor sign-in in Chrome. It checks that the first-device screen opens, loads
+the disposable Receiver QR into the virtual camera, and confirms Pairing in
+the app. It creates a Keystore-encrypted run checkpoint before login and
+records the Sender, Receiver, and Pairing identifiers as they become available.
+The runner force-stops and relaunches the Sender, verifies the restored target,
+and injects a uniquely marked SMS with the emulator console. The Sender must
+observe the Service's `Received` delivery result for that SMS and the run's
+Pairing and Receiver. The Receiver harness participates in the protocol and
+cleanup.
 
 The runner invokes owner-authorized teardown using the checkpoint even when the
 first phase fails.

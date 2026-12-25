@@ -270,6 +270,8 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal, cameraImag
     if (installed) throw new Error("Smoke requires a fresh Sender installation");
     await requireDevice(["install", "-r", "app/build/outputs/apk/debug/app-debug.apk"], 120_000);
     await requireDevice(["install", "-r", "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"], 120_000);
+    await requireDevice(["shell", "pm", "grant", app, "android.permission.RECEIVE_SMS"]);
+    await requireDevice(["shell", "pm", "grant", app, "android.permission.CAMERA"]);
     nameChanged = true;
     await requireDevice(["shell", "settings", "put", "global", "device_name", `'Smoke Sender ${runId}'`]);
     cleanupNeeded = true;
