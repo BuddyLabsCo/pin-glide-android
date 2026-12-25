@@ -46,15 +46,17 @@ function emulatorInput(cameraImage, runId, adb) {
 
   async function supplyInput(method, inputSignal) {
     const camera = method === "loginAndPair";
-    const args = camera ? ["cat", "cache/sender-smoke-qr.png"] : ["test", "-f", "cache/sender-smoke-sms-ready"];
+    const path = camera ? "cache/sender-smoke-qr.png" : "cache/sender-smoke-sms-ready";
     while (!inputSignal.aborted) {
-      const ready = await adb(["shell", "-T", "run-as", app, ...args], 10_000, inputSignal);
+      const ready = await adb(["shell", "-T", "run-as", app, "test", "-f", path], 10_000, inputSignal);
       if (inputSignal.aborted) return false;
       if (ready.ok) {
         if (camera) {
-          if (!ready.stdout.subarray(0, pngSignature.length).equals(pngSignature)) return false;
+          // Windows adb shell translates newlines in binary output, even without a PTY.
+          const frame = await adb(["exec-out", "run-as", app, "cat", path], 10_000, inputSignal);
+          if (!frame.ok || !frame.stdout.subarray(0, pngSignature.length).equals(pngSignature)) return false;
           qrLoaded = true;
-          setCameraFrame(ready.stdout);
+          setCameraFrame(frame.stdout);
           return (await adb(["shell", "run-as", app, "touch", "cache/sender-smoke-camera-ready"], 10_000, inputSignal)).ok;
         }
         const sent = await adb(["emu", "sms", "send", "2025550147", `Pin Glide smoke ${runId}`], 10_000, inputSignal);

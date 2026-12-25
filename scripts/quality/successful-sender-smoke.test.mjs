@@ -20,7 +20,8 @@ const recovery = `${restore}-recovery`;
 const home = "shell input keyevent KEYCODE_HOME";
 const captureScreen = "exec-out screencap -p";
 const pngFor = name => Buffer.concat([png, Buffer.from(name)]);
-const qrRead = `shell -T run-as ${app} cat cache/sender-smoke-qr.png`;
+const qrReady = `shell -T run-as ${app} test -f cache/sender-smoke-qr.png`;
+const qrRead = `exec-out run-as ${app} cat cache/sender-smoke-qr.png`;
 const cameraReady = `shell run-as ${app} touch cache/sender-smoke-camera-ready`;
 const smsReady = `shell -T run-as ${app} test -f cache/sender-smoke-sms-ready`;
 
@@ -51,13 +52,17 @@ async function runFixture(t, mode) {
       calls.push(command);
       deadlines.push(timeout);
       if (command === "shell settings get global device_name") return response(" Original 'emulator' \r\n");
-      if (command === qrRead) return invocation === login && !["login-fails", "login-skipped",
+      if (command === qrRead) return { ok: true, stdout: pngFor(sensitive) };
+      if (command === `shell -T run-as ${app} cat cache/sender-smoke-qr.png`) {
+        cameraAck.resolve(false);
+        return response("PNG with Windows newline translation");
+      }
+      if (command === qrReady) return response("", invocation === login && !["login-fails", "login-skipped",
         "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible",
-        "capture-focus-changes", "capture-input-changes"].includes(mode)
-        ? { ok: true, stdout: pngFor(sensitive) } : response("", false);
+        "capture-focus-changes", "capture-input-changes"].includes(mode));
       if (command === cameraReady) {
         assert.deepEqual(readFileSync(cameraImage), pngFor(sensitive));
-        cameraAck.resolve();
+        cameraAck.resolve(true);
         return response();
       }
       if (command === smsReady) return response();
@@ -87,7 +92,7 @@ async function runFixture(t, mode) {
           return complete(-2);
         }
         if (mode === "login-skipped") return { ...complete(-4), ok: false };
-        await cameraAck.promise;
+        if (!(await cameraAck.promise)) return complete(-2);
         if (mode === "scanner-fails") {
           milestone(`Failure surface ${invocation} Sender`);
           return complete(-2);
@@ -197,7 +202,8 @@ test("successful packaging smoke installs each APK once and restarts between bot
   assertRestart(calls, phases[0], phases[1]);
   const ids = phases.map(call => call.match(/smokeRunId ([a-z0-9]+)/)[1]);
   assert.equal(ids[0], ids[1]);
-  assert.ok(calls.includes(qrRead));
+  assert.ok(calls.includes(qrReady));
+  assert.ok(calls.indexOf(qrReady) < calls.indexOf(qrRead));
   assert.ok(calls.includes(cameraReady));
   assert.ok(calls.includes(`emu sms send 2025550147 Pin Glide smoke ${ids[0]}`));
   assert.ok(!calls.some(call => call.includes("pm grant")));

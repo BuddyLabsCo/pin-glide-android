@@ -52,28 +52,41 @@ On Windows, use Git Bash and `avdmanager.bat`. For a single class, add `-Pandroi
 
 ## Successful development Service smoke
 
-Use Git Bash on Windows and the [development distribution inputs](release.md#manual-development-packaging)
-for the isolated development HTTPS Service. Set these inputs before building and verifying:
-
-- `PINGLIDE_DEV_SERVICE_URL`
-- `PINGLIDE_DEV_SIGNING_STORE_FILE`
-- `PINGLIDE_DEV_SIGNING_STORE_PASSWORD`
-- `PINGLIDE_DEV_SIGNING_KEY_ALIAS`
-- `PINGLIDE_DEV_SIGNING_KEY_PASSWORD`
-- `PINGLIDE_SIGNING_CERT_SHA256`
-
-The **Package development APK** workflow on Ubuntu uses the same assembly,
-verification and smoke commands. The existing `gh` authentication is used for
-Service contract downloads.
+Run locally in Git Bash on Windows with the standard Android Debug signing
+configuration. Authenticate `gh` to read `PINGLIDE_SERVICE_URL` from the GitHub
+`development` environment and download the Service contracts. Build both Debug
+APKs for that isolated HTTPS Service. Read the expected signer for APK
+verification from the standard Android Debug keystore.
 
 ```sh
-bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
-  --no-build-cache --no-configuration-cache --no-daemon --console=plain
-node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
+(
+  set -euo pipefail
+  PINGLIDE_DEV_SERVICE_URL=$(gh variable get PINGLIDE_SERVICE_URL --env development)
+  export PINGLIDE_DEV_SERVICE_URL
+  bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
+    --no-build-cache --no-configuration-cache --no-daemon --console=plain
+  debug_keystore="${ANDROID_USER_HOME:-$USERPROFILE/.android}/debug.keystore"
+  export PINGLIDE_LOCAL_DEBUG_STORE_PASS=android
+  PINGLIDE_SIGNING_CERT_SHA256=$(
+    keytool -J-Duser.language=en -list -v -keystore "$debug_keystore" \
+      -alias androiddebugkey -storepass:env PINGLIDE_LOCAL_DEBUG_STORE_PASS |
+      awk '{ sub(/\r$/, "") } /^[[:space:]]*SHA-?256:/ { print $2 }'
+  )
+  unset PINGLIDE_LOCAL_DEBUG_STORE_PASS
+  export PINGLIDE_SIGNING_CERT_SHA256
+  node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
+)
 ```
 
-After verification, create a dedicated fresh AVD using the emulator and Google
-APIs image pinned in the [shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml).
+The **Package development APK** workflow on Ubuntu uses the approved
+[development distribution inputs](release.md#manual-development-packaging),
+verifies the approved signer, and requires the same smoke and Service cleanup
+before uploading the APK.
+
+After verification, create a dedicated fresh Android 37 Google APIs x86_64 AVD.
+Use an emulator whose `-help-camera-back` lists `imagefile:<filename>`.
+The [shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml)
+pins the versions used on CI.
 The back camera reads a private, replaceable image file when the scanner opens.
 Use an absolute native host path with `imagefile:`. In Windows Git Bash, use
 `cygpath -am` and disable MSYS argument conversion for the emulator command.
