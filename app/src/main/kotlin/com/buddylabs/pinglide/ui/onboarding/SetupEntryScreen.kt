@@ -88,7 +88,8 @@ fun SmsPermissionScreen(
         descriptionWidth = 252.dp,
         topInset = 24.dp,
         headerHeight = 48.dp,
-        bodyBottomPadding = 4.dp,
+        bodyTopPadding = 6.dp,
+        bodyBottomPadding = 10.dp,
         emblem = {
             RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
@@ -155,6 +156,7 @@ internal fun CompactSetupStepScreen(
     descriptionWidth: Dp = if (compactDescription) 286.dp else 305.dp,
     topInset: Dp = 32.dp,
     headerHeight: Dp = 64.dp,
+    bodyTopPadding: Dp = 12.dp,
     bodyBottomPadding: Dp = 62.dp,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
@@ -168,7 +170,7 @@ internal fun CompactSetupStepScreen(
             Column(
                 modifier = Modifier.fillMaxWidth().padding(
                     start = 2.dp,
-                    top = 12.dp,
+                    top = bodyTopPadding,
                     end = 2.dp,
                     bottom = bodyBottomPadding
                 ),

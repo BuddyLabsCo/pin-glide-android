@@ -100,6 +100,7 @@ class SettingsAppearanceTest {
                 row.performClick()
                 compose.onNodeWithText("跟随系统").performClick()
                 assertSelectedAppearance("跟随系统", "#EEF6F2")
+                assertEquals(AppAppearance.System, InstallationPreferences(app).appearance)
             }
         } finally {
             runUiTestShell("cmd uimode night $systemMode")
