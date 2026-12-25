@@ -10,7 +10,6 @@ import android.net.LocalServerSocket
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.StringRes
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,7 +23,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.buddylabs.pinglide.R
@@ -40,8 +38,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 internal class SmokeSenderUi(private val compose: ComposeTestRule, private val app: Context) {
-    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
-
     fun launch() {
         app.startActivity(
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -49,50 +45,17 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
     }
 
     suspend fun advanceToLogin() {
-        click(R.string.start_setup)
-        click(R.string.setup_open_application_settings)
-        clickSettingsAction("Permissions")
-        clickSettingsAction("SMS")
-        clickSettingsAction("Allow")
-        withTimeout(20_000) {
-            while (app.checkSelfPermission(Manifest.permission.RECEIVE_SMS) !=
+        check(
+            app.checkSelfPermission(Manifest.permission.RECEIVE_SMS) ==
                 PackageManager.PERMISSION_GRANTED
-            ) {
-                delay(200)
-            }
-        }
-        val automation = instrumentation.uiAutomation
-        repeat(3) {
-            if (automation.rootInActiveWindow?.packageName?.toString() != app.packageName) {
-                automation.executeShellCommand("input keyevent KEYCODE_BACK").close()
-                delay(400)
-            }
-        }
+        ) { "Smoke requires RECEIVE_SMS" }
+        check(
+            app.checkSelfPermission(Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        ) { "Smoke requires CAMERA" }
+        click(R.string.start_setup)
         click(R.string.setup_next)
         click(R.string.setup_next)
-    }
-
-    private suspend fun clickSettingsAction(label: String) {
-        val automation = instrumentation.uiAutomation
-        withTimeout(20_000) {
-            while (true) {
-                val root = automation.rootInActiveWindow
-                if (root?.packageName?.toString() in setOf(
-                        "com.android.settings",
-                        "com.google.android.permissioncontroller",
-                        "com.android.permissioncontroller"
-                    )
-                ) {
-                    val option = root?.findAccessibilityNodeInfosByText(label)
-                        ?.firstOrNull { it.text?.toString() == label && it.isEnabled }
-                    val action = generateSequence(option) {
-                        it.parent
-                    }.firstOrNull { it.isClickable }
-                    if (action?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) break
-                }
-                delay(200)
-            }
-        }
     }
 
     suspend fun signIn() = click(R.string.setup_account_sign_in)
@@ -111,7 +74,6 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
     suspend fun pair(runId: String, qr: String, alias: String) {
         stageCameraImage(runId, qr)
         click(R.string.pairing_scan_title)
-        grant(Manifest.permission.CAMERA, "While using the app")
         label(R.string.pairing_consent_title, timeout = 45_000).assertIsDisplayed()
         compose.onNodeWithContentDescription(app.getString(R.string.home_alias_label))
             .performScrollTo().performTextReplacement(alias)
@@ -154,24 +116,6 @@ internal class SmokeSenderUi(private val compose: ComposeTestRule, private val a
                 png.writeTo(output)
                 output.flush()
                 check(socket.inputStream.read() == 1) { "Smoke QR staging was not acknowledged" }
-            }
-        }
-    }
-
-    private suspend fun grant(permission: String, buttonText: String) {
-        val automation = instrumentation.uiAutomation
-        withTimeout(20_000) {
-            while (app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                val root = automation.rootInActiveWindow
-                val controller = root?.packageName?.toString()
-                if (controller == "com.google.android.permissioncontroller" ||
-                    controller == "com.android.permissioncontroller"
-                ) {
-                    root.findAccessibilityNodeInfosByText(buttonText)
-                        .singleOrNull { it.text?.toString() == buttonText && it.isClickable }
-                        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }
-                delay(200)
             }
         }
     }

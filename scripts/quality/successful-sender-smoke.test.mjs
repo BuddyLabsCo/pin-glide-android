@@ -13,6 +13,8 @@ const stop = `shell am force-stop ${app}`;
 const start = `shell am start -W -n ${activity}`;
 const debugInstall = "install -r app/build/outputs/apk/debug/app-debug.apk";
 const testInstall = "install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk";
+const smsGrant = `shell pm grant ${app} android.permission.RECEIVE_SMS`;
+const cameraGrant = `shell pm grant ${app} android.permission.CAMERA`;
 const sensitive = "private-fixture-value";
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const login = "loginAndPair";
@@ -82,6 +84,7 @@ async function runFixture(t, mode) {
         return mode === "sms-injection-fails" ? response("KO: unavailable") : response("OK\r\n");
       }
       if (command.startsWith("install -r") && mode === "install-fails") return response(sensitive, false);
+      if (command === cameraGrant && mode === "permission-grant-fails") return response(sensitive, false);
       if (command.includes("shell am instrument")) {
         invocation = args[args.indexOf("smokeInvocation") + 1];
         assert.ok([login, restore, recovery].includes(invocation));
@@ -206,10 +209,12 @@ function assertRestart(calls, phaseBefore, phaseAfter) {
   assert.ok(stopped >= 0 && started > stopped, "Sender must be force-stopped and relaunched between phases");
 }
 
-test("successful packaging smoke installs each APK once and restarts between both phases", async t => {
+test("successful packaging smoke installs the APKs, grants both permissions, and restarts between phases", async t => {
   const { result, calls, evidence, frameAcknowledged } = await runFixture(t, "success");
   assert.equal(result, 0);
-  assert.deepEqual(calls.filter(call => call.startsWith("install -r")), [debugInstall, testInstall]);
+  const setup = calls.filter(call => call.startsWith("install ") || call.startsWith("shell pm grant "));
+  assert.deepEqual(setup, [debugInstall, testInstall, smsGrant, cameraGrant]);
+  assert.ok(calls.indexOf(cameraGrant) < calls.indexOf(start));
   const phases = phaseCalls(calls);
   assert.equal(phases.length, 2);
   assert.match(phases[0], /#loginAndPair .*smokeCleanupOnly false/);
@@ -222,7 +227,6 @@ test("successful packaging smoke installs each APK once and restarts between bot
   assert.ok(frameAcknowledged);
   assert.ok(calls.some(call => call.startsWith("forward --remove tcp:")));
   assert.ok(calls.includes(`emu sms send 2025550147 Pin Glide smoke ${ids[0]}`));
-  assert.ok(!calls.some(call => call.includes("pm grant")));
   assert.ok(calls.includes(String.raw`shell settings put global device_name ' Original '\''emulator'\'' '`));
   assert.match(evidence["loginAndPair.xml"], /failures="0" skipped="0"/);
   assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="0" skipped="0"/);
@@ -432,9 +436,12 @@ for (const mode of ["browser-focus", "chrome-stop-fails", "input-visible"]) {
   });
 }
 
-test("APK installation failure is reported before any remote smoke activity", async t => {
-  const { result, calls, evidence } = await runFixture(t, "install-fails");
-  assert.equal(result, 1);
-  assert.equal(phaseCalls(calls).length, 0);
-  assert.match(evidence["setup.xml"], /failures="1"/);
-});
+for (const [mode, operation] of [["install-fails", "APK installation"], ["permission-grant-fails", "Permission grant"]]) {
+  test(`${operation} failure is reported before any remote smoke activity`, async t => {
+    const { result, calls, evidence } = await runFixture(t, mode);
+    assert.equal(result, 1);
+    assert.ok(!calls.includes(start));
+    assert.equal(phaseCalls(calls).length, 0);
+    assert.match(evidence["setup.xml"], /failures="1"/);
+  });
+}
