@@ -52,12 +52,19 @@ On Windows, use Git Bash and `avdmanager.bat`. For a single class, add `-Pandroi
 
 ## Successful development Service smoke
 
-Use the development distribution inputs in [the release guide](release.md#manual-development-packaging),
-with `PINGLIDE_DEV_SERVICE_URL` set to the isolated development HTTPS Service.
-The **Package development APK** workflow on Ubuntu and local Windows packaging
-in Git Bash use the same assembly and verification commands. Set
-`PINGLIDE_SIGNING_CERT_SHA256` to the independently approved Dev certificate
-fingerprint before running them.
+Use Git Bash on Windows and the [development distribution inputs](release.md#manual-development-packaging)
+for the isolated development HTTPS Service. Set these inputs before building and verifying:
+
+- `PINGLIDE_DEV_SERVICE_URL`
+- `PINGLIDE_DEV_SIGNING_STORE_FILE`
+- `PINGLIDE_DEV_SIGNING_STORE_PASSWORD`
+- `PINGLIDE_DEV_SIGNING_KEY_ALIAS`
+- `PINGLIDE_DEV_SIGNING_KEY_PASSWORD`
+- `PINGLIDE_SIGNING_CERT_SHA256`
+
+The **Package development APK** workflow on Ubuntu uses the same assembly,
+verification and smoke commands. The existing `gh` authentication is used for
+Service contract downloads.
 
 ```sh
 bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDistribution=true \
@@ -65,23 +72,49 @@ bash ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Ppinglide.devDi
 node scripts/distribution/verify-apk.mjs debug app/build/outputs/apk/debug/app-debug.apk
 ```
 
-After verification, boot a dedicated fresh emulator as above with the versions
-pinned in the shared emulator setup action and the same Pixel 2 profile, four
-cores and 4096 MB RAM. Select it with
-`ANDROID_SERIAL` and run `bash scripts/quality/prepare-instrumentation-emulator.sh`
-to apply the shared English locale, display, navigation and animation requirements.
-The smoke drives Chrome's English first-run prompts and Custom Tab.
-Run the same Gradle smoke task on both hosts. It uses the existing verified APKs.
+After verification, create a dedicated fresh AVD using the emulator and Google
+APIs image pinned in the [shared emulator setup action](../.github/actions/setup-instrumentation-emulator/action.yml).
+The back camera reads a private, replaceable image file when the scanner opens.
+Use an absolute native host path with `imagefile:`. In Windows Git Bash, use
+`cygpath -am` and disable MSYS argument conversion for the emulator command.
 
 ```sh
+avd_name="pinglide-sender-smoke-$(date +%s)"
+echo no | avdmanager.bat create avd -n "$avd_name" \
+  -k 'system-images;android-37.0;google_apis;x86_64' -d pixel_2
+umask 077
+camera_dir=$(mktemp -d)
+cp "$ANDROID_HOME/emulator/resources/poster.png" "$camera_dir/frame.png"
+export PINGLIDE_SMOKE_CAMERA_IMAGE=$(cygpath -am "$camera_dir/frame.png")
+export ANDROID_SERIAL=emulator-5556
+MSYS2_ARG_CONV_EXCL='*' emulator -avd "$avd_name" -port 5556 \
+  -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect \
+  -memory 4096 -cores 4 -camera-back "imagefile:$PINGLIDE_SMOKE_CAMERA_IMAGE" \
+  -camera-front emulated >"$camera_dir/emulator.log" 2>&1 &
+```
+
+In the same shell, apply the shared display, navigation and animation setup.
+Use an English emulator and Chrome. Run the same Gradle smoke task on both
+hosts against the verified APKs. The smoke requires a fresh Sender installation.
+
+```sh
+bash scripts/quality/prepare-instrumentation-emulator.sh
 bash ./gradlew successfulSenderSmoke --no-build-cache --no-configuration-cache --no-daemon --console=plain
 ```
 
-The opt-in instrumentation scenario creates a Keystore-encrypted run checkpoint
-before login, records the Sender and disposable Receiver as they are acquired,
-and records the negotiated Pairing key fingerprint. The runner force-stops and
-relaunches the Sender, verifies the restored key and Receipt, and invokes
-owner-authorized teardown using the checkpoint even when the first phase fails.
+The opt-in instrumentation scenario drives onboarding, Android SMS permission,
+and Casdoor sign-in in Chrome. It checks that the first-device screen opens,
+loads the disposable Receiver QR into the virtual camera, grants Android camera
+permission through the dialog, and confirms Pairing in the app. It creates a
+Keystore-encrypted run checkpoint before login and records the Sender, Receiver,
+and Pairing identifiers as they become available. The runner force-stops and
+relaunches the Sender, verifies the restored target, and injects a uniquely
+marked SMS with the emulator console. The Sender must observe the Service's
+`Received` delivery result for that SMS and the run's Pairing and Receiver.
+The Receiver harness participates in the protocol and cleanup.
+
+The runner invokes owner-authorized teardown using the checkpoint even when the
+first phase fails.
 If the second phase fails, is interrupted, or is skipped without confirming
 cleanup, the runner makes one bounded cleanup-only recovery with the same run
 checkpoint. It attempts instrumentation even if the activity relaunch fails.
@@ -98,10 +131,20 @@ result categories for each instrumentation invocation. It records the first
 foreground category for that invocation before in-process cleanup and at host
 failure collection. It captures a current Sender screenshot only after
 successful Chrome shutdown and confirmation of Sender focus and a hidden input
-method both before and after capture. Browser, changed, and other unverified
-surfaces receive redacted evidence.
+method both before and after capture. While a live QR is staged, the entire
+camera phase screenshot is redacted. Browser and unverified surfaces also
+receive redacted evidence. The private image is restored when the phase ends.
 A separate startup screenshot is captured if the Sender can safely relaunch
 after teardown under the same checks.
 The workflow uploads this directory on failure and stops the emulator. Raw
 instrumentation output, browser screenshots, full logcat and device dumps are
-excluded from the artifacts. Stop the dedicated emulator after a local run.
+excluded from the artifacts. After a local run, stop the dedicated emulator and
+remove the private camera directory from the same shell.
+
+```sh
+adb -s "$ANDROID_SERIAL" emu kill
+wait
+avdmanager.bat delete avd -n "$avd_name"
+rm -f -- "$camera_dir/frame.png" "$camera_dir/frame.png".*.tmp "$camera_dir/emulator.log"
+rmdir -- "$camera_dir"
+```

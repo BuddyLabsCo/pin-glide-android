@@ -85,6 +85,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-instrumentation-emulator
         timeout-minutes: 20
+        with:
+          smoke-camera: "true"
       - name: Run successful Sender smoke and teardown
         shell: bash
         timeout-minutes: 110
@@ -92,7 +94,12 @@ jobs:
       - name: Stop the smoke emulator
         if: always()
         shell: bash
-        run: timeout 30s adb emu kill >/dev/null 2>&1 || true
+        run: |
+          timeout 30s adb emu kill >/dev/null 2>&1 || true
+          if [[ -n "${PINGLIDE_SMOKE_CAMERA_IMAGE:-}" ]]; then
+            rm -f -- "$PINGLIDE_SMOKE_CAMERA_IMAGE" "$PINGLIDE_SMOKE_CAMERA_IMAGE".*.tmp
+            rmdir -- "$(dirname "$PINGLIDE_SMOKE_CAMERA_IMAGE")"
+          fi
       - name: Upload smoke failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

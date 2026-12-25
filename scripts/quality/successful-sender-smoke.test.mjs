@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,9 +20,17 @@ const recovery = `${restore}-recovery`;
 const home = "shell input keyevent KEYCODE_HOME";
 const captureScreen = "exec-out screencap -p";
 const pngFor = name => Buffer.concat([png, Buffer.from(name)]);
+const qrRead = `shell -T run-as ${app} cat cache/sender-smoke-qr.png`;
+const cameraReady = `shell run-as ${app} touch cache/sender-smoke-camera-ready`;
+const smsReady = `shell -T run-as ${app} test -f cache/sender-smoke-sms-ready`;
 
 async function runFixture(t, mode) {
   const directory = mkdtempSync(join(tmpdir(), "sender-smoke-test-"));
+  const cameraImage = join(directory, "frame.png");
+  const placeholder = pngFor("placeholder");
+  writeFileSync(cameraImage, placeholder);
+  const cameraAck = Promise.withResolvers();
+  const smsAck = Promise.withResolvers();
   const calls = [];
   const deadlines = [];
   const logs = [];
@@ -43,6 +51,20 @@ async function runFixture(t, mode) {
       calls.push(command);
       deadlines.push(timeout);
       if (command === "shell settings get global device_name") return response(" Original 'emulator' \r\n");
+      if (command === qrRead) return invocation === login && !["login-fails", "login-skipped",
+        "chrome-stop-fails", "browser-focus", "browser-to-sender", "input-visible",
+        "capture-focus-changes", "capture-input-changes"].includes(mode)
+        ? { ok: true, stdout: pngFor(sensitive) } : response("", false);
+      if (command === cameraReady) {
+        assert.deepEqual(readFileSync(cameraImage), pngFor(sensitive));
+        cameraAck.resolve();
+        return response();
+      }
+      if (command === smsReady) return response();
+      if (command.startsWith("emu sms send ")) {
+        smsAck.resolve();
+        return mode === "sms-injection-fails" ? response("KO: unavailable") : response("OK\r\n");
+      }
       if (command.startsWith("install -r") && mode === "install-fails") return response(sensitive, false);
       if (command.includes("shell am instrument")) {
         invocation = args[args.indexOf("smokeInvocation") + 1];
@@ -65,6 +87,11 @@ async function runFixture(t, mode) {
           return complete(-2);
         }
         if (mode === "login-skipped") return { ...complete(-4), ok: false };
+        await cameraAck.promise;
+        if (mode === "scanner-fails") {
+          milestone(`Failure surface ${invocation} Sender`);
+          return complete(-2);
+        }
         return complete(0);
       }
       if (command.includes(`#${restore}`)) {
@@ -89,6 +116,12 @@ async function runFixture(t, mode) {
         if (mode === "restore-skipped" && command.includes("smokeCleanupOnly false")) return complete(-4);
         if (mode === "restore-crashed" && command.includes("smokeCleanupOnly false")) {
           return response(`INSTRUMENTATION_RESULT: shortMsg=Process crashed. ${sensitive}\nINSTRUMENTATION_CODE: 0\n`);
+        }
+        if (command.includes("smokeCleanupOnly false")) await smsAck.promise;
+        if (mode === "sms-push-fails") {
+          logs.push("I/SenderSmokeService( 123): Delivery Offline");
+          milestone(`Cleanup verified ${invocation}`);
+          return complete(-2);
         }
         milestone(`${command.includes("smokeCleanupOnly true") ? "Cleanup" : "Teardown"} verified ${invocation}`);
         return complete(0);
@@ -123,7 +156,8 @@ async function runFixture(t, mode) {
         return response(pngFor(startupReady ? "startup" : invocation));
       }
       return response();
-    });
+    }, undefined, cameraImage);
+    assert.deepEqual(readFileSync(cameraImage), placeholder);
     const reports = join(directory, "build", "successful-sender-smoke");
     const runs = readdirSync(reports);
     assert.equal(runs.length, 1);
@@ -163,9 +197,37 @@ test("successful packaging smoke installs each APK once and restarts between bot
   assertRestart(calls, phases[0], phases[1]);
   const ids = phases.map(call => call.match(/smokeRunId ([a-z0-9]+)/)[1]);
   assert.equal(ids[0], ids[1]);
+  assert.ok(calls.includes(qrRead));
+  assert.ok(calls.includes(cameraReady));
+  assert.ok(calls.includes(`emu sms send 2025550147 Pin Glide smoke ${ids[0]}`));
+  assert.ok(!calls.some(call => call.includes("pm grant")));
   assert.ok(calls.includes(String.raw`shell settings put global device_name ' Original '\''emulator'\'' '`));
   assert.match(evidence["loginAndPair.xml"], /failures="0" skipped="0"/);
   assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="0" skipped="0"/);
+});
+
+test("scanner failure with a staged QR redacts the screenshot and still cleans up", async t => {
+  const { result, evidence, calls } = await runFixture(t, "scanner-fails");
+  assert.equal(result, 1);
+  assert.match(evidence["ui-evidence.txt"], /loginAndPair failure screenshot redacted/);
+  assert.equal(evidence["loginAndPair-failure-sender.png"], undefined);
+  assert.match(phaseCalls(calls)[1], /smokeCleanupOnly true/);
+  assert.ok(!calls.some(call => call.startsWith("emu sms send")));
+});
+
+test("failed system SMS injection blocks packaging even with a passing instrumentation report", async t => {
+  const { result, evidence } = await runFixture(t, "sms-injection-fails");
+  assert.equal(result, 1);
+  assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0"/);
+});
+
+test("a failed Sender push blocks packaging after confirmed cleanup", async t => {
+  const { result, calls, evidence } = await runFixture(t, "sms-push-fails");
+  assert.equal(result, 1);
+  assert.ok(calls.some(call => call.startsWith("emu sms send")));
+  assert.equal(phaseCalls(calls).length, 2);
+  assert.match(evidence["service-diagnostics.txt"], /Delivery Offline/);
+  assert.match(evidence["restoreDeliverAndTeardown.xml"], /failures="1" skipped="0"/);
 });
 
 test("failed login still invokes cleanup and captures safe failure and startup evidence", async t => {

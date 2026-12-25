@@ -62,7 +62,38 @@ internal class DisposableReceiver private constructor(
     val activeDelivery: ReceiverDelivery? get() = delivery?.takeUnless { it.isClosed }
 
     /** Called with a logged-in Sender's real PairingEntry on its owning coroutine context. */
-    suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) {
+    suspend fun pairWith(entry: PairingEntry, alias: String, host: PairingHost = PairingHost.Home) =
+        participate { qr, finish ->
+            entry.start(host)
+            try {
+                entry.scan(qr, alias)
+                requirePage(entry, PairingEntryPage.Consent)
+                check(entry.state.value.problem == null && entry.state.value.aliasError == null)
+                coroutineScope {
+                    val receiver = async { finish() }
+                    entry.confirm()
+                    requirePage(entry, PairingEntryPage.Success)
+                    val activated = checkNotNull(entry.state.value.activatedPairingId)
+                    check(activated == pairingId)
+                    receiver.await()
+                    check(activatedPairingId == activated)
+                }
+                check(entry.state.value.activatedPairingId == pairingId)
+            } finally {
+                if (entry.state.value.page == PairingEntryPage.Consent) entry.leave()
+            }
+        }
+
+    /** Keep the Receiver live while the real Sender UI scans and confirms the QR. */
+    suspend fun pairThroughUi(driveSender: suspend (String) -> Unit) = participate { qr, finish ->
+        coroutineScope {
+            val receiver = async { finish() }
+            driveSender(qr)
+            receiver.await()
+        }
+    }
+
+    private suspend fun participate(pair: suspend (String, suspend () -> Unit) -> Unit) {
         check(!started && pairingToken != null) { "Receiver session already used or closed" }
         started = true
         val token = checkNotNull(pairingToken)
@@ -73,27 +104,7 @@ internal class DisposableReceiver private constructor(
                     val initial = checkNotNull(decodeSessionEvent(relay.receive(), sessionId))
                     observe(initial)
                     check(initial.state == "awaiting_authorization")
-                    entry.start(host)
-                    try {
-                        entry.scan(checkNotNull(exchange).qrPayload(), alias)
-                        requirePage(entry, PairingEntryPage.Consent)
-                        check(
-                            entry.state.value.problem == null &&
-                                entry.state.value.aliasError == null
-                        )
-                        coroutineScope {
-                            val receiver = async { finishPairing(relay, token) }
-                            entry.confirm()
-                            requirePage(entry, PairingEntryPage.Success)
-                            val activated = checkNotNull(entry.state.value.activatedPairingId)
-                            check(activated == pairingId)
-                            receiver.await()
-                            check(activatedPairingId == activated)
-                        }
-                        check(entry.state.value.activatedPairingId == pairingId)
-                    } finally {
-                        if (entry.state.value.page == PairingEntryPage.Consent) entry.leave()
-                    }
+                    pair(checkNotNull(exchange).qrPayload()) { finishPairing(relay, token) }
                 }
             }
         }
@@ -201,7 +212,7 @@ internal class DisposableReceiver private constructor(
     private fun active(session: PairingSession) =
         session.state == "credential_ready" && session.senderConfirmed && session.receiverConfirmed
 
-    /** Await the committed upgrade before sending a Test message. Owns the socket until close. */
+    /** Await the committed delivery connection. Owns the socket until close. */
     suspend fun connectDelivery(): ReceiverDelivery = safeReceiverOperation("delivery") {
         val connection = synchronized(this) {
             check(delivery?.isClosed != false) { "Receiver delivery already connected" }

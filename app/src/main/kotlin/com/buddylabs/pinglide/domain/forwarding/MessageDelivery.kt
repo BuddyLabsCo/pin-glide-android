@@ -73,20 +73,40 @@ fun interface DeliveryService {
 internal suspend fun DeliveryService.send(
     token: String,
     messageId: String,
+    observe: ((pairingId: String, receiverId: String, result: DeliveryResult) -> Unit)? = null,
     selectItems: suspend () -> List<DeliveryItem>
 ): List<DeliveryOutcome>? {
     val items = selectItems().toList()
     if (items.isEmpty()) return emptyList()
-    suspend fun current() = selectItems() == items
-    val first = upload(token, messageId, items, ::current)
-    if (first != DeliveryAttempt.Recoverable) return first.outcomes(messageId, items, false)
+    val current: suspend () -> Boolean = { selectItems() == items }
+    val first = upload(token, messageId, items, current)
+    val outcomes = if (first == DeliveryAttempt.Recoverable) {
+        recoverDelivery(token, messageId, items, current)
+    } else {
+        first.outcomes(messageId, items, false)
+    }
+    if (observe != null) {
+        outcomes?.forEachIndexed { index, outcome ->
+            val item = items[index]
+            observe(item.pairingId, item.receiverId, outcome.result)
+        }
+    }
+    return outcomes
+}
+
+private suspend fun DeliveryService.recoverDelivery(
+    token: String,
+    messageId: String,
+    items: List<DeliveryItem>,
+    current: suspend () -> Boolean
+): List<DeliveryOutcome>? {
     val currentForRecovery = try {
         current()
     } catch (_: IdentityStorageException) {
         return DeliveryAttempt.SelectionUnavailable.outcomes(messageId, items, true)
     }
     if (!currentForRecovery) return null
-    return upload(token, messageId, items, ::current).outcomes(messageId, items, true)
+    return upload(token, messageId, items, current).outcomes(messageId, items, true)
 }
 
 private fun DeliveryAttempt.outcomes(

@@ -2,32 +2,37 @@ package com.buddylabs.pinglide.smoke
 
 import android.os.Process
 import android.util.Log
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.BuildConfig
-import com.buddylabs.pinglide.app.PinGlideApplication
+import com.buddylabs.pinglide.app.TestPinGlideApplication
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
 import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.identity.AuthorizationState
-import com.buddylabs.pinglide.domain.identity.LoginState
-import com.buddylabs.pinglide.domain.pairing.PairingHost
 import com.buddylabs.pinglide.domain.pairing.Presence
 import com.buddylabs.pinglide.domain.pairing.validPairingAlias
 import com.buddylabs.pinglide.platform.DeviceInfo
+import java.io.File
 import java.time.Instant
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** Invoked in separate instrumentation processes by the successfulSenderSmoke Gradle task. */
 class SuccessfulSenderSmokeTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-        as PinGlideApplication
+        as TestPinGlideApplication
     private val store = ProtectedIdentityStore(app)
+    private val ui = SmokeSenderUi(compose, app)
 
     @Test
     fun maximumLengthRunIdProducesValidDistinctPairingAlias() {
@@ -53,30 +58,29 @@ class SuccessfulSenderSmokeTest {
         }
         check(DeviceInfo(app).senderName() == senderName(runId))
         checkpoint.save(RestartCheckpoint(Process.myPid()))
-        withSmokeFailureCleanup({ cleanupAfterFailure(checkpoint) }) {
-            loginAndPair(runId, checkpoint)
-        }
+        // Recovery stops the Activity's login before checking the run checkpoint for a Sender.
+        loginAndPair(runId, checkpoint)
     }
 
     private suspend fun loginAndPair(runId: String, checkpoint: SmokeCheckpoint) {
-        SetupPreferences(app).apply {
-            start()
-            completeSmsPrerequisite()
-            acknowledgeBattery()
-        }
-        val login = app.explicitLogin()
-        login.restore()
+        ui.launch()
+        ui.advanceToLogin()
         Log.i("SenderSmoke", "Login started")
-        val loginResult = runCatching { app.withSmokeSignIn(null) { login.login() } }
-        Log.i("SenderSmokeService", "Login ${login.state.value}")
-        val sender = store.read().identity ?: run {
-            loginResult.getOrThrow()
-            error("Smoke login did not establish identity (${login.state.value})")
+        val sender = app.withSmokeSignIn(null) {
+            ui.signIn()
+            val accepted = withTimeout(80_000) {
+                var identity = store.read().identity
+                while (identity == null) {
+                    delay(200)
+                    identity = store.read().identity
+                }
+                identity
+            }
+            checkpoint.save(RestartCheckpoint(Process.myPid(), accepted.senderId))
+            ui.awaitFirstDevice()
+            accepted
         }
         val processId = Process.myPid()
-        checkpoint.save(RestartCheckpoint(processId, sender.senderId))
-        loginResult.getOrThrow()
-        check(login.state.value == LoginState.FirstDevice)
         sender.validate(Instant.now(), requireFresh = true)
         check(app.credentialRenewal.state.value == AuthorizationState.Ready)
         Log.i("SenderSmoke", "Login established")
@@ -100,14 +104,7 @@ class SuccessfulSenderSmokeTest {
                     checkpoint.save(RestartCheckpoint(processId, sender.senderId, it))
                 }
             ) { receiver ->
-                coroutineScope {
-                    val entry = app.pairingEntry(this)
-                    try {
-                        receiver.pairWith(entry, alias(runId), PairingHost.Onboarding)
-                    } finally {
-                        entry.leave()
-                    }
-                }
+                receiver.pairThroughUi { qr -> ui.pair(qr, alias(runId)) }
                 verifyTarget(runId, receiver)
                 val stored = store.readPairings().items.single()
                 receiver.checkpoint().verifyKey(stored)
@@ -143,7 +140,7 @@ class SuccessfulSenderSmokeTest {
             val savedReceiver = checkNotNull(saved.receiver)
             app.withSmokeTeardown { teardown ->
                 teardown.run(senderId, savedReceiver) { receiver ->
-                    val delivery = receiver.connectDelivery()
+                    receiver.connectDelivery()
                     check(Process.myPid() != saved.processId) { "Sender process was not restarted" }
                     check(store.read().identity?.senderId == senderId)
                     withTimeout(30_000) {
@@ -156,18 +153,11 @@ class SuccessfulSenderSmokeTest {
                     }
                     savedReceiver.verifyKey(store.readPairings().items.single())
                     Log.i("SenderSmoke", "Target restored")
-                    val outcome = app.sendHomeTestMessage(
-                        checkNotNull(savedReceiver.activatedPairingId)
+                    verifySystemSms(
+                        runId,
+                        checkNotNull(savedReceiver.activatedPairingId),
+                        receiver.receiverId
                     )
-                    Log.i("SenderSmokeService", "Delivery ${outcome?.result}")
-                    check(outcome?.result == DeliveryResult.Received) {
-                        "Test message was not received (${outcome?.result})"
-                    }
-                    check(outcome.targetAlias == alias(runId))
-                    val receipt = withTimeout(15_000) { delivery.lastReceipt.first { it != null } }
-                    check(receipt?.senderId == senderId)
-                    check(!receipt.messageId.isBlank())
-                    Log.i("SenderSmoke", "Test message received")
                     Log.i("SenderSmoke", "Teardown started")
                 }
             }
@@ -175,6 +165,28 @@ class SuccessfulSenderSmokeTest {
             check(store.read().closedSenderIds.contains(senderId))
             checkpoint.clear()
             Log.i("SenderSmoke", "Teardown verified ${smokeInvocation()}")
+        }
+    }
+
+    private suspend fun verifySystemSms(runId: String, pairingId: String, receiverId: String) {
+        val outcome = CompletableDeferred<DeliveryResult>()
+        val ready = File(app.cacheDir, "sender-smoke-sms-ready")
+        app.observeSmsDelivery = { body, actualPairing, actualReceiver, result ->
+            if (body == "Pin Glide smoke $runId" && actualPairing == pairingId &&
+                actualReceiver == receiverId
+            ) {
+                outcome.complete(result)
+            }
+        }
+        try {
+            check(ready.createNewFile())
+            val result = withTimeout(60_000) { outcome.await() }
+            Log.i("SenderSmokeService", "Delivery $result")
+            check(result == DeliveryResult.Received) { "System SMS push failed" }
+            Log.i("SenderSmoke", "System SMS push verified")
+        } finally {
+            app.observeSmsDelivery = null
+            ready.delete()
         }
     }
 

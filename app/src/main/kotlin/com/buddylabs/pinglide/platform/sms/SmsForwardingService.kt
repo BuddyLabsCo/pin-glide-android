@@ -64,7 +64,8 @@ class SmsForwardingService : Service() {
             finishIfIdle()
             return START_NOT_STICKY
         }
-        val forwarding = (application as PinGlideApplication).smsForwarding
+        val app = application as PinGlideApplication
+        val forwarding = app.smsForwarding
         val session = intent?.getLongExtra(INTAKE_SESSION, -1L) ?: -1L
         if (intent == null || forwarding.intakeSession() != session ||
             intent.getStringExtra(INTAKE_PROCESS) != forwarding.intakeProcessId
@@ -94,7 +95,8 @@ class SmsForwardingService : Service() {
                             message.getLong(RECEIVED_AT).takeIf {
                                 it > 0
                             },
-                            session
+                            session,
+                            app.smsDeliveryObserver(body)
                         )
                     }
                 }

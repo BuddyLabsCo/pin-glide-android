@@ -15,6 +15,7 @@ import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
+import com.buddylabs.pinglide.domain.forwarding.DeliveryResult
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
 import com.buddylabs.pinglide.domain.forwarding.SmsForwarding
 import com.buddylabs.pinglide.domain.identity.AccountSenders
@@ -96,6 +97,10 @@ open class PinGlideApplication : Application() {
 
     internal open fun stopSmsForeground(service: Service, flags: Int) =
         service.stopForeground(flags)
+
+    internal open fun smsDeliveryObserver(
+        body: String
+    ): ((pairingId: String, receiverId: String, result: DeliveryResult) -> Unit)? = null
 
     val pairingTestMessage by lazy {
         PairingTestMessage(

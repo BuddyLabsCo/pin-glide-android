@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.app
 
 import android.content.res.Configuration
 import android.os.LocaleList
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -13,6 +14,7 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 @Composable
 internal fun LocalizedContent(language: AppLanguage, content: @Composable () -> Unit) {
     val context = LocalContext.current
+    val resultOwner = LocalActivityResultRegistryOwner.current
     val systemConfiguration = LocalConfiguration.current
     val configuration = remember(systemConfiguration, language) {
         val english = language == AppLanguage.English ||
@@ -27,7 +29,12 @@ internal fun LocalizedContent(language: AppLanguage, content: @Composable () -> 
     CompositionLocalProvider(
         LocalContext provides localizedContext,
         LocalConfiguration provides configuration,
-        LocalResources provides localizedContext.resources,
-        content = content
-    )
+        LocalResources provides localizedContext.resources
+    ) {
+        if (resultOwner == null) {
+            content()
+        } else {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides resultOwner, content)
+        }
+    }
 }

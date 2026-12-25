@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -12,8 +12,8 @@ const runner = `${app}.test/com.buddylabs.pinglide.app.PinGlideTestRunner`;
 const testClass = "com.buddylabs.pinglide.smoke.SuccessfulSenderSmokeTest";
 const phaseTimeout = 25 * 60 * 1000;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const milestone = /^I\/SenderSmoke\( *\d+\): (Browser form submitted|Login started|Login established|Pairing started|Pairing activated|Restore started|Target restored|Test message received|Teardown started|Cleanup started|Smoke phase failed|(?:Invocation started|Teardown verified|Cleanup verified) (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?)|Failure surface (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?) (Sender|Chrome|Other))$/;
-const service = /^I\/SenderSmokeService\( *\d+\): (HTTP [1-5]\d{2}|HTTP transport failure|Login (Restoring|Entry|Cancelled|Loading|Error|Unavailable|RestorationError|StorageError|FirstDevice|Revoked|Welcome)|Delivery (Received|Offline|Rejected|SendFailed|AckTimeout|Interrupted|RequestError|InvalidPairing|InvalidPayload|UnsupportedEncryption|DuplicateTarget|Uncertain|NoKey|LoginRequired|AccessRefreshed|null))$/;
+const milestone = /^I\/SenderSmoke\( *\d+\): (Browser form submitted|Login started|Login established|Pairing started|Pairing activated|Restore started|Target restored|System SMS push verified|Teardown started|Cleanup started|Smoke phase failed|(?:Invocation started|Teardown verified|Cleanup verified) (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?)|Failure surface (loginAndPair|restoreDeliverAndTeardown(?:-recovery)?) (Sender|Chrome|Other))$/;
+const service = /^I\/SenderSmokeService\( *\d+\): (HTTP [1-5]\d{2}|HTTP transport failure|Delivery (Received|Offline|Rejected|SendFailed|AckTimeout|Interrupted|RequestError|InvalidPairing|InvalidPayload|UnsupportedEncryption|DuplicateTarget|Uncertain|NoKey|LoginRequired|AccessRefreshed))$/;
 const executeFile = promisify(execFile);
 const outputLines = result => result.stdout.toString().replaceAll("\r", "").split("\n");
 
@@ -29,12 +29,66 @@ async function runAdb(args, timeout, cwd, signal) {
   }
 }
 
-export async function runSmoke(serial, cwd, execute = runAdb, signal) {
+function emulatorInput(cameraImage, runId, adb) {
+  if (!isAbsolute(cameraImage ?? "")) throw new Error("Set PINGLIDE_SMOKE_CAMERA_IMAGE to the emulator's absolute imagefile path");
+  const placeholder = readFileSync(cameraImage);
+  let qrLoaded = false;
+
+  function setCameraFrame(png) {
+    const draft = `${cameraImage}.${runId}.tmp`;
+    try {
+      writeFileSync(draft, png, { mode: 0o600, flag: "wx" });
+      renameSync(draft, cameraImage);
+    } finally {
+      rmSync(draft, { force: true });
+    }
+  }
+
+  async function supplyInput(method, inputSignal) {
+    const camera = method === "loginAndPair";
+    const args = camera ? ["cat", "cache/sender-smoke-qr.png"] : ["test", "-f", "cache/sender-smoke-sms-ready"];
+    while (!inputSignal.aborted) {
+      const ready = await adb(["shell", "-T", "run-as", app, ...args], 10_000, inputSignal);
+      if (inputSignal.aborted) return false;
+      if (ready.ok) {
+        if (camera) {
+          if (!ready.stdout.subarray(0, pngSignature.length).equals(pngSignature)) return false;
+          qrLoaded = true;
+          setCameraFrame(ready.stdout);
+          return (await adb(["shell", "run-as", app, "touch", "cache/sender-smoke-camera-ready"], 10_000, inputSignal)).ok;
+        }
+        const sent = await adb(["emu", "sms", "send", "2025550147", `Pin Glide smoke ${runId}`], 10_000, inputSignal);
+        return sent.ok && outputLines(sent).includes("OK");
+      }
+      await delay(250, undefined, { signal: inputSignal });
+    }
+    return false;
+  }
+
+  return {
+    get qrLoaded() { return qrLoaded; },
+    resetCamera() {
+      if (!qrLoaded) return;
+      setCameraFrame(placeholder);
+      qrLoaded = false;
+    },
+    async run(instrumentation, method, signal) {
+      const input = new AbortController();
+      const inputSignal = signal ? AbortSignal.any([input.signal, signal]) : input.signal;
+      const supplied = supplyInput(method, inputSignal).catch(() => false);
+      const result = await instrumentation.finally(() => input.abort());
+      return { result, inputSucceeded: await supplied };
+    },
+  };
+}
+
+export async function runSmoke(serial, cwd, execute = runAdb, signal, cameraImage = process.env.PINGLIDE_SMOKE_CAMERA_IMAGE) {
   if (!/^emulator-\d+$/.test(serial ?? "")) throw new Error("Select a dedicated emulator with ANDROID_SERIAL");
   const runId = randomBytes(12).toString("hex");
+  const adb = (args, timeout = 30_000, abortSignal) => execute(["-s", serial, ...args], timeout, cwd, abortSignal);
+  const input = emulatorInput(cameraImage, runId, adb);
   const reports = join(cwd, "build", "successful-sender-smoke", runId);
   mkdirSync(reports, { recursive: true });
-  const adb = (args, timeout = 30_000, abortSignal) => execute(["-s", serial, ...args], timeout, cwd, abortSignal);
   const save = (file, content) => writeFileSync(join(reports, file), content);
   const note = (content) => appendFileSync(join(reports, "ui-evidence.txt"), `${content}\n`);
 
@@ -53,9 +107,12 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
   }
 
   async function phase(method, cleanupOnly, name = method) {
-    const result = await adb(["shell", "am", "instrument", "-w", "-r", "-e", "class", `${testClass}#${method}`,
+    const instrumentation = adb(["shell", "am", "instrument", "-w", "-r", "-e", "class", `${testClass}#${method}`,
       "-e", "smokeRunId", runId, "-e", "smokeCleanupOnly", String(cleanupOnly), "-e", "smokeInvocation", name, runner],
     phaseTimeout, cleanupOnly ? undefined : signal);
+    const { result, inputSucceeded } = cleanupOnly
+      ? { result: await instrumentation, inputSucceeded: true }
+      : await input.run(instrumentation, method, signal);
     const lines = new Set(outputLines(result));
     const complete = lines.has("INSTRUMENTATION_CODE: -1");
     const skipped = lines.has("INSTRUMENTATION_STATUS_CODE: -4") || lines.has("INSTRUMENTATION_STATUS_CODE: -3");
@@ -64,7 +121,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     let outcome = "interrupted";
     if (complete && skipped && !failed) outcome = "skipped";
     else if (complete && result.ok && failed) outcome = "failed";
-    else if (complete && result.ok && passed) outcome = "passed";
+    else if (complete && result.ok && passed) outcome = inputSucceeded ? "passed" : "failed";
     report(name, method, outcome);
     console.log(`${name} (cleanup-only=${cleanupOnly}): ${outcome}`);
     if (outcome !== "passed") return { outcome, cleanupVerified: await failureEvidence(name) };
@@ -127,7 +184,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
       const original = milestones.find(line => line.includes(`: Failure surface ${name} `))?.split(" ").at(-1);
       note(`${name} failure surface: ${original ?? surface}`);
       note(`${name} foreground at collection: ${surface}`);
-      const safe = cleanupNeeded && scoped && surface === "Sender" && (original === undefined || original === "Sender");
+      const safe = !input.qrLoaded && cleanupNeeded && scoped && surface === "Sender" && (original === undefined || original === "Sender");
       if (safe && await stopChrome() && await captureSender(`${name}-failure-sender.png`)) {
         note(`${name} Sender failure screenshot captured`);
       } else {
@@ -169,9 +226,10 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
   try {
     originalName = await requireDevice(["shell", "settings", "get", "global", "device_name"]);
     await requireDevice(["logcat", "-c"]);
+    const installed = await requireDevice(["shell", "pm", "list", "packages", app]);
+    if (installed) throw new Error("Smoke requires a fresh Sender installation");
     await requireDevice(["install", "-r", "app/build/outputs/apk/debug/app-debug.apk"], 120_000);
     await requireDevice(["install", "-r", "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"], 120_000);
-    await requireDevice(["shell", "pm", "grant", app, "android.permission.RECEIVE_SMS"]);
     nameChanged = true;
     await requireDevice(["shell", "settings", "put", "global", "device_name", `'Smoke Sender ${runId}'`]);
     cleanupNeeded = true;
@@ -182,6 +240,12 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
     try { report("setup", "setup", "failed"); } catch { console.error("Smoke setup report unavailable"); }
     await failureEvidence("setup");
   } finally {
+    try {
+      input.resetCamera();
+    } catch {
+      failed = true;
+      console.error("Smoke camera frame cleanup failed");
+    }
     if (cleanupNeeded) {
       failed ||= signal?.aborted === true;
       const method = "restoreDeliverAndTeardown";
@@ -225,7 +289,7 @@ export async function runSmoke(serial, cwd, execute = runAdb, signal) {
       }
     }
     if (failed) {
-      if (cleanupNeeded) await startupEvidence();
+      if (cleanupNeeded && !input.qrLoaded) await startupEvidence();
       console.log(`Smoke failure evidence: ${reports}`);
     }
   }
@@ -240,7 +304,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   try {
     process.exitCode = await runSmoke(process.env.ANDROID_SERIAL, process.cwd(), runAdb, controller.signal);
   } catch {
-    console.error("Smoke orchestration failed. Select a dedicated emulator with ANDROID_SERIAL and check the safe reports.");
+    console.error("Smoke orchestration failed. Check ANDROID_SERIAL, PINGLIDE_SMOKE_CAMERA_IMAGE and the safe reports.");
     process.exitCode = 1;
   }
 }
