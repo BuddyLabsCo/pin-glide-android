@@ -275,15 +275,13 @@ Service origin and independently approved production
 signing key and certificate fingerprint. Do not reuse the Dev signer.
 Restrict this Environment and the `auto-release` branch to trusted maintainers,
 require reviewed changes to `main`, and keep automatic merging disabled for
-release proposals. The production workflow checks the merged event, including
-the merging user and any auto-merge configuration in the payload; repository
-protections enforce actual manual approval.
+release proposals. Restrict production deployments to `main`.
 
-Only closing a merged same-repository `auto-release` PR into `main` can authorize
-the **Production release** workflow. Ordinary pushes, closed unmerged PRs, forks
-and manual workflow dispatch are not production authorizations. The separate
-proposal workflow above opens or refreshes PRs; this workflow does not create
-them. Before Environment access,
+On each push to `main`, **Production release** looks up the PRs associated with
+the pushed commit. Only an exact merge of a same-repository `auto-release` PR
+into `main` can authorize packaging. The workflow reads the PR details to verify
+the merging user and reject auto-merge. Ordinary pushes skip packaging.
+Before Environment access,
 the workflow verifies that the event, workflow SHA and checkout match, rejects
 broader-scope distribution variables and signing secrets, and compares the
 Gradle/changelog version with the published stable Release history. Production
@@ -316,7 +314,9 @@ as the immutable
 
 Publication re-verifies the retained candidate identity, digest and APK, uses
 the reserved `v<versionName>` tag and creates a draft GitHub Release with the corresponding
-changelog notes and candidate identity, and uploads those three files. The
+changelog notes and candidate identity, and uploads those three files. It uses
+the returned Release ID to check the draft and its assets and verifies the
+publication response directly because the Release list can lag writes. The
 Release becomes public only after the API confirms all three assets' sizes and
 SHA-256 digests. No uploaded asset is replaced. A failed upload leaving an empty
 `starter` asset in the matching draft may be removed and retried; a mismatched
@@ -351,7 +351,7 @@ asset, version/code, tag, draft or candidate is an error.
    job name `package and publish` and step name `Verify and record candidate`.
    These names are part of the recovery contract, not interchangeable UI labels.
 
-The workflow's preflight needs read-only repository contents. Only the serialized
+The workflow's preflight needs read access to repository contents and pull requests. Only the serialized
 package/publication job has `contents: write` for tags and Releases and
 `actions: read` for candidate recovery. Signing secrets are provided only to the
 assembly step. Every later production release must retain each historical

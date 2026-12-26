@@ -213,6 +213,7 @@ test("release proposal uses a scoped App token, serialized main pushes and indep
   assert.match(workflow, /push:\s+branches: \[main\]/);
   assert.match(workflow, /workflow_run:\s+workflows: \[Production release\]\s+types: \[completed\]/);
   assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(workflow, /workflow_run\.event == 'push' &&\s+github\.event\.workflow_run\.head_branch == 'main'/);
   assert.match(workflow, /head_repository\.full_name == github\.repository/);
   assert.match(workflow, /ref: main/);
   assert.match(workflow, /concurrency:\s+group: auto-release-pr\s+queue: max/);
