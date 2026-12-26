@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.ui.components.BrandIcon
 import com.buddylabs.pinglide.ui.components.RingedEmblem
+import com.buddylabs.pinglide.ui.components.ScreenHorizontalPadding
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
@@ -92,6 +94,7 @@ internal fun SmsPermissionScreen(
         bodyTopPadding = 6.dp,
         bodyBottomPadding = 10.dp,
         onBack = onBack,
+        actionDivider = true,
         emblem = {
             RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
@@ -161,6 +164,7 @@ internal fun CompactSetupStepScreen(
     bodyTopPadding: Dp = 12.dp,
     bodyBottomPadding: Dp = 62.dp,
     onBack: (() -> Unit)? = null,
+    actionDivider: Boolean = false,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
 ) {
@@ -168,6 +172,7 @@ internal fun CompactSetupStepScreen(
     SetupStepFrame(
         pane = pane,
         modifier = Modifier.windowInsetsPadding(WindowInsets(top = topInset, bottom = 22.dp)),
+        actionDivider = actionDivider,
         header = { SetupGuideHeader(step, headerHeight, onBack) },
         body = {
             Column(
@@ -288,21 +293,29 @@ internal fun SetupStepFrame(
     pane: String,
     modifier: Modifier = Modifier,
     centerBody: Boolean = true,
+    actionDivider: Boolean = false,
     header: @Composable () -> Unit,
     body: @Composable () -> Unit,
     actions: @Composable () -> Unit
 ) {
-    ScreenLayout {
+    ScreenLayout(horizontalPadding = 0.dp) {
         BoxWithConstraints(Modifier.weight(1f).then(modifier)) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                     .heightIn(min = maxHeight).semantics { paneTitle = pane }
             ) {
-                header()
+                val inset = Modifier.padding(horizontal = ScreenHorizontalPadding)
+                Box(inset) { header() }
                 if (centerBody) Spacer(Modifier.weight(1f))
-                body()
+                Box(inset) { body() }
                 Spacer(Modifier.weight(1f))
-                actions()
+                if (actionDivider) {
+                    HorizontalDivider(
+                        Modifier.padding(bottom = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
+                Box(inset) { actions() }
             }
         }
     }

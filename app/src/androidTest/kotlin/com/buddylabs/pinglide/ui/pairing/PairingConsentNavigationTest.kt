@@ -189,7 +189,10 @@ class PairingConsentNavigationTest {
         retry.performClick()
         compose.onNodeWithText(loading).performScrollTo().assertIsDisplayed()
         completeLogin(login, LoginState.FirstDevice)
-        finalStep.assertDoesNotExist()
+        compose.onAllNodes(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            useUnmergedTree = true
+        ).assertCountEquals(0)
         compose.onNodeWithText(if (chinese) "扫描二维码" else "Scan QR code")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
         entry.assertDoesNotExist()

@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,6 +54,7 @@ internal fun BackgroundOptimizationScreen(
         pane = title,
         modifier = Modifier.windowInsetsPadding(WindowInsets(top = 8.dp, bottom = 12.dp)),
         centerBody = false,
+        actionDivider = true,
         header = { SetupGuideHeader(step = 3, height = 48.dp, onBack = onBack) },
         body = { BackgroundInstructions(title) },
         actions = { SetupSettingsActions(R.string.background_open_settings, onSettings, onNext) }
@@ -198,7 +198,6 @@ internal fun SetupSettingsActions(
 ) {
     var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsError(settingsUnavailable)
         feedback()
         Button(

@@ -14,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
@@ -189,9 +190,8 @@ class MainActivity : ComponentActivity() {
                                         it.owner == home.state.value.owner
                                     }?.destination ?: SettingsDestination.Root,
                                     onDestinationChanged = { destination ->
-                                        guide = home.state.value.owner
-                                            ?.takeIf { destination.isPermissionGuide }
-                                            ?.let { SavedSettingsGuide(destination, it) }
+                                        guide = destination.takeIf { it.isPermissionGuide }
+                                            ?.let { SavedSettingsGuide(it, home.state.value.owner) }
                                     }
                                 )
                             }
@@ -261,7 +261,7 @@ class MainActivity : ComponentActivity() {
 
 private data class SavedSettingsGuide(
     val destination: SettingsDestination,
-    val owner: Pair<String, String>
+    val owner: Pair<String, String>?
 ) : Serializable
 
 @Composable
@@ -271,11 +271,16 @@ private fun rememberSettingsGuide(
     progress: SetupProgress,
     home: HomeViewModel
 ): MutableState<SavedSettingsGuide?> {
-    val guide = rememberSaveable { mutableStateOf<SavedSettingsGuide?>(null) }
+    val guide = rememberSaveable(
+        stateSaver = Saver(
+            save = { it?.takeIf { visit -> visit.owner != null } },
+            restore = { it }
+        )
+    ) { mutableStateOf<SavedSettingsGuide?>(null) }
     val state by home.state.collectAsState()
     val owner = state.owner
     val authorization = state.authorization
-    LaunchedEffect(login, logout, owner, authorization) {
+    LaunchedEffect(login, logout, owner, authorization, guide.value) {
         val saved = guide.value ?: return@LaunchedEffect
         when {
             logout != LogoutState.Ready ||
@@ -285,10 +290,15 @@ private fun rememberSettingsGuide(
                     AuthorizationState.RegistrationClosed,
                     AuthorizationState.RegistrationRevoked
                 ) ||
-                (owner != null && owner != saved.owner) -> guide.value = null
+                (owner != null && saved.owner != null && owner != saved.owner) -> guide.value = null
 
-            login == LoginState.FirstDevice && progress.state.completed && owner == saved.owner ->
-                home.showSettings(true)
+            login == LoginState.FirstDevice && progress.state.completed && owner != null -> {
+                if (saved.owner == null) {
+                    guide.value = saved.copy(owner = owner)
+                } else {
+                    home.showSettings(true)
+                }
+            }
         }
     }
     return guide

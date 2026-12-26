@@ -14,10 +14,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+internal val ScreenHorizontalPadding = 20.dp
+
 @Composable
-fun ScreenLayout(content: @Composable ColumnScope.() -> Unit) {
+fun ScreenLayout(
+    horizontalPadding: Dp = ScreenHorizontalPadding,
+    content: @Composable ColumnScope.() -> Unit
+) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
@@ -26,7 +32,7 @@ fun ScreenLayout(content: @Composable ColumnScope.() -> Unit) {
             Column(
                 modifier = Modifier.widthIn(
                     max = 560.dp
-                ).fillMaxWidth().padding(horizontal = 20.dp),
+                ).fillMaxWidth().padding(horizontal = horizontalPadding),
                 content = content
             )
         }

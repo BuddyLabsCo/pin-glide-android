@@ -3,6 +3,8 @@ package com.buddylabs.pinglide.ui.onboarding
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -307,7 +309,10 @@ class OnboardingActionsTest {
             }
         }
 
-        compose.onNodeWithContentDescription(textStep(4)).assertDoesNotExist()
+        compose.onAllNodes(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            useUnmergedTree = true
+        ).assertCountEquals(0)
         val backLabel = text(R.string.setup_back)
         compose.onAllNodes(
             hasClickAction() and (hasText(backLabel) or hasContentDescription(backLabel))
