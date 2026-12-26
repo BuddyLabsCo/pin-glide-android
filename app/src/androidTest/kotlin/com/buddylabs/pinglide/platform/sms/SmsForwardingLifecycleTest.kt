@@ -14,9 +14,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.Telephony
+import android.service.notification.StatusBarNotification
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ActivityScenario
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.TestPinGlideApplication
@@ -31,6 +33,7 @@ import com.buddylabs.pinglide.domain.forwarding.messageIdentity
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.RestorationState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import com.buddylabs.pinglide.ui.components.captureUiEvidence
@@ -60,6 +63,7 @@ class SmsForwardingLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val app = context.applicationContext as TestPinGlideApplication
+    private val manager = context.getSystemService(NotificationManager::class.java)
     private val serviceIntent = Intent(context, SmsForwardingService::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clock = Clock.fixed(Instant.parse("2026-12-21T04:00:00Z"), ZoneOffset.UTC)
@@ -200,62 +204,123 @@ class SmsForwardingLifecycleTest {
         assertTrue(uploads.tryReceive().isFailure)
     }
 
-    @Test
-    fun expiredSessionUpdatesOnePrivateAlertAfterTheForegroundServiceStops() = runBlocking {
+    private suspend fun expireSession() {
         val identity = checkNotNull(store.read().identity)
         assertTrue(
             runCatching {
                 renewal.rejectAccess(identity, RefreshState.LoginRequired)
             }.exceptionOrNull() is AuthorizationException
         )
-        val manager = context.getSystemService(NotificationManager::class.java)
+    }
+
+    private fun withNotifications(test: suspend () -> Unit) = runBlocking {
+        // Revoking a runtime grant kills the instrumentation process. Scope it to this test instead.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            instrumentation.uiAutomation.grantRuntimePermission(
-                context.packageName,
+            instrumentation.uiAutomation.adoptShellPermissionIdentity(
                 Manifest.permission.POST_NOTIFICATIONS
             )
         }
         val preferences = InstallationPreferences(app)
         val originalLanguage = preferences.language
-        var posted = 0L
         try {
-            for (language in listOf(AppLanguage.English, AppLanguage.SimplifiedChinese)) {
-                preferences.language = language
-                val strings = app.notificationContext()
-                start(capture("Synthetic private SMS"))
-                awaitForegroundRemoval()
-                withTimeout(10_000) {
-                    while (manager.activeNotifications.none {
-                            it.id == SmsLoginAlert.ID && it.postTime > posted
-                        }
-                    ) {
-                        delay(25)
-                    }
-                }
-                val entry = manager.activeNotifications.single { it.id == SmsLoginAlert.ID }
-                posted = entry.postTime
-                val alert = entry.notification
-                assertEquals(
-                    NotificationManager.IMPORTANCE_HIGH,
-                    manager.getNotificationChannel(alert.channelId).importance
-                )
-                assertEquals(
-                    strings.getString(R.string.sms_login_title),
-                    alert.extras.getString(Notification.EXTRA_TITLE)
-                )
-                assertEquals(
-                    strings.getString(R.string.sms_login_message),
-                    alert.extras.getString(Notification.EXTRA_TEXT)
-                )
-                assertTrue(alert.contentIntent != null)
-                assertEquals(0, alert.flags and Notification.FLAG_ONLY_ALERT_ONCE)
-            }
-            assertTrue(uploads.tryReceive().isFailure)
-            if (uiEvidenceEnabled()) captureLoginAlert()
+            assertTrue(manager.areNotificationsEnabled())
+            test()
         } finally {
+            app.denyNotifications = false
             preferences.language = originalLanguage
             SmsLoginAlert.clear(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                instrumentation.uiAutomation.dropShellPermissionIdentity()
+            }
         }
+    }
+
+    private suspend fun receiveAlert(after: Long = 0L): StatusBarNotification {
+        start(capture("Synthetic private SMS"))
+        awaitForegroundRemoval()
+        withTimeout(10_000) {
+            while (manager.activeNotifications.none {
+                    it.id == SmsLoginAlert.ID &&
+                        it.postTime > after
+                }
+            ) {
+                delay(25)
+            }
+        }
+        assertTrue(uploads.tryReceive().isFailure)
+        return manager.activeNotifications.single { it.id == SmsLoginAlert.ID }
+    }
+
+    @Test
+    fun expiredSessionUpdatesOnePrivateAlertAfterTheForegroundServiceStops() = withNotifications {
+        expireSession()
+        val preferences = InstallationPreferences(app)
+        var posted = 0L
+        for (language in listOf(AppLanguage.English, AppLanguage.SimplifiedChinese)) {
+            preferences.language = language
+            val strings = app.notificationContext()
+            val entry = receiveAlert(posted)
+            posted = entry.postTime
+            val alert = entry.notification
+            assertEquals(
+                NotificationManager.IMPORTANCE_HIGH,
+                manager.getNotificationChannel(alert.channelId).importance
+            )
+            assertEquals(
+                strings.getString(R.string.sms_login_title),
+                alert.extras.getString(Notification.EXTRA_TITLE)
+            )
+            assertEquals(
+                strings.getString(R.string.sms_login_message),
+                alert.extras.getString(Notification.EXTRA_TEXT)
+            )
+            assertEquals(0, alert.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+        }
+        if (uiEvidenceEnabled()) captureLoginAlert()
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun deniedNotificationsAllowForwardingAndSuppressLoginAlerts() = withNotifications {
+        app.denyNotifications = true
+        start(capture("Synthetic authorized SMS"))
+        val upload = withTimeout(10_000) { uploads.receive() }
+        assertTrue(upload.authorized)
+        finish(upload)
+        awaitForegroundRemoval()
+        expireSession()
+        start(capture("Synthetic blocked SMS"))
+        awaitForegroundRemoval()
+        assertTrue(uploads.tryReceive().isFailure)
+        assertTrue(manager.activeNotifications.none { it.id == SmsLoginAlert.ID })
+    }
+
+    @Test
+    fun dismissedAlertReturnsOnNextBlockedSmsAndOpensHome() = withNotifications {
+        expireSession()
+        app.withExpiredSender {
+            val first = receiveAlert()
+            app.swipeLoginAlert()
+            awaitAlertRemoval()
+            receiveAlert(first.postTime)
+            app.tapLoginAlertAndVerifyHome()
+            awaitAlertRemoval()
+        }
+    }
+
+    @Test
+    fun successfulSenderRestorationClearsOutstandingAlert() = withNotifications {
+        expireSession()
+        app.withExpiredSender { restoration ->
+            receiveAlert()
+            restoration.restore()
+            assertEquals(RestorationState.Restored, restoration.state.value)
+            awaitAlertRemoval()
+        }
+    }
+
+    private suspend fun awaitAlertRemoval() = withTimeout(10_000) {
+        while (manager.activeNotifications.any { it.id == SmsLoginAlert.ID }) delay(25)
     }
 
     private fun captureLoginAlert() {
@@ -347,7 +412,6 @@ class SmsForwardingLifecycleTest {
             val flags = foregroundStops.tryReceive().getOrNull() ?: break
             assertEquals(Service.STOP_FOREGROUND_REMOVE, flags)
         }
-        val manager = context.getSystemService(NotificationManager::class.java)
         withTimeout(10_000) {
             while (manager.activeNotifications.any {
                     it.id == SmsForwardingService.NOTIFICATION &&

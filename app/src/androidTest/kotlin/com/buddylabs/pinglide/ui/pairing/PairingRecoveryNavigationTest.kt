@@ -1,7 +1,6 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.ComponentActivity
@@ -36,7 +35,6 @@ import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.LocalizedContent
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.settings.AppLanguage
-import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.assertSingleNativeToast
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.components.withSystemFontScale
@@ -114,17 +112,20 @@ class PairingRecoveryNavigationTest {
         }
 
     @Test
-    fun firstDeviceOffersPairLaterAndOnlyHomeOffersRecovery() = withFixture(
-        PairingRecoveryFixture(recoveryResult = RecoveryResult.Success)
+    fun firstDeviceOffersPairLaterAndOnlyHomeOffersRecovery() = verifyPairLater(false)
+
+    @Test
+    fun pairLaterSkipsPromptWhenNotificationsGranted() = verifyPairLater(true)
+
+    private fun verifyPairLater(notificationsGranted: Boolean) = withFixture(
+        PairingRecoveryFixture(recoveryResult = RecoveryResult.Success),
+        notificationsGranted = notificationsGranted
     ) {
         compose.onNodeWithText("恢复接收设备").assertDoesNotExist()
         captureSettledUiEvidence("285-first-device.png", compose.onRoot())
         compose.onNodeWithText("稍后配对").performClick()
         val title = compose.onNodeWithText("开启登录失效提醒")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            compose.activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             title.assertIsDisplayed()
             captureSettledUiEvidence("285-after-skip.png", title)
             compose.onNodeWithText("暂不开启").performClick()
@@ -432,6 +433,7 @@ class PairingRecoveryNavigationTest {
         fixture: PairingRecoveryFixture,
         dark: Boolean = false,
         large: Boolean = false,
+        notificationsGranted: Boolean = false,
         verify: (PairingRecoveryFixture) -> Unit
     ) = compose.withSystemFontScale(if (large) 2f else 1f) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -446,7 +448,7 @@ class PairingRecoveryNavigationTest {
                 CompositionLocalProvider(
                     LocalActivityResultRegistryOwner provides compose.activity
                 ) {
-                    RecoveryNavigationContent(fixture, dark, large)
+                    RecoveryNavigationContent(fixture, dark, large, notificationsGranted)
                 }
             }
             compose.waitUntil(5_000) { fixture.home.state.value.listed }
@@ -463,7 +465,8 @@ class PairingRecoveryNavigationTest {
 private fun RecoveryNavigationContent(
     fixture: PairingRecoveryFixture,
     dark: Boolean,
-    large: Boolean
+    large: Boolean,
+    notificationsGranted: Boolean
 ) {
     val language = if (large) AppLanguage.English else AppLanguage.SimplifiedChinese
     val nightMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
@@ -472,7 +475,7 @@ private fun RecoveryNavigationContent(
     }
     CompositionLocalProvider(LocalConfiguration provides configuration) {
         LocalizedContent(language) {
-            PinGlideTheme {
+            PairingTestTheme(notificationsGranted) {
                 AcceptedNavigation(
                     fixture.progress,
                     true,

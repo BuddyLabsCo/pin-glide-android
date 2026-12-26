@@ -262,14 +262,15 @@ class PairingIdentityProgressTest {
     }
 
     @Test
-    fun confirmationRemainsVisibleUntilActivationIsReconciled() {
+    fun confirmationRemainsVisibleUntilActivationIsReconciled() =
         assertSuccessNavigation(PairingHost.Onboarding)
-    }
 
     @Test
-    fun completedHomePairingReturnsToHome() {
-        assertSuccessNavigation(PairingHost.Home)
-    }
+    fun initialPairingSkipsPromptWhenNotificationsGranted() =
+        assertSuccessNavigation(PairingHost.Onboarding, notificationsGranted = true)
+
+    @Test
+    fun completedHomePairingReturnsToHome() = assertSuccessNavigation(PairingHost.Home)
 
     @Test
     fun loginLossFromPairingSuccessKeepsUnconfirmedDeliveryVisible() {
@@ -290,7 +291,7 @@ class PairingIdentityProgressTest {
         assertSuccessNavigation(PairingHost.Onboarding)
     }
 
-    private fun assertSuccessNavigation(host: PairingHost) {
+    private fun assertSuccessNavigation(host: PairingHost, notificationsGranted: Boolean = false) {
         successfulHandshakeEnabled = true
         compose.withPairingSuccessNavigation(
             model,
@@ -300,6 +301,7 @@ class PairingIdentityProgressTest {
             host,
             testMessages,
             recovery = loginLossFromSuccess != null,
+            notificationsGranted = notificationsGranted,
             ::verifyActivation
         )
     }

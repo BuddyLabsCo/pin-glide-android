@@ -49,27 +49,32 @@ class SmsForwarding(
         session: Long,
         onLoginRequired: () -> Unit = {}
     ) {
+        var authorizedForUpload = false
+        var uploadAccess: AuthorizationState? = null
         try {
             if (intakeSession() != session) return
             val origin = store.readPairings()
             val targets = origin.items.filter { it.enabled && it.keyUsable }
             if (targets.isEmpty() || intakeSession() != session) return
             renewal.withAccessSnapshot(CredentialAccess.Upload) { authorized ->
+                authorizedForUpload = true
                 val identity = checkNotNull(authorized.identity)
                 if (identity.accountId == origin.authority.identity?.accountId &&
                     identity.senderId == origin.authority.identity.senderId &&
                     renewal.isSessionCurrent(session)
                 ) {
-                    deliver(smsText, receivedAt, targets, authorized, session)
+                    uploadAccess = deliver(smsText, receivedAt, targets, authorized, session)
                 }
             }
         } catch (failure: AuthorizationException) {
-            if (failure.outcome.requiresLogin && canIntake(session)) onLoginRequired()
+            // The post-upload authority check can observe another operation's login loss.
+            if (!authorizedForUpload) uploadAccess = failure.outcome
         } catch (_: IdentityStorageException) {
             return
         } catch (_: PairingServiceException) {
             return
         }
+        if (uploadAccess?.requiresLogin == true && canIntake(session)) onLoginRequired()
     }
 
     private val AuthorizationState.requiresLogin: Boolean
@@ -82,13 +87,13 @@ class SmsForwarding(
         targets: List<OwnPairing>,
         authorized: IdentitySnapshot,
         session: Long
-    ) {
+    ): AuthorizationState? {
         val initial = store.readPairings()
-        if (!initial.authority.canSubmitDelivery(authorized, renewal, session)) return
+        if (!initial.authority.canSubmitDelivery(authorized, renewal, session)) return null
         val identity = checkNotNull(authorized.identity)
         val encrypted = targets.mapNotNull { target ->
             val current = store.readPairings()
-            if (!current.authorized(initial, session)) return
+            if (!current.authorized(initial, session)) return null
             val usable = current.items.find { it.sameTarget(target) }
                 ?.takeIf { it.encryptions in 2 until 4294967296L } ?: return@mapNotNull null
             if (!store.reserveEncryption(current, usable.pairingId)) return@mapNotNull null
@@ -105,9 +110,9 @@ class SmsForwarding(
                 key.fill(0)
             }
         }
-        if (encrypted.isEmpty()) return
+        if (encrypted.isEmpty()) return null
         val messageId = UUID.randomUUID().toString()
-        try {
+        return try {
             val result = service.send(identity.upload.token, messageId) {
                 val latest = store.readPairings()
                 if (latest.authorized(initial, session)) {
@@ -120,7 +125,7 @@ class SmsForwarding(
             }
             renewal.handleDeliveryAccess(result?.firstOrNull()?.accessFailure, authorized, session)
         } catch (_: AccessExpiredException) {
-            return
+            null
         }
     }
 

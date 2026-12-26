@@ -1,6 +1,7 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import android.Manifest
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -8,9 +9,12 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -88,6 +92,27 @@ internal fun pairingTestMessageWithSimulatedReceipt(
     }
 )
 
+@Composable
+internal fun PairingTestTheme(notificationsGranted: Boolean, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val permissions = remember(context, notificationsGranted) {
+        object : ContextWrapper(context) {
+            override fun checkSelfPermission(permission: String): Int = when {
+                permission != Manifest.permission.POST_NOTIFICATIONS -> super.checkSelfPermission(
+                    permission
+                )
+
+                notificationsGranted -> PackageManager.PERMISSION_GRANTED
+
+                else -> PackageManager.PERMISSION_DENIED
+            }
+        }
+    }
+    CompositionLocalProvider(LocalContext provides permissions) {
+        PinGlideTheme { content() }
+    }
+}
+
 internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavigation(
     model: PairingEntryViewModel,
     pairings: OwnPairings,
@@ -96,6 +121,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
     host: PairingHost,
     testMessages: PairingTestMessage,
     recovery: Boolean,
+    notificationsGranted: Boolean,
     verifyActivation: (Resources) -> Unit
 ) {
     val onboarding = host == PairingHost.Onboarding
@@ -136,7 +162,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
         setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 LocalizedContent(language) {
-                    PinGlideTheme {
+                    PairingTestTheme(notificationsGranted) {
                         AcceptedNavigation(
                             progress, true, { true }, LoginState.FirstDevice, home, model,
                             onRestoreSms = {}, onBackground = {}, onNewRegistration = {},
@@ -171,9 +197,8 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
         verifyActivation(resources)
         if (!recovery) {
             val title = onNodeWithText(resources.getString(R.string.sms_alert_title))
-            if (onboarding && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
+            if (onboarding && !notificationsGranted &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             ) {
                 title.assertIsDisplayed()
                 captureSettledUiEvidence("285-after-pairing.png", title)
