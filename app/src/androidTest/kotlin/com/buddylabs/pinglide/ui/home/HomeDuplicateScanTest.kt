@@ -132,7 +132,7 @@ class HomeDuplicateScanTest {
         val frame = compose.onNodeWithTag("pairing-viewfinder").assertIsDisplayed()
             .getUnclippedBoundsInRoot()
         assertEquals(264f, (frame.bottom - frame.top).value, 1f)
-        assertEquals(28f, (screenBounds.bottom - cancelBounds.bottom).value, 1f)
+        assertEquals(44f, (screenBounds.bottom - cancelBounds.bottom).value, 1f)
         assertTrue(cancelBounds.bottom - cancelBounds.top >= 48.dp)
 
         cancel.performClick()
@@ -197,7 +197,7 @@ class HomeDuplicateScanTest {
         val windowBottom = viewport.bottom + nativeBottomInset
         assertEquals(expectedGap.value, (cancel.top - notice.bottom).value, 1f)
         assertEquals(
-            maxOf(28.dp, nativeBottomInset).value,
+            (maxOf(28.dp, nativeBottomInset) + 16.dp).value,
             (windowBottom - cancel.bottom).value,
             1f
         )

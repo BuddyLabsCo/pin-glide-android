@@ -73,7 +73,7 @@ internal fun HomeLoginScreen(state: RestorationState, onRetry: () -> Unit, onBac
     val titleFocus = remember { FocusRequester() }
     BackHandler { if (!loading) onBack() }
     LaunchedEffect(state) { titleFocus.requestFocus() }
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = !loading) {
         HomeLoginHeader(onBack, loading)
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())

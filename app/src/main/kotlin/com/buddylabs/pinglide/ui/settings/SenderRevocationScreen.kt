@@ -267,7 +267,7 @@ private fun OwnerProofScreen(
     headingModifier: Modifier
 ) {
     val bottomInset = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         SettingsPageHeader(
             stringResource(R.string.senders_proof_title),
             { revocation.dismiss(state) },

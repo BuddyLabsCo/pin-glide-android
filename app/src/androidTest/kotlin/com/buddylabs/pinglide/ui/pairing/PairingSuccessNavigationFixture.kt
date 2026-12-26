@@ -1,8 +1,10 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
@@ -49,6 +51,7 @@ import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.generated.http.model.UploadRequest
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
+import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
 import com.buddylabs.pinglide.ui.home.HomePairingStore
 import com.buddylabs.pinglide.ui.home.HomeViewModel
 import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
@@ -166,6 +169,18 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.withPairingSuccessNavi
         ).performClick()
         onNodeWithText(resources.getString(R.string.pairing_progress_identity)).assertIsDisplayed()
         verifyActivation(resources)
+        if (!recovery) {
+            val title = onNodeWithText(resources.getString(R.string.sms_alert_title))
+            if (onboarding && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                title.assertIsDisplayed()
+                captureSettledUiEvidence("285-after-pairing.png", title)
+                onNodeWithText(resources.getString(R.string.sms_alert_later)).performClick()
+            }
+            title.assertDoesNotExist()
+        }
         onNodeWithText(resources.getString(R.string.home_devices)).assertIsDisplayed()
         onNodeWithText("My device").assertIsDisplayed()
         assertTrue(progress.state.completed)

@@ -91,7 +91,7 @@ class PairingLoginRecoveryScreenTest {
                             PairingFailureScreen(
                                 PairingEntryState(
                                     page = PairingEntryPage.Progress,
-                                    host = PairingHost.Onboarding,
+                                    host = PairingHost.Home,
                                     problem = PairingEntryProblem.Unavailable,
                                     recoveringReceiver = true
                                 ),
@@ -137,17 +137,16 @@ class PairingLoginRecoveryScreenTest {
     }
     private fun labels(failure: Boolean, large: Boolean): Triple<String, String, String> = when {
         failure && large -> Triple(
-            "Pairing incomplete",
+            "Recovery incomplete",
             "Scan again",
-            "The connection was interrupted or confirmation timed out. " +
-                "Existing Pairings and keys remain valid, " +
-                "and no incomplete Pairing is left behind."
+            "Couldn’t restore access for this computer. Check your connection and " +
+                "generate a new QR code on the computer to try again."
         )
 
         failure -> Triple(
-            "配对未完成",
+            "恢复未完成",
             "重新扫描",
-            "连接中断或确认超时。原来的配对与密钥仍然有效，不会留下半完成的关联。"
+            "暂时无法恢复这台电脑的接收权限。请检查网络，并在电脑上重新生成二维码后再试。"
         )
 
         large -> Triple(

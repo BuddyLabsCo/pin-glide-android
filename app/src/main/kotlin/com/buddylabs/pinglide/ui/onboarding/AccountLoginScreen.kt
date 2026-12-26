@@ -194,7 +194,7 @@ private fun LoginStatusLayout(
     action: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         Column(
             modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                 .semantics {

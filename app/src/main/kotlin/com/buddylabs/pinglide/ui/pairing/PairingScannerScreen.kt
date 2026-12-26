@@ -68,6 +68,7 @@ import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.domain.pairing.PairingEntryProblem
 import com.buddylabs.pinglide.domain.pairing.PairingEntryState
 import com.buddylabs.pinglide.platform.scanner.PairingCamera
+import com.buddylabs.pinglide.ui.components.BottomActionPadding
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -120,7 +121,11 @@ internal fun PairingScannerScreen(
                             .heightIn(min = viewportHeight)
                             .padding(
                                 top = 18.dp,
-                                bottom = if (showInvalidQrNotice) 0.dp else 28.dp
+                                bottom = if (showInvalidQrNotice) {
+                                    0.dp
+                                } else {
+                                    28.dp + BottomActionPadding
+                                }
                             ),
                         Modifier.padding(horizontal = 4.dp)
                             .widthIn(max = minOf(264.dp, viewportHeight))
@@ -131,7 +136,7 @@ internal fun PairingScannerScreen(
                     InvalidQrNotice()
                     Spacer(Modifier.height(noticeGap + cancelOffset))
                     ScannerCancel(cancel, model::close)
-                    Spacer(Modifier.height(cancelBottom - cancelOffset))
+                    Spacer(Modifier.height(cancelBottom - cancelOffset + BottomActionPadding))
                 }
             }
         }
@@ -174,7 +179,13 @@ private fun ScannerContent(
         }
         Spacer(Modifier.height(38.dp))
         Text(
-            stringResource(R.string.pairing_scan_instruction),
+            stringResource(
+                if (state.recoveringReceiver) {
+                    R.string.receiver_scan
+                } else {
+                    R.string.pairing_scan_instruction
+                }
+            ),
             Modifier.semantics { heading() },
             fontSize = 26.sp,
             lineHeight = 32.sp,
@@ -184,8 +195,14 @@ private fun ScannerContent(
         )
         Spacer(Modifier.height(9.dp))
         Text(
-            stringResource(R.string.pairing_scan_description),
-            Modifier.widthIn(max = 286.dp),
+            stringResource(
+                if (state.recoveringReceiver) {
+                    R.string.receiver_scan_help
+                } else {
+                    R.string.pairing_scan_description
+                }
+            ),
+            Modifier.widthIn(max = if (state.recoveringReceiver) 326.dp else 286.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 12.sp,
             lineHeight = 18.sp,

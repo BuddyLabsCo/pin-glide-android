@@ -1,7 +1,9 @@
 package com.buddylabs.pinglide.ui.pairing
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -112,6 +114,26 @@ class PairingRecoveryNavigationTest {
         }
 
     @Test
+    fun firstDeviceOffersPairLaterAndOnlyHomeOffersRecovery() = withFixture(
+        PairingRecoveryFixture(recoveryResult = RecoveryResult.Success)
+    ) {
+        compose.onNodeWithText("恢复接收设备").assertDoesNotExist()
+        captureSettledUiEvidence("285-first-device.png", compose.onRoot())
+        compose.onNodeWithText("稍后配对").performClick()
+        val title = compose.onNodeWithText("开启登录失效提醒")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            compose.activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            title.assertIsDisplayed()
+            captureSettledUiEvidence("285-after-skip.png", title)
+            compose.onNodeWithText("暂不开启").performClick()
+        }
+        title.assertDoesNotExist()
+        compose.onNodeWithText("恢复接收设备").assertIsDisplayed()
+    }
+
+    @Test
     fun successfulReceiverRecoveryOpensFreshScanner() = verifyRecovery(RecoveryResult.Success)
 
     @Test
@@ -211,14 +233,13 @@ class PairingRecoveryNavigationTest {
         dark: Boolean = false,
         large: Boolean = false
     ) = withFixture(
-        PairingRecoveryFixture(
-            recoveryResult = result,
-            homeRecovery =
-                result != RecoveryResult.Success
-        ),
+        PairingRecoveryFixture(recoveryResult = result, homeRecovery = true),
         dark,
         large
     ) { fixture ->
+        if (result == RecoveryResult.Rejected) {
+            captureSettledUiEvidence(evidenceName("home", dark, large), compose.onRoot())
+        }
         startRecovery(fixture, large, capture = result == RecoveryResult.Rejected, dark = dark)
         compose.runOnIdle { assertEquals(0, fixture.recoveryChallenges) }
         compose.onNodeWithText(label(R.string.pairing_recover_confirm, large)).performClick()
@@ -242,9 +263,7 @@ class PairingRecoveryNavigationTest {
             assertEquals(claims, fixture.recoveryClaims)
             assertEquals(reports, fixture.recoveryReports)
             assertEquals(browsers, fixture.browserCalls)
-            if (result != RecoveryResult.Success) {
-                assertEquals(listOf("Retained"), fixture.home.state.value.targets.map { it.alias })
-            }
+            assertEquals(listOf("Retained"), fixture.home.state.value.targets.map { it.alias })
         }
     }
 
@@ -253,7 +272,7 @@ class PairingRecoveryNavigationTest {
         compose.runOnIdle { fixture.pairing.scan("fresh-ordinary-session", "Fresh target") }
         compose.onNodeWithText(label(R.string.pairing_consent_title, large)).assertIsDisplayed()
         compose.onNodeWithText("Fresh target").assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.pairing_confirm_first, large)).assertIsEnabled()
+        compose.onNodeWithText(label(R.string.pairing_confirm, large)).assertIsEnabled()
         compose.onNodeWithText(label(R.string.pairing_recover_confirm, large)).assertDoesNotExist()
     }
 
@@ -266,6 +285,7 @@ class PairingRecoveryNavigationTest {
         val title = label(R.string.pairing_recover_receiver, large)
         compose.onNodeWithText(title).performClick()
         val scanner = compose.onNodeWithTag("pairing-scanner").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.receiver_scan_help, large)).assertExists()
         compose.onNode(
             hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         ).assertIsDisplayed()
@@ -283,11 +303,14 @@ class PairingRecoveryNavigationTest {
     }
 
     private fun assertRecoveryConsent(receiverId: String, large: Boolean) {
-        val title = label(R.string.pairing_recover_receiver, large)
+        val title = label(R.string.receiver_confirm_title, large)
         compose.onNode(
             hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         ).assertIsDisplayed()
-        val message = label(R.string.pairing_recover_confirm_copy, large, receiverId)
+        val message = label(R.string.pairing_recover_confirm_copy, large)
+        compose.onNodeWithText(
+            label(R.string.receiver_identifier, large, receiverId)
+        ).assertExists()
         val confirm = label(R.string.pairing_recover_confirm, large)
         val cancel = label(R.string.pairing_cancel, large)
         listOf(title, message, confirm, cancel).forEach { text ->
@@ -345,18 +368,18 @@ class PairingRecoveryNavigationTest {
 
     private fun assertFailureAndRescan(result: RecoveryResult, dark: Boolean, large: Boolean) {
         val expired = result == RecoveryResult.SessionExpired
-        val title =
-            label(
-                if (expired) R.string.pairing_expired_title else R.string.pairing_failed_title,
-                large
-            )
-        compose.onNodeWithText(title).assertIsDisplayed()
+        val title = when (result) {
+            RecoveryResult.SessionExpired -> R.string.receiver_expired
+            RecoveryResult.Unconfirmed -> R.string.receiver_unconfirmed
+            else -> R.string.receiver_failed
+        }
+        compose.onNodeWithText(label(title, large)).assertIsDisplayed()
         if (!expired) {
             val copy = label(
                 if (result == RecoveryResult.Unconfirmed) {
                     R.string.pairing_recovery_unconfirmed_copy
                 } else {
-                    R.string.pairing_failure_home_copy
+                    R.string.receiver_failed_copy
                 },
                 large
             )

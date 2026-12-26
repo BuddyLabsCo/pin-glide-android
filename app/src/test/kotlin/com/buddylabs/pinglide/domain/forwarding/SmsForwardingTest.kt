@@ -3,6 +3,8 @@ package com.buddylabs.pinglide.domain.forwarding
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.RenewalFailure
+import com.buddylabs.pinglide.domain.identity.RenewalServiceException
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import java.time.Clock
 import java.time.Instant
@@ -10,6 +12,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -19,6 +22,68 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsForwardingTest {
+    @Test
+    fun rejectedUploadAndEachLaterEligibleSmsRequestSignInOnce() = runTest {
+        val fixture = Fixture(this)
+        var alerts = 0
+        var uploads = 0
+        val forwarding = SmsForwarding(
+            fixture.store,
+            fixture.renewal,
+            DeliveryService { _, _, _, _ ->
+                uploads++
+                DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
+            },
+            ::encryptMessage,
+            { true }
+        )
+        val session = checkNotNull(forwarding.intakeSession())
+        suspend fun receive() = forwarding.forward("Synthetic SMS", null, session) { alerts++ }
+        receive()
+        assertEquals(1, alerts)
+        receive()
+        assertEquals(2, alerts)
+        assertEquals(1, uploads)
+        val targets = fixture.store.items
+        fixture.store.items = listOf(
+            targets.first().copy(enabled = false),
+            targets.last().copy(key = null)
+        )
+        receive()
+        fixture.store.items = emptyList()
+        receive()
+        fixture.store.items = targets
+        fixture.renewal.logout(fixture.store).await()
+        receive()
+        assertEquals(2, alerts)
+    }
+
+    @Test
+    fun expiredRefreshRequestsSignInAndTemporaryNetworkLossStaysSilent() = runTest {
+        val now = Instant.parse("2026-12-01T00:00:00Z")
+        suspend fun alertCount(age: Long) = supervisorScope {
+            val store = MessageStore(messageIdentity(now.minusSeconds(age)))
+            val renewal = CredentialRenewal(
+                store,
+                { _, _ -> throw RenewalServiceException(RenewalFailure.Uncertain) },
+                this,
+                Clock.fixed(now, ZoneOffset.UTC)
+            )
+            val forwarding = SmsForwarding(
+                store,
+                renewal,
+                DeliveryService { _, _, _, _ -> error("Unexpected upload") },
+                ::encryptMessage,
+                { true }
+            )
+            var alerts = 0
+            forwarding.forward("Synthetic SMS", null, renewal.sessionGeneration) { alerts++ }
+            alerts
+        }
+        assertEquals(1, alertCount(90_000L))
+        assertEquals(0, alertCount(4_000L))
+    }
+
     @Test
     fun overlappingBroadcastsHaveIndependentMessagesAndSelectOnlyUsableEnabledTargets() =
         assertOverlappingBroadcasts("Synthetic first message", "Synthetic second message")

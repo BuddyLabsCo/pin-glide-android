@@ -42,10 +42,17 @@ import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
-internal fun PairingExpiredScreen(host: PairingHost, onRescan: () -> Unit, onLeave: () -> Unit) {
-    val title = stringResource(R.string.pairing_expired_title)
+internal fun PairingExpiredScreen(
+    host: PairingHost,
+    onRescan: () -> Unit,
+    onLeave: () -> Unit,
+    recoveringReceiver: Boolean
+) {
+    val title = stringResource(
+        if (recoveringReceiver) R.string.receiver_expired else R.string.pairing_expired_title
+    )
     val bottomInset = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -54,7 +61,7 @@ internal fun PairingExpiredScreen(host: PairingHost, onRescan: () -> Unit, onLea
                     .semantics { paneTitle = title }
             ) {
                 Spacer(Modifier.weight(1f))
-                ExpiredSessionMessage(title)
+                ExpiredSessionMessage(title, recoveringReceiver)
                 Spacer(Modifier.weight(1f))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -93,7 +100,7 @@ internal fun PairingExpiredScreen(host: PairingHost, onRescan: () -> Unit, onLea
 }
 
 @Composable
-private fun ExpiredSessionMessage(title: String) {
+private fun ExpiredSessionMessage(title: String, recoveringReceiver: Boolean) {
     val warning = colorResource(R.color.setup_on_warning)
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 53.dp),
@@ -131,7 +138,13 @@ private fun ExpiredSessionMessage(title: String) {
             )
         )
         Text(
-            stringResource(R.string.pairing_expired_instruction),
+            stringResource(
+                if (recoveringReceiver) {
+                    R.string.receiver_expired_copy
+                } else {
+                    R.string.pairing_expired_instruction
+                }
+            ),
             modifier = Modifier.padding(top = 4.dp).widthIn(max = 306.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall.copy(

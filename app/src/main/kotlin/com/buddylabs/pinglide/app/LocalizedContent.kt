@@ -12,6 +12,14 @@ import androidx.compose.ui.platform.LocalResources
 import com.buddylabs.pinglide.domain.settings.AppAppearance
 import com.buddylabs.pinglide.domain.settings.AppLanguage
 
+internal fun Configuration.localized(language: AppLanguage): Configuration {
+    val english = language == AppLanguage.English ||
+        (language == AppLanguage.System && locales[0]?.language == "en")
+    return Configuration(this).apply {
+        setLocales(LocaleList.forLanguageTags(if (english) "en" else "zh-Hans"))
+    }
+}
+
 @Composable
 internal fun LocalizedContent(
     language: AppLanguage,
@@ -22,10 +30,7 @@ internal fun LocalizedContent(
     val resultOwner = LocalActivityResultRegistryOwner.current
     val systemConfiguration = LocalConfiguration.current
     val configuration = remember(systemConfiguration, language, appearance) {
-        val english = language == AppLanguage.English ||
-            (language == AppLanguage.System && systemConfiguration.locales[0]?.language == "en")
-        Configuration(systemConfiguration).apply {
-            setLocales(LocaleList.forLanguageTags(if (english) "en" else "zh-Hans"))
+        systemConfiguration.localized(language).apply {
             val night = when (appearance) {
                 AppAppearance.System -> uiMode and Configuration.UI_MODE_NIGHT_MASK
                 AppAppearance.Light -> Configuration.UI_MODE_NIGHT_NO

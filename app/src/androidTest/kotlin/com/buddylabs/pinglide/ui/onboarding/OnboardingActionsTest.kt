@@ -317,6 +317,7 @@ class OnboardingActionsTest {
         compose.onAllNodes(
             hasClickAction() and (hasText(backLabel) or hasContentDescription(backLabel))
         ).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.pairing_recover_receiver)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.pairing_scan_title))
             .performScrollTo()
             .performTouchInput { click() }

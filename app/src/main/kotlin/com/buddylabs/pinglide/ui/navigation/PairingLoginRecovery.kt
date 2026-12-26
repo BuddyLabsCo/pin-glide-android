@@ -128,7 +128,7 @@ private fun PairingRecoveryContent(
     val title = stringResource(titleId)
     val warning = colorResource(R.color.setup_on_warning)
     val colors = MaterialTheme.colorScheme
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(top = 12.dp, bottom = 48.dp)

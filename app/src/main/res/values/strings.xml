@@ -265,7 +265,17 @@
     <string name="senders_revoked_description">该发送端设备的旧注册已关闭，所有配对已移除。再次使用时，需要在该设备重新登录并重新配对。</string>
     <string name="senders_return">返回设备访问管理</string>
     <string name="pairing_recover_receiver">恢复接收设备</string>
-    <string name="pairing_recover_confirm_copy">恢复接收设备 %1$s 的访问权限将替换其凭据，并中断该设备现有的消息接收连接。请确认后重新验证账户。</string>
+    <string name="receiver_scan">扫描电脑上的二维码</string>
+    <string name="receiver_scan_help">当电脑上的鹊信提示「无法读取本地接收凭据」时，可通过此功能恢复消息接收能力，并保留仍然有效的配对。\n\n请在电脑上点击「配对新设备」，然后扫描显示的二维码。\n二维码 5 分钟内有效。</string>
+    <string name="receiver_confirm_title">确认恢复接收设备？</string>
+    <string name="receiver_identifier">接收端 ID：%1$s</string>
+    <string name="pairing_recover_confirm_copy">恢复后，这台电脑将获得新的接收凭据。\n\n所有仍然有效的配对将被保留。请重新验证账户以继续。</string>
+    <string name="receiver_recovering">正在恢复接收设备…</string>
+    <string name="receiver_failed">恢复未完成</string>
+    <string name="receiver_failed_copy">暂时无法恢复这台电脑的接收权限。请检查网络，并在电脑上重新生成二维码后再试。</string>
+    <string name="receiver_unconfirmed">恢复结果未确认</string>
+    <string name="receiver_expired">恢复二维码已失效</string>
+    <string name="receiver_expired_copy">请在电脑上重新生成恢复二维码，然后再次扫描。</string>
     <string name="pairing_recover_confirm">确认并验证账户</string>
     <string name="pairing_recovery_unconfirmed_copy">尚无法确认恢复结果。请重新扫描新二维码，或返回首页刷新设备列表。</string>
 </resources>

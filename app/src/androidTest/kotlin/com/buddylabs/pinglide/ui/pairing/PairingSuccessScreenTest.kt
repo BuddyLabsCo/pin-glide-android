@@ -106,7 +106,7 @@ class PairingSuccessScreenTest {
         val home = compose.onNodeWithText("Go to Home").assertIsDisplayed()
         val sendBounds = send.getUnclippedBoundsInRoot()
         val homeBounds = home.getUnclippedBoundsInRoot()
-        assertTrue("Actions must reach the bottom", homeBounds.bottom >= bottom - 12.dp)
+        assertTrue("Bottom action gap", bottom - homeBounds.bottom in 15.dp..17.dp)
         send.performClick()
         compose.onNodeWithText("Sending…").assertIsNotEnabled()
         response.complete(TestMessageOutcome("My device", DeliveryResult.Rejected))

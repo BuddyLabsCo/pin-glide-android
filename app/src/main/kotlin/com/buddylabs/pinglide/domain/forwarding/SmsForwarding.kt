@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.domain.forwarding
 
 import com.buddylabs.pinglide.domain.identity.AccessExpiredException
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.CredentialAccess
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.IdentitySnapshot
@@ -42,14 +43,17 @@ class SmsForwarding(
         }
     }
 
-    suspend fun forward(smsText: String, receivedAt: Long?, session: Long) {
+    suspend fun forward(
+        smsText: String,
+        receivedAt: Long?,
+        session: Long,
+        onLoginRequired: () -> Unit = {}
+    ) {
         try {
-            if (!permitted() || !renewal.isSessionCurrent(session)) return
+            if (intakeSession() != session) return
             val origin = store.readPairings()
-            if (!renewal.isSessionCurrent(session)) return
             val targets = origin.items.filter { it.enabled && it.keyUsable }
-            if (targets.isEmpty()) return
-            if (!permitted() || !renewal.isSessionCurrent(session)) return
+            if (targets.isEmpty() || intakeSession() != session) return
             renewal.withAccessSnapshot(CredentialAccess.Upload) { authorized ->
                 val identity = checkNotNull(authorized.identity)
                 if (identity.accountId == origin.authority.identity?.accountId &&
@@ -59,14 +63,18 @@ class SmsForwarding(
                     deliver(smsText, receivedAt, targets, authorized, session)
                 }
             }
-        } catch (_: AuthorizationException) {
-            return
+        } catch (failure: AuthorizationException) {
+            if (failure.outcome.requiresLogin && canIntake(session)) onLoginRequired()
         } catch (_: IdentityStorageException) {
             return
         } catch (_: PairingServiceException) {
             return
         }
     }
+
+    private val AuthorizationState.requiresLogin: Boolean
+        get() = this == AuthorizationState.LoginRequired ||
+            this == AuthorizationState.RecoveryRequired
 
     private suspend fun deliver(
         smsText: String,

@@ -79,6 +79,7 @@ internal fun AcceptedNavigation(
     val state by home.state.collectAsState()
     val smsRecovery by home.smsRecovery.collectAsState()
     var completed by remember { mutableStateOf(progress.state.completed) }
+    var requestAlerts by remember { mutableStateOf(false) }
     val entry by pairing.state.collectAsState()
     RestorationNavigationNotices(home, entry, state)
     val revoked = state.authorization == AuthorizationState.RegistrationRevoked
@@ -97,8 +98,10 @@ internal fun AcceptedNavigation(
         return
     }
     val leaveEntry = {
+        val finishingSetup = entry.finishesSetup(onboarding)
         pairing.close()
         completeEntry()
+        requestAlerts = finishingSetup && completed
     }
     val cameraHost = if (onboarding) PairingHost.Onboarding else PairingHost.Home
     LoginLossNoticeHost(testMessages, state, entry, onboarding) { recoveryNotice ->
@@ -120,11 +123,7 @@ internal fun AcceptedNavigation(
 
                     onboarding -> {
                         BackHandler(onBack = leaveEntry)
-                        FirstDeviceScreen(
-                            onLeave = leaveEntry,
-                            onScan = onScan,
-                            onRecover = onRecover.takeIf { pairing.supportsRecovery }
-                        )
+                        FirstDeviceScreen(onLeave = leaveEntry, onScan = onScan)
                     }
 
                     else -> {
@@ -147,6 +146,7 @@ internal fun AcceptedNavigation(
                             settings = settings,
                             recoveryNotice = recoveryNotice
                         )
+                        NotificationPermissionSheet(requestAlerts) { requestAlerts = false }
                     }
                 }
             }
@@ -260,6 +260,9 @@ private fun PairingCompletion(entry: PairingEntryState, state: HomeState, comple
         }
     }
 }
+
+private fun PairingEntryState.finishesSetup(onboarding: Boolean) =
+    onboarding || (host == PairingHost.Onboarding && page == PairingEntryPage.Success)
 
 private fun HomeState.needsPairingLogin(onboarding: Boolean, entry: PairingEntryState): Boolean =
     (onboarding && (needsLogin() || entry.awaitingRestoration)) ||
