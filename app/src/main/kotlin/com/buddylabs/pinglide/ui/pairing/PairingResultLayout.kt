@@ -33,7 +33,7 @@ internal fun PairingResultLayout(
     actions: @Composable () -> Unit,
     feedback: @Composable (bottomOffset: Dp?) -> Unit = {}
 ) {
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val scroll = rememberScrollState()
             val needsScroll = scroll.maxValue > 0

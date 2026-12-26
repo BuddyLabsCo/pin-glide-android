@@ -22,7 +22,7 @@ import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.ui.components.RingedEmblem
 
 @Composable
-fun FirstDeviceScreen(onLeave: () -> Unit, onScan: () -> Unit, onRecover: (() -> Unit)? = null) {
+fun FirstDeviceScreen(onLeave: () -> Unit, onScan: () -> Unit) {
     CompactSetupStepScreen(
         step = null,
         title = R.string.setup_first_device_title,
@@ -40,14 +40,6 @@ fun FirstDeviceScreen(onLeave: () -> Unit, onScan: () -> Unit, onRecover: (() ->
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CompactSetupButton(R.string.pairing_scan_title, R.drawable.ic_qr, onScan)
-            if (onRecover != null) {
-                TextButton(
-                    onClick = onRecover,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Text(stringResource(R.string.pairing_recover_receiver))
-                }
-            }
             TextButton(
                 onClick = onLeave,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

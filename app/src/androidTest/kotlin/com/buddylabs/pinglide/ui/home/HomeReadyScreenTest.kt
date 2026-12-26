@@ -104,7 +104,8 @@ class HomeReadyScreenTest {
         val scannedPairingId = mutableStateOf<String?>(null)
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
-            Box(Modifier.height(520.dp)) {
+            // Keep the second row partially visible with the extra bottom action padding.
+            Box(Modifier.height(536.dp)) {
                 LocalizedContent(AppLanguage.English) {
                     PinGlideTheme {
                         HomeScreen(

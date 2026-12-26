@@ -36,7 +36,7 @@ fun PairingScreen(state: PairingEntryState, model: PairingEntryViewModel, onLeav
     }
     if (state.problem == PairingEntryProblem.Closed) {
         BackHandler(onBack = model::close)
-        PairingExpiredScreen(state.host, model::freshScan, onLeave)
+        PairingExpiredScreen(state.host, model::freshScan, onLeave, state.recoveringReceiver)
         return
     }
     if (state.page == PairingEntryPage.Recovery) {

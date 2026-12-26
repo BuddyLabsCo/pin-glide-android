@@ -356,7 +356,7 @@ class AccountAvatarRestorationTest {
     private fun assertPairingRecoveryLayout() {
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         val bounds = avatar().getUnclippedBoundsInRoot()
-        val expected = (root.top + root.bottom) / 2 - 92.dp
+        val expected = (root.top + root.bottom - 16.dp) / 2 - 92.dp
         val center = (bounds.top + bounds.bottom) / 2
         assertTrue(
             "Portrait center $center, expected $expected",

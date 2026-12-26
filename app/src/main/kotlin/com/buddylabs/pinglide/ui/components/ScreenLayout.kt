@@ -18,15 +18,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal val ScreenHorizontalPadding = 20.dp
+internal val BottomActionPadding = 16.dp
 
 @Composable
 fun ScreenLayout(
     horizontalPadding: Dp = ScreenHorizontalPadding,
+    hasBottomActions: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Box(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = if (hasBottomActions) BottomActionPadding else 0.dp),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(

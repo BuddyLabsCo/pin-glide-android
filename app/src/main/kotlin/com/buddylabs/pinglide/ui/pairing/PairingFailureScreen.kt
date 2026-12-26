@@ -1,5 +1,6 @@
 package com.buddylabs.pinglide.ui.pairing
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,19 +50,36 @@ internal fun PairingFailureScreen(
     onLeave: () -> Unit
 ) {
     val onboarding = state.host == PairingHost.Onboarding
-    val title = stringResource(R.string.pairing_failed_title)
+    val (heading, eyebrow, description) = when {
+        state.recoveringReceiver && state.problem == PairingEntryProblem.Unconfirmed -> Triple(
+            R.string.receiver_unconfirmed,
+            R.string.pairing_recover_receiver,
+            R.string.pairing_recovery_unconfirmed_copy
+        )
+
+        state.recoveringReceiver -> Triple(
+            R.string.receiver_failed,
+            R.string.pairing_recover_receiver,
+            R.string.receiver_failed_copy
+        )
+
+        onboarding -> Triple(
+            R.string.pairing_failed_title,
+            R.string.pairing_failure_uncommitted,
+            R.string.pairing_failure_onboarding_copy
+        )
+
+        else -> Triple(
+            R.string.pairing_failed_title,
+            R.string.pairing_failure_inactive,
+            R.string.pairing_failure_home_copy
+        )
+    }
+    val title = stringResource(heading)
     PairingResultLayout(
         title,
         bodyBottomPadding = 44.dp,
-        body = {
-            PairingFailureContent(
-                title,
-                onboarding,
-                state.recoveringReceiver &&
-                    state.problem ==
-                    PairingEntryProblem.Unconfirmed
-            )
-        },
+        body = { PairingFailureContent(title, eyebrow, description) },
         actions = { PairingFailureActions(state.pending, onboarding, onRetry, onLeave) }
     )
 }
@@ -97,18 +115,11 @@ private fun PairingFailureActions(
 }
 
 @Composable
-private fun PairingFailureContent(title: String, onboarding: Boolean, uncertainRecovery: Boolean) {
-    val (eyebrow, description) = when {
-        uncertainRecovery ->
-            R.string.pairing_unconfirmed_title to
-                R.string.pairing_recovery_unconfirmed_copy
-
-        onboarding ->
-            R.string.pairing_failure_uncommitted to
-                R.string.pairing_failure_onboarding_copy
-
-        else -> R.string.pairing_failure_inactive to R.string.pairing_failure_home_copy
-    }
+private fun PairingFailureContent(
+    title: String,
+    @StringRes eyebrow: Int,
+    @StringRes description: Int
+) {
     val warning = colorResource(R.color.setup_on_warning)
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(title) { titleFocus.requestFocus() }

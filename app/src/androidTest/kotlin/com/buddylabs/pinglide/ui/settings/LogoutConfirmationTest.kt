@@ -112,20 +112,20 @@ class LogoutConfirmationTest {
         logout.assertIsFocused()
         pressKey(KeyEvent.KEYCODE_ENTER)
         val pane = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Log out?")
-        val cancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(pane))
-        val confirm = compose.onNode(hasText("Log out") and hasAnyAncestor(pane))
-        cancel.assertIsFocused()
+        val cancel = hasText("Cancel") and hasAnyAncestor(pane)
+        val confirm = hasText("Log out") and hasAnyAncestor(pane)
+        awaitFocus(cancel)
         pressKey(KeyEvent.KEYCODE_TAB)
-        confirm.assertIsFocused()
+        awaitFocus(confirm)
         pressKey(KeyEvent.KEYCODE_BACK)
         compose.onNode(pane).assertDoesNotExist()
-        awaitLogoutFocus()
+        awaitFocus(hasText("Log out"))
 
         pressKey(KeyEvent.KEYCODE_ENTER)
-        cancel.assertIsFocused()
+        awaitFocus(cancel)
         pressKey(KeyEvent.KEYCODE_ENTER)
         compose.onNode(pane).assertDoesNotExist()
-        awaitLogoutFocus()
+        awaitFocus(hasText("Log out"))
         compose.runOnIdle { assertEquals(0, logouts) }
     }
 
@@ -252,9 +252,9 @@ class LogoutConfirmationTest {
         }
     }
 
-    private fun awaitLogoutFocus() {
+    private fun awaitFocus(matcher: SemanticsMatcher) {
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("Log out") and isFocused()).fetchSemanticsNodes().size == 1
+            compose.onAllNodes(matcher and isFocused()).fetchSemanticsNodes().size == 1
         }
     }
 

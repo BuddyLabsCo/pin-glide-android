@@ -84,7 +84,7 @@ internal fun PairingConsentScreen(
     onRescan: () -> Unit
 ) {
     val title = stringResource(R.string.pairing_consent_title)
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val compact = maxHeight < 360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             val scroll = Modifier.verticalScroll(rememberScrollState())

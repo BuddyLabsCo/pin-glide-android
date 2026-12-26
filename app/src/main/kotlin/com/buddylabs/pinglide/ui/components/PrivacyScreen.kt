@@ -40,7 +40,7 @@ fun PrivacyScreen(onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     val title = stringResource(R.string.privacy_title)
     val bottomInset = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         Row(
             modifier = Modifier.fillMaxWidth().semantics {
                 paneTitle = title

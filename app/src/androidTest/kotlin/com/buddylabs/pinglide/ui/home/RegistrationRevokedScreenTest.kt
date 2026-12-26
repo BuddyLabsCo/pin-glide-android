@@ -63,7 +63,11 @@ class RegistrationRevokedScreenTest {
             .assertHeightIsEqualTo(48.dp)
         val viewport = compose.onNodeWithTag("revokedViewport").getUnclippedBoundsInRoot()
         val safeBottom = viewport.bottom - compose.runOnIdle { bottomInset }
-        assertEquals(safeBottom.value, action.getUnclippedBoundsInRoot().bottom.value, 0.5f)
+        assertEquals(
+            (safeBottom - 16.dp).value,
+            action.getUnclippedBoundsInRoot().bottom.value,
+            0.5f
+        )
         action.performClick()
         compose.runOnIdle { assertTrue(requestedRegistration) }
     }

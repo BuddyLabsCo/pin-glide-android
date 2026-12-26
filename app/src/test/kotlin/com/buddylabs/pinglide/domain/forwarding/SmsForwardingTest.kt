@@ -3,6 +3,8 @@ package com.buddylabs.pinglide.domain.forwarding
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.identity.RenewalFailure
+import com.buddylabs.pinglide.domain.identity.RenewalServiceException
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import java.time.Clock
 import java.time.Instant
@@ -10,6 +12,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -19,6 +22,119 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsForwardingTest {
+    @Test
+    fun receivedSmsDoesNotInheritConcurrentLoginLoss() =
+        assertConcurrentLoginLoss(DeliveryResult.Received)
+
+    @Test
+    fun offlineSmsDoesNotInheritConcurrentLoginLoss() =
+        assertConcurrentLoginLoss(DeliveryResult.Offline)
+
+    private fun assertConcurrentLoginLoss(result: DeliveryResult) = runTest {
+        val fixture = Fixture(this)
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val alerts = mutableListOf<String>()
+        val forwarding = SmsForwarding(
+            fixture.store,
+            fixture.renewal,
+            DeliveryService { _, messageId, items, canSubmit ->
+                assertTrue(canSubmit())
+                if (started.complete(Unit)) {
+                    finish.await()
+                    DeliveryAttempt.Results(
+                        messageId,
+                        items.mapIndexed { index, item ->
+                            IndexedDeliveryResult(index.toLong(), item.receiverId, result)
+                        }
+                    )
+                } else {
+                    DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
+                }
+            },
+            ::encryptMessage,
+            { true }
+        )
+        val session = checkNotNull(forwarding.intakeSession())
+        suspend fun receive(body: String) =
+            forwarding.forward(body, null, session) { alerts += body }
+        val first = async { receive("first") }
+        started.await()
+        receive("rejected")
+        finish.complete(Unit)
+        first.await()
+        receive("later")
+        assertEquals(listOf("rejected", "later"), alerts)
+    }
+
+    @Test
+    fun rejectedUploadAndEachLaterEligibleSmsRequestSignInOnce() = runTest {
+        val fixture = Fixture(this)
+        var alerts = 0
+        var uploads = 0
+        val forwarding = SmsForwarding(
+            fixture.store,
+            fixture.renewal,
+            DeliveryService { _, _, _, _ ->
+                uploads++
+                DeliveryAttempt.AccessRejected(DeliveryAccessFailure.LoginRequired)
+            },
+            ::encryptMessage,
+            { true }
+        )
+        val session = checkNotNull(forwarding.intakeSession())
+        suspend fun receive() = forwarding.forward("Synthetic SMS", null, session) { alerts++ }
+        receive()
+        assertEquals(1, alerts)
+        receive()
+        assertEquals(2, alerts)
+        assertEquals(1, uploads)
+        val targets = fixture.store.items
+        fixture.store.items = listOf(
+            targets.first().copy(enabled = false),
+            targets.last().copy(key = null)
+        )
+        receive()
+        fixture.store.items = emptyList()
+        receive()
+        fixture.store.items = targets
+        fixture.renewal.logout(fixture.store).await()
+        receive()
+        assertEquals(2, alerts)
+    }
+
+    @Test
+    fun expiredRefreshRequestsSignInAndTemporaryNetworkLossStaysSilent() = runTest {
+        val now = Instant.parse("2026-12-01T00:00:00Z")
+        suspend fun alertCount(age: Long, failure: RenewalFailure) = supervisorScope {
+            val store = MessageStore(messageIdentity(now.minusSeconds(age)))
+            val renewal = CredentialRenewal(
+                store,
+                { _, _ -> throw RenewalServiceException(failure) },
+                this,
+                Clock.fixed(now, ZoneOffset.UTC)
+            )
+            val forwarding = SmsForwarding(
+                store,
+                renewal,
+                DeliveryService { _, _, _, _ ->
+                    check(age == 0L)
+                    DeliveryAttempt.AccessRejected(DeliveryAccessFailure.Expired)
+                },
+                ::encryptMessage,
+                { true }
+            )
+            var alerts = 0
+            forwarding.forward("Synthetic SMS", null, renewal.sessionGeneration) { alerts++ }
+            alerts
+        }
+        assertEquals(1, alertCount(90_000L, RenewalFailure.Uncertain))
+        assertEquals(0, alertCount(4_000L, RenewalFailure.Uncertain))
+        assertEquals(1, alertCount(4_000L, RenewalFailure.CredentialExpired))
+        assertEquals(1, alertCount(0L, RenewalFailure.CredentialExpired))
+        assertEquals(0, alertCount(0L, RenewalFailure.Uncertain))
+    }
+
     @Test
     fun overlappingBroadcastsHaveIndependentMessagesAndSelectOnlyUsableEnabledTargets() =
         assertOverlappingBroadcasts("Synthetic first message", "Synthetic second message")
