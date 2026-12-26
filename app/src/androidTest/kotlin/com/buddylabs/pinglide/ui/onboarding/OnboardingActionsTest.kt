@@ -113,7 +113,7 @@ class OnboardingActionsTest {
 
         compose.onNodeWithText(text(R.string.setup_account_title)).assertExists()
         compose.onNodeWithText(text(R.string.setup_account_description)).assertExists()
-        compose.onNodeWithContentDescription(textStep(3)).assertExists()
+        compose.onNodeWithContentDescription(textStep(4)).assertExists()
         captureSettledUiEvidence("setup-login-entry.png", compose.onRoot())
         compose.runOnIdle { assertEquals(0, loginRequests) }
         compose.onNodeWithText(text(R.string.setup_account_sign_in))
@@ -229,7 +229,6 @@ class OnboardingActionsTest {
                             settingsOpened++
                             true
                         },
-                        onBatterySettings = { error("Battery settings not requested") },
                         loginState = LoginState.Entry,
                         onLogin = { error("Login not requested") },
                         logoutState = LogoutState.Ready,
@@ -261,10 +260,14 @@ class OnboardingActionsTest {
         compose.onNodeWithText("Receive SMS").assertIsDisplayed()
         deniedFeedback.assertDoesNotExist()
         next.performScrollTo().performClick()
-        compose.onNodeWithText("More reliable background processing").assertIsDisplayed()
+        compose.onNodeWithText("Background optimization").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Step 3 of 4").assertIsDisplayed()
+        compose.onNodeWithText("Open Pin Glide app settings").performScrollTo().performClick()
+        next.performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(2, permissionChecks)
             assertEquals(true, progress.state.smsCompleted)
+            assertEquals(2, settingsOpened)
         }
     }
 

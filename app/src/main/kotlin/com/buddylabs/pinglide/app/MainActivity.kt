@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
                                         installation.appearance = it
                                         appearance = it
                                     },
-                                    onBatterySettings = permissions::openBatterySettings,
+                                    onApplicationSettings = permissions::openApplicationSettings,
                                     installedVersion = DeviceInfo(this).installedVersion(),
                                     account = app.accountSession,
                                     senders = app.accountSenders,
@@ -181,7 +181,6 @@ class MainActivity : ComponentActivity() {
                                 smsGranted = smsGranted,
                                 onCheckSms = ::checkSmsPermission,
                                 onApplicationSettings = { permissions.openApplicationSettings() },
-                                onBatterySettings = permissions::openBatterySettings,
                                 loginState = loginState,
                                 onLogin = login::signIn,
                                 logoutState = logoutState,

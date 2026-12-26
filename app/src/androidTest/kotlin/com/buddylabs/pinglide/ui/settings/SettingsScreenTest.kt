@@ -1,8 +1,6 @@
 package com.buddylabs.pinglide.ui.settings
 
-import android.app.Activity
-import android.app.Instrumentation.ActivityResult
-import android.content.IntentFilter
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -29,9 +27,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,6 +49,7 @@ import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 import com.buddylabs.pinglide.ui.components.PinGlideTheme
 import com.buddylabs.pinglide.ui.components.captureSettledUiEvidence
+import com.buddylabs.pinglide.ui.components.runUiTestShell
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -68,7 +65,6 @@ class SettingsScreenTest {
         val context = compose.activity
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName!!
         val destinations = mutableListOf<SettingsDestination>()
-        var batteryOpens = 0
         compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
         compose.setContent {
             val systemConfiguration = LocalConfiguration.current
@@ -84,10 +80,6 @@ class SettingsScreenTest {
                         SettingsScreen(
                             language = AppLanguage.System,
                             installedVersion = DeviceInfo(context).installedVersion(),
-                            onBatterySettings = {
-                                batteryOpens++
-                                false
-                            },
                             onNavigate = { destinations.add(it) },
                             onBack = {}
                         )
@@ -106,9 +98,8 @@ class SettingsScreenTest {
         listOf("语言", "外观", "设备访问管理", "隐私与数据").forEach { label ->
             compose.onNodeWithText(label).performScrollTo().performClick()
         }
-        compose.onNodeWithText("电池优化").performScrollTo().performClick()
-        compose.onNodeWithText("无法打开系统设置。请从设备设置中找到鹊信后重试。")
-            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("后台优化").performScrollTo().performClick()
+        compose.onNodeWithText("短信权限").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(
                 listOf(
@@ -116,11 +107,12 @@ class SettingsScreenTest {
                     SettingsDestination.Language,
                     SettingsDestination.Appearance,
                     SettingsDestination.DeviceAccess,
-                    SettingsDestination.Privacy
+                    SettingsDestination.Privacy,
+                    SettingsDestination.BackgroundOptimization,
+                    SettingsDestination.SmsPermission
                 ),
                 destinations
             )
-            assertEquals(1, batteryOpens)
         }
     }
 
@@ -131,7 +123,7 @@ class SettingsScreenTest {
         val iconTint = ContextCompat.getColor(context, R.color.on_surface_variant)
         assertTrue("Chevron contrast", ColorUtils.calculateContrast(iconTint, container) >= 3.0)
         val surface = ContextCompat.getColor(context, R.color.surface)
-        val groups = listOf("账户" to 76, "显示" to 121, "后台运行" to 60, "安全" to 60, "关于" to 121)
+        val groups = listOf("账户" to 76, "显示" to 121, "后台运行" to 121, "安全" to 60, "关于" to 121)
         groups.forEach { (title, height) ->
             compose.onNode(
                 hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
@@ -274,7 +266,6 @@ class SettingsScreenTest {
                             SettingsScreen(
                                 language = AppLanguage.English,
                                 installedVersion = "7.19.42-review",
-                                onBatterySettings = { true },
                                 onNavigate = { destination = it },
                                 onBack = { back = true }
                             )
@@ -295,39 +286,13 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun settingsDialogRestoresLanguageFocusAndDispatchesSystemBatterySettingsIntent() {
-        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
-        val activity = compose.activity
-        val app = activity.application as PinGlideApplication
+    fun settingsDialogRestoresLanguageFocus() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val monitor = instrumentation.addMonitor(
-            IntentFilter(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-            ActivityResult(Activity.RESULT_OK, null),
-            true
-        )
         try {
             instrumentation.setInTouchMode(true)
-            compose.setContent {
-                LocalizedContent(AppLanguage.SimplifiedChinese) {
-                    PinGlideTheme {
-                        SettingsNavigation(
-                            language = AppLanguage.System,
-                            onLanguage = {},
-                            onBatterySettings = SetupPermissions(activity)::openBatterySettings,
-                            installedVersion = DeviceInfo(activity).installedVersion(),
-                            account = app.accountSession,
-                            senders = app.accountSenders,
-                            revocation = app.senderRevocation,
-                            onLogout = {},
-                            onDismiss = {}
-                        )
-                    }
-                }
+            renderSettings(AppLanguage.SimplifiedChinese) {
+                error("Unexpected app settings launch")
             }
-            captureSettledUiEvidence(
-                "settings.png",
-                compose.onNode(isRoot() and hasAnyDescendant(hasText("设置")))
-            )
             val languageRow = compose.onNodeWithText("语言").assertIsDisplayed()
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
             languageRow.performSemanticsAction(SemanticsActions.RequestFocus)
@@ -336,11 +301,121 @@ class SettingsScreenTest {
             compose.onNodeWithText("应用语言").assertIsDisplayed()
             compose.onNodeWithContentDescription("返回").performClick()
             compose.onNodeWithText("语言").assertIsFocused()
-            compose.onNodeWithText("电池优化").performScrollTo().performClick()
-            compose.runOnIdle { assertEquals(1, monitor.hits) }
         } finally {
-            instrumentation.removeMonitor(monitor)
             instrumentation.setInTouchMode(true)
+        }
+    }
+
+    @Test
+    fun permissionGuidesInEnglishOpenAppDetailsAndHandleBack() = verifyGuides(AppLanguage.English)
+
+    @Test
+    fun permissionGuidesInChineseOpenAppDetailsAndHandleBack() =
+        verifyGuides(AppLanguage.SimplifiedChinese)
+
+    private fun verifyGuides(language: AppLanguage) {
+        val chinese = language == AppLanguage.SimplifiedChinese
+        val locale = if (chinese) "zh" else "en"
+        val background = if (chinese) "后台优化" else "Background optimization"
+        val sms = if (chinese) "短信权限" else "SMS permission"
+        val group = if (chinese) "后台运行" else "Background operation"
+        val back = if (chinese) "返回" else "Back"
+        val next = if (chinese) "下一步" else "Next"
+        val setup = if (chinese) "完成准备" else "Complete setup"
+        val launches = mutableListOf<Intent>()
+        renderSettings(language) { launches.add(it) }
+
+        val groupTitle = compose.onNodeWithText(group).assertIsDisplayed()
+        val backgroundRow = compose.onNodeWithText(background).assertIsDisplayed()
+        val smsRow = compose.onNodeWithText(sms).assertIsDisplayed()
+        captureSettledUiEvidence("after-settings-$locale.png", groupTitle)
+        backgroundRow.performClick()
+        compose.onNodeWithText(background).assertIsDisplayed()
+        compose.onNodeWithText(next).assertDoesNotExist()
+        compose.onNodeWithText(setup).assertDoesNotExist()
+        val illustrations = if (chinese) {
+            listOf("省电策略 · 无限制", "后台自启动 · 鹊信 · 开启", "最近使用中的鹊信应用卡片，旁边显示锁定按钮")
+        } else {
+            listOf(
+                "Battery saver · Unrestricted",
+                "Background autostart · Pin Glide · On",
+                "The Pin Glide card in Recents with the Lock button beside it"
+            )
+        }
+        illustrations.forEach { compose.onNodeWithContentDescription(it).assertIsDisplayed() }
+        captureSettledUiEvidence(
+            "after-settings-background-$locale.png",
+            compose.onNodeWithText(background)
+        )
+        openAppDetails(if (chinese) "打开鹊信应用设置" else "Open Pin Glide app settings", launches)
+        compose.onNodeWithText(background).assertIsDisplayed()
+        compose.onNodeWithContentDescription(back).performClick()
+        groupTitle.assertIsDisplayed()
+        backgroundRow.performClick()
+        runUiTestShell("input keyevent KEYCODE_BACK")
+        groupTitle.assertIsDisplayed()
+
+        smsRow.performClick()
+        val smsTitle = compose.onNodeWithText(if (chinese) "接收短信" else "Receive SMS")
+        smsTitle.assertIsDisplayed()
+        compose.onNodeWithText(if (chinese) "通知类短信" else "Notification SMS", substring = true)
+            .assertIsDisplayed()
+        compose.onNodeWithText(next).assertDoesNotExist()
+        compose.onNodeWithText(setup).assertDoesNotExist()
+        captureSettledUiEvidence("after-settings-sms-$locale.png", smsTitle)
+        openAppDetails(if (chinese) "前往鹊信权限页面" else "Open Pin Glide permissions", launches)
+        smsTitle.assertIsDisplayed()
+        runUiTestShell("input keyevent KEYCODE_BACK")
+        groupTitle.assertIsDisplayed()
+        smsRow.performClick()
+        compose.onNodeWithContentDescription(back).performClick()
+        groupTitle.assertIsDisplayed()
+    }
+
+    private fun openAppDetails(action: String, launches: List<Intent>) {
+        val started = launches.size
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        compose.onNodeWithText(action).performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            automation.rootInActiveWindow?.packageName ==
+                "com.android.settings"
+        }
+        assertEquals(started + 1, launches.size)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launches.last().action)
+        assertEquals(
+            "package:${instrumentation.targetContext.packageName}",
+            launches.last().dataString
+        )
+        runUiTestShell("input keyevent KEYCODE_BACK")
+    }
+
+    private fun renderSettings(language: AppLanguage, record: (Intent) -> Unit) {
+        compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
+        val activity = compose.activity
+        val app = activity.application as PinGlideApplication
+        val permissions = SetupPermissions(activity)
+        compose.setContent {
+            LocalizedContent(language) {
+                PinGlideTheme {
+                    SettingsNavigation(
+                        language = AppLanguage.System,
+                        onLanguage = {},
+                        onApplicationSettings = {
+                            permissions.openApplicationSettings {
+                                record(it)
+                                activity.startActivity(it)
+                            }
+                        },
+                        installedVersion = DeviceInfo(activity).installedVersion(),
+                        account = app.accountSession,
+                        senders = app.accountSenders,
+                        revocation = app.senderRevocation,
+                        onLogout = {},
+                        onDismiss = {}
+                    )
+                }
+            }
         }
     }
 }

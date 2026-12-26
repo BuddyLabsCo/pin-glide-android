@@ -17,7 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-class BatterySetupScreenTest {
+class BackgroundOptimizationScreenTest {
     @get:Rule
     val compose = createComposeRule()
 
@@ -27,7 +27,7 @@ class BatterySetupScreenTest {
         var nextRequests = 0
         compose.setContent {
             PinGlideTheme {
-                BatterySetupScreen(
+                BackgroundOptimizationScreen(
                     onSettings = {
                         settingsAttempts++
                         settingsAttempts == 2
@@ -39,7 +39,7 @@ class BatterySetupScreenTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settings = compose.onNodeWithText(
-            context.getString(R.string.setup_open_battery_settings)
+            context.getString(R.string.background_open_settings)
         )
         val feedback = compose.onNodeWithText(
             context.getString(R.string.setup_settings_unavailable)

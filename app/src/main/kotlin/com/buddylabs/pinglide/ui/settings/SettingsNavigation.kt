@@ -48,11 +48,15 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.FullScreenDialog
 import com.buddylabs.pinglide.ui.components.PrivacyContent
 import com.buddylabs.pinglide.ui.components.ScreenLayout
+import com.buddylabs.pinglide.ui.onboarding.BackgroundOptimizationScreen
+import com.buddylabs.pinglide.ui.onboarding.SmsPermissionScreen
 
 internal enum class SettingsDestination {
     Root,
     Language,
     Appearance,
+    BackgroundOptimization,
+    SmsPermission,
     Privacy,
     Account,
     DeviceAccess
@@ -62,7 +66,7 @@ internal enum class SettingsDestination {
 fun SettingsNavigation(
     language: AppLanguage,
     onLanguage: (AppLanguage) -> Unit,
-    onBatterySettings: () -> Boolean,
+    onApplicationSettings: () -> Boolean,
     installedVersion: String,
     account: AccountSession,
     senders: AccountSenders,
@@ -108,7 +112,7 @@ fun SettingsNavigation(
                 destination,
                 language,
                 installedVersion,
-                onBatterySettings,
+                onApplicationSettings,
                 back,
                 onNavigate = { destination = it },
                 onLanguage = {
@@ -134,7 +138,7 @@ private fun SettingsDestinationContent(
     destination: SettingsDestination,
     language: AppLanguage,
     installedVersion: String,
-    onBatterySettings: () -> Boolean,
+    onApplicationSettings: () -> Boolean,
     onBack: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
     onLanguage: (AppLanguage) -> Unit,
@@ -158,12 +162,21 @@ private fun SettingsDestinationContent(
             SettingsScreen(
                 language,
                 installedVersion,
-                onBatterySettings,
                 onNavigate,
                 onBack,
                 accountState,
                 appearance
             )
+
+        SettingsDestination.BackgroundOptimization -> BackgroundOptimizationScreen(
+            onSettings = onApplicationSettings,
+            onBack = onBack
+        )
+
+        SettingsDestination.SmsPermission -> SmsPermissionScreen(
+            onSettings = onApplicationSettings,
+            onBack = onBack
+        )
 
         SettingsDestination.Privacy -> SettingsPage(
             stringResource(R.string.settings_title),

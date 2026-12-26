@@ -65,10 +65,11 @@ import com.buddylabs.pinglide.ui.components.RingedEmblem
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
-fun SmsPermissionScreen(
-    smsGranted: Boolean,
+internal fun SmsPermissionScreen(
     onSettings: () -> Boolean,
-    onCheckAgain: () -> Boolean
+    smsGranted: Boolean = false,
+    onCheckAgain: (() -> Boolean)? = null,
+    onBack: (() -> Unit)? = null
 ) {
     var permissionStillDenied by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(smsGranted) {
@@ -80,16 +81,17 @@ fun SmsPermissionScreen(
         letterSpacing = 0.sp
     )
     CompactSetupStepScreen(
-        step = 1,
+        step = 2,
         title = R.string.setup_sms_title,
         description = R.string.setup_sms_description,
         compactDescription = true,
         descriptionStyle = descriptionStyle,
         descriptionWidth = 252.dp,
-        topInset = 24.dp,
+        topInset = if (onBack == null) 24.dp else 8.dp,
         headerHeight = 48.dp,
         bodyTopPadding = 6.dp,
         bodyBottomPadding = 10.dp,
+        onBack = onBack,
         emblem = {
             RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
@@ -120,8 +122,8 @@ fun SmsPermissionScreen(
                 permissionStillDenied = false
                 onSettings()
             },
-            onNext = {
-                permissionStillDenied = !onCheckAgain()
+            onNext = onCheckAgain?.let { check ->
+                { permissionStillDenied = !check() }
             },
             feedback = {
                 if (permissionStillDenied && !smsGranted) {
@@ -158,6 +160,7 @@ internal fun CompactSetupStepScreen(
     headerHeight: Dp = 64.dp,
     bodyTopPadding: Dp = 12.dp,
     bodyBottomPadding: Dp = 62.dp,
+    onBack: (() -> Unit)? = null,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
 ) {
@@ -165,7 +168,7 @@ internal fun CompactSetupStepScreen(
     SetupStepFrame(
         pane = pane,
         modifier = Modifier.windowInsetsPadding(WindowInsets(top = topInset, bottom = 22.dp)),
-        header = { CompactSetupStepHeader(step, headerHeight) },
+        header = { SetupGuideHeader(step, headerHeight, onBack) },
         body = {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(
@@ -281,9 +284,10 @@ internal fun SetupStepScreen(
 }
 
 @Composable
-private fun SetupStepFrame(
+internal fun SetupStepFrame(
     pane: String,
     modifier: Modifier = Modifier,
+    centerBody: Boolean = true,
     header: @Composable () -> Unit,
     body: @Composable () -> Unit,
     actions: @Composable () -> Unit
@@ -295,11 +299,25 @@ private fun SetupStepFrame(
                     .heightIn(min = maxHeight).semantics { paneTitle = pane }
             ) {
                 header()
-                Spacer(Modifier.weight(1f))
+                if (centerBody) Spacer(Modifier.weight(1f))
                 body()
                 Spacer(Modifier.weight(1f))
                 actions()
             }
+        }
+    }
+}
+
+@Composable
+internal fun SetupGuideHeader(step: Int, height: Dp, onBack: (() -> Unit)?) {
+    if (onBack == null) {
+        CompactSetupStepHeader(step, height)
+    } else {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            Icon(
+                painterResource(R.drawable.ic_back_chevron),
+                contentDescription = stringResource(R.string.setup_back)
+            )
         }
     }
 }

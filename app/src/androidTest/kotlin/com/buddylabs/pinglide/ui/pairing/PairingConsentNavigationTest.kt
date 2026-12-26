@@ -389,7 +389,6 @@ class PairingConsentNavigationTest {
                                     smsGranted = true,
                                     onCheckSms = { true },
                                     onApplicationSettings = { false },
-                                    onBatterySettings = { false },
                                     loginState = login.value,
                                     onLogin = { login.value = LoginState.Loading },
                                     logoutState = LogoutState.Ready,
