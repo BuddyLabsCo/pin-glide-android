@@ -2,6 +2,7 @@ package com.buddylabs.pinglide.platform.sms
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ComponentName
@@ -10,13 +11,16 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.Telephony
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.app.TestPinGlideApplication
+import com.buddylabs.pinglide.data.storage.InstallationPreferences
 import com.buddylabs.pinglide.domain.forwarding.DeliveryAttempt
 import com.buddylabs.pinglide.domain.forwarding.DeliveryItem
 import com.buddylabs.pinglide.domain.forwarding.DeliveryService
@@ -27,7 +31,11 @@ import com.buddylabs.pinglide.domain.forwarding.messageIdentity
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
 import com.buddylabs.pinglide.domain.identity.RefreshState
+import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
+import com.buddylabs.pinglide.ui.components.captureUiEvidence
+import com.buddylabs.pinglide.ui.components.runUiTestShell
+import com.buddylabs.pinglide.ui.components.uiEvidenceEnabled
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -190,6 +198,75 @@ class SmsForwardingLifecycleTest {
         awaitForegroundRemoval()
         assertEquals(listOf(4L, 2L, 2L), store.items.map { it.encryptions })
         assertTrue(uploads.tryReceive().isFailure)
+    }
+
+    @Test
+    fun expiredSessionUpdatesOnePrivateAlertAfterTheForegroundServiceStops() = runBlocking {
+        val identity = checkNotNull(store.read().identity)
+        assertTrue(
+            runCatching {
+                renewal.rejectAccess(identity, RefreshState.LoginRequired)
+            }.exceptionOrNull() is AuthorizationException
+        )
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            instrumentation.uiAutomation.grantRuntimePermission(
+                context.packageName,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+        val preferences = InstallationPreferences(app)
+        val originalLanguage = preferences.language
+        var posted = 0L
+        try {
+            for (language in listOf(AppLanguage.English, AppLanguage.SimplifiedChinese)) {
+                preferences.language = language
+                val strings = app.notificationContext()
+                start(capture("Synthetic private SMS"))
+                awaitForegroundRemoval()
+                withTimeout(10_000) {
+                    while (manager.activeNotifications.none {
+                            it.id == SmsLoginAlert.ID && it.postTime > posted
+                        }
+                    ) {
+                        delay(25)
+                    }
+                }
+                val entry = manager.activeNotifications.single { it.id == SmsLoginAlert.ID }
+                posted = entry.postTime
+                val alert = entry.notification
+                assertEquals(
+                    NotificationManager.IMPORTANCE_HIGH,
+                    manager.getNotificationChannel(alert.channelId).importance
+                )
+                assertEquals(
+                    strings.getString(R.string.sms_login_title),
+                    alert.extras.getString(Notification.EXTRA_TITLE)
+                )
+                assertEquals(
+                    strings.getString(R.string.sms_login_message),
+                    alert.extras.getString(Notification.EXTRA_TEXT)
+                )
+                assertTrue(alert.contentIntent != null)
+                assertEquals(0, alert.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+            }
+            assertTrue(uploads.tryReceive().isFailure)
+            if (uiEvidenceEnabled()) captureLoginAlert()
+        } finally {
+            preferences.language = originalLanguage
+            SmsLoginAlert.clear(context)
+        }
+    }
+
+    private fun captureLoginAlert() {
+        val automation = instrumentation.uiAutomation
+        runUiTestShell("cmd statusbar expand-notifications")
+        try {
+            automation.waitForIdle(1_000, 5_000)
+            captureUiEvidence("285-login-alert.png")
+        } finally {
+            runUiTestShell("cmd statusbar collapse")
+        }
     }
 
     @Test

@@ -241,13 +241,14 @@ private fun HomeContent(
     LaunchedEffect(Unit) { headingFocus.requestFocus() }
     val showListProgress = readiness == HomeReadiness.Unknown && state.refreshing &&
         !state.listed && !state.listRefreshFailed && state.targets.isEmpty()
-    ScreenLayout {
+    val allowActions = state.canShowPairingActions(readiness)
+    val showAdd = allowActions && state.targets.size in 1..4
+    val recover = onRecover.takeIf { allowActions }
+    ScreenLayout(hasBottomActions = showAdd || recover != null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = maxHeight
             val compact = viewportHeight < 320.dp
             val addTop = if (compact) 8.dp else HomeAddTop
-            val showAdd = state.listed && state.targets.size in 1..4 &&
-                !state.hasCachedListFailure && canAdd(readiness)
             Column(Modifier.fillMaxSize()) {
                 HomeHeader(headingFocus, onSettings, compact)
                 HomeRefreshContainer(
@@ -304,7 +305,14 @@ private fun HomeContent(
                     state,
                     onDismissRestoration
                 )
-                RecoverReceiverAction(state, readiness, onRecover, Modifier.align(Alignment.End))
+                if (recover != null) {
+                    TextButton(
+                        onClick = recover,
+                        modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.pairing_recover_receiver))
+                    }
+                }
                 if (showAdd) {
                     AddDeviceAction(
                         onAdd,
@@ -315,20 +323,6 @@ private fun HomeContent(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RecoverReceiverAction(
-    state: HomeState,
-    readiness: HomeReadiness,
-    onRecover: (() -> Unit)?,
-    modifier: Modifier
-) {
-    if (onRecover != null && state.listed && canAdd(readiness) && !state.hasCachedListFailure) {
-        TextButton(onClick = onRecover, modifier = modifier.heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.pairing_recover_receiver))
         }
     }
 }
@@ -486,6 +480,9 @@ private fun EmptyRegion(readiness: HomeReadiness, onAdd: () -> Unit) {
         }
     }
 }
+
+private fun HomeState.canShowPairingActions(readiness: HomeReadiness) =
+    listed && canAdd(readiness) && !hasCachedListFailure
 
 private fun canAdd(readiness: HomeReadiness): Boolean =
     readiness != HomeReadiness.Revoked && readiness != HomeReadiness.LoginRequired &&

@@ -2,4 +2,11 @@
 <resources>
     <string name="sms_forwarding_channel">SMS forwarding</string>
     <string name="sms_forwarding_active">Encrypting and forwarding new SMS</string>
+    <string name="sms_alert_channel">Sign-in alerts</string>
+    <string name="sms_alert_title">Get sign-in alerts</string>
+    <string name="sms_alert_description">SMS forwarding pauses when your session expires. Turn on notifications so Pin Glide can remind you to sign in if it can’t forward a new message.</string>
+    <string name="sms_alert_allow">Turn on notifications</string>
+    <string name="sms_alert_later">Not now</string>
+    <string name="sms_login_title">SMS forwarding paused</string>
+    <string name="sms_login_message">Your session expired. Sign in to Pin Glide again to resume SMS forwarding.</string>
 </resources>

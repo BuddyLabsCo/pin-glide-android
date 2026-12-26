@@ -32,7 +32,7 @@ fun RegistrationRevokedScreen(onNewRegistration: () -> Unit) {
     val title = stringResource(R.string.home_revoked_title)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .semantics {

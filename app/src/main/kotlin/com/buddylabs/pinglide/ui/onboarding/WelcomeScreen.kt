@@ -51,7 +51,7 @@ fun WelcomeScreen(
     onRetryLogout: () -> Unit
 ) {
     val title = stringResource(R.string.app_name)
-    ScreenLayout {
+    ScreenLayout(hasBottomActions = true) {
         Column(
             modifier = Modifier.weight(1f).windowInsetsPadding(WindowInsets(top = 32.dp))
                 .verticalScroll(rememberScrollState())

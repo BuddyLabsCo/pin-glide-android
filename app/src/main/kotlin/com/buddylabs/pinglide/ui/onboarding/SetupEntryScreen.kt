@@ -298,7 +298,7 @@ internal fun SetupStepFrame(
     body: @Composable () -> Unit,
     actions: @Composable () -> Unit
 ) {
-    ScreenLayout(horizontalPadding = 0.dp) {
+    ScreenLayout(horizontalPadding = 0.dp, hasBottomActions = true) {
         BoxWithConstraints(Modifier.weight(1f).then(modifier)) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())

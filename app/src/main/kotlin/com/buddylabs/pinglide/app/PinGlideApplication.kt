@@ -13,6 +13,7 @@ import com.buddylabs.pinglide.data.service.ServiceLogin
 import com.buddylabs.pinglide.data.service.ServiceSenderRevocation
 import com.buddylabs.pinglide.data.service.identityCalls
 import com.buddylabs.pinglide.data.service.serviceHttpClient
+import com.buddylabs.pinglide.data.storage.InstallationPreferences
 import com.buddylabs.pinglide.data.storage.ProtectedIdentityStore
 import com.buddylabs.pinglide.data.storage.SetupPreferences
 import com.buddylabs.pinglide.domain.forwarding.PairingTestMessage
@@ -35,6 +36,7 @@ import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import com.buddylabs.pinglide.platform.crypto.encryptTestMessage
 import com.buddylabs.pinglide.platform.oidc.OidcAuthorization
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
+import com.buddylabs.pinglide.platform.sms.SmsLoginAlert
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +63,10 @@ open class PinGlideApplication : Application() {
                 identityClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
             ),
             processScope,
-            onSessionResumed = { accountSession.refreshSession() }
+            onSessionResumed = {
+                SmsLoginAlert.clear(this)
+                accountSession.refreshSession()
+            }
         )
     }
 
@@ -96,6 +101,10 @@ open class PinGlideApplication : Application() {
 
     internal open fun stopSmsForeground(service: Service, flags: Int) =
         service.stopForeground(flags)
+
+    internal fun notificationContext() = createConfigurationContext(
+        resources.configuration.localized(InstallationPreferences(this).language)
+    )
 
     val pairingTestMessage by lazy {
         PairingTestMessage(

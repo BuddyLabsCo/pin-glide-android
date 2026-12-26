@@ -51,11 +51,13 @@ internal fun PairingResultScreen(
     model: PairingEntryViewModel,
     onLeave: () -> Unit
 ) {
-    BackHandler(onBack = model::close)
     if (state.page == PairingEntryPage.Success) {
-        PairingSuccessScreen(model.testMessage, model::close)
+        val finish = if (state.host == PairingHost.Onboarding) onLeave else model::close
+        BackHandler(onBack = finish)
+        PairingSuccessScreen(model.testMessage, finish)
         return
     }
+    BackHandler(onBack = model::close)
     val unconfirmed = state.problem == PairingEntryProblem.Unconfirmed
     val title = stringResource(
         when {

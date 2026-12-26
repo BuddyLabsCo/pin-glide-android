@@ -95,7 +95,13 @@ class SmsForwardingService : Service() {
                                 it > 0
                             },
                             session
-                        )
+                        ) {
+                            SmsLoginAlert.show(
+                                application as PinGlideApplication,
+                                forwarding,
+                                session
+                            )
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

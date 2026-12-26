@@ -122,7 +122,7 @@ class SenderRevocationConfirmationTest {
         val cancelActionBounds = compose.onNodeWithText("取消").getUnclippedBoundsInRoot()
         val root = compose.onNode(isRoot() and hasAnyDescendant(hasText("验证后撤销设备")))
         val viewport = root.getUnclippedBoundsInRoot()
-        assertDp("Cancel bottom inset", viewport.bottom - cancelActionBounds.bottom, 24.dp)
+        assertDp("Cancel bottom inset", viewport.bottom - cancelActionBounds.bottom, 40.dp)
         assertDp("Verify to Cancel gap", cancelActionBounds.top - verifyBounds.bottom, 8.dp)
         val avatarNode = compose.onNodeWithTag("account-avatar", useUnmergedTree = true)
             .assertIsDisplayed()
