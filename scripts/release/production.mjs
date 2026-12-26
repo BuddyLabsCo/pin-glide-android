@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { preflight } from "../distribution/preflight.mjs";
 import { verifyApk } from "../distribution/verify-apk.mjs";
 import { github } from "./github.mjs";
-import { authorizedCommit, releaseIdentity, readVersionAt } from "./production-policy.mjs";
+import { authorizeReleasePush, releaseIdentity, readVersionAt } from "./production-policy.mjs";
 import {
   inspectPublication, publishCandidate, readCandidate, recordCandidate, recoverPublication, reserveCandidate,
 } from "./production-publication.mjs";
@@ -15,8 +15,16 @@ const changelogPath = "CHANGELOG.md";
 
 export async function runProduction(command, { env, event, git, gradle, changelog, api, directory, download, verify,
   sourceApk, output }) {
-  const commit = authorizedCommit(event, env.GITHUB_EVENT_NAME, env.GITHUB_REPOSITORY, env.GITHUB_SHA,
-    git("rev-parse", "HEAD"));
+  assert.ok(env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main" && !event.deleted,
+    "Unauthorized production release event");
+  const commit = git("rev-parse", "HEAD");
+  assert.match(commit, /^[0-9a-f]{40}$/);
+  assert.ok(commit === env.GITHUB_SHA && commit === event.after, "Push, workflow and checkout SHA mismatch");
+  if (command === "authorize") {
+    if (!await authorizeReleasePush(api, env.GITHUB_REPOSITORY, commit)) return;
+  } else {
+    assert.equal(commit, env.AUTHORIZED_COMMIT, "Unauthorized checkout");
+  }
   const identity = releaseIdentity(commit, gradle, changelog);
   const readPublished = sha => readVersionAt(git, sha, commit);
   if (command === "authorize") {
@@ -25,13 +33,12 @@ export async function runProduction(command, { env, event, git, gradle, changelo
     output({ commit });
     return;
   }
-  assert.equal(commit, env.AUTHORIZED_COMMIT, "Unauthorized checkout");
   const expected = {
     signerSha256: (env.PINGLIDE_SIGNING_CERT_SHA256 ?? "").replaceAll(":", "").toLowerCase(),
   };
   assert.match(expected.signerSha256, /^[0-9a-f]{64}$/, "Missing approved production signer");
   const verifyCandidate = apk => verify("release", apk, expected.signerSha256);
-  const inspect = () => inspectPublication(api, identity, gradle, changelog, readPublished, expected.signerSha256);
+  const inspect = options => inspectPublication(api, identity, gradle, changelog, readPublished, expected.signerSha256, options);
   if (command === "candidate") {
     await reserveCandidate(api, identity, env.GITHUB_RUN_ID, await inspect());
     mkdirSync(directory, { recursive: true });

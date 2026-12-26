@@ -58,11 +58,10 @@ test("retry never rebuilds if a candidate could already have been created", () =
   ], false, false), /recovery/i);
 });
 
-function releaseStore() {
+function releaseStore(interruptUpload = true) {
   const releases = [];
   const tags = [];
   const assets = [];
-  let interrupted = false;
   let nextId = 1;
   let reservation;
   return {
@@ -70,8 +69,7 @@ function releaseStore() {
     async list(path) {
       if (path === "/releases") return releases;
       if (path === "/tags") return tags;
-      assert.equal(path, "/releases/1/assets");
-      return assets;
+      assert.fail(`Unexpected list: ${path}`);
     },
     async request(method, path, body) {
       if (method === "POST" && path === "/git/tags") {
@@ -81,9 +79,14 @@ function releaseStore() {
         assert.equal(body.sha, reservation.sha);
         tags.push({ name: body.ref.slice("refs/tags/".length), commit: { sha: reservation.object } });
       } else if (method === "POST" && path === "/releases") {
+        assert.equal(releases.length, 0);
         releases.push({ id: 1, ...body });
+        return releases[0];
+      } else if (method === "GET" && path === "/releases/1") {
+        return { ...releases[0], assets };
       } else if (method === "PATCH" && path === "/releases/1") {
         Object.assign(releases[0], body);
+        return { ...releases[0], assets };
       } else if (method === "DELETE" && path.startsWith("/releases/assets/")) {
         const index = assets.findIndex(asset => path.endsWith(`/${asset.id}`));
         assert.equal(assets[index].state, "starter", "Never delete a completed upload");
@@ -93,8 +96,8 @@ function releaseStore() {
     async upload(id, name, bytes) {
       assert.equal(id, 1);
       assert.ok(!assets.some(asset => asset.name === name), "Never replace an existing asset");
-      if (name.endsWith(".sha256") && !interrupted) {
-        interrupted = true;
+      if (name.endsWith(".sha256") && interruptUpload) {
+        interruptUpload = false;
         assets.push({ id: nextId++, name, state: "starter", size: 0 });
         throw new Error("Interrupted upload");
       }
@@ -106,29 +109,65 @@ function releaseStore() {
   };
 }
 
-test("partial publication resumes with exact bytes and never overwrites conflicting assets", async t => {
+async function publicationFixture(t, interruptUpload) {
   const directory = mkdtempSync(join(tmpdir(), "publication-test-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, identity.filename), "verified bytes");
-  const api = releaseStore();
-  const inspect = () => inspectPublication(api, identity, gradle, changelog, () => assert.fail());
+  const api = releaseStore(interruptUpload);
+  const inspect = options => inspectPublication(api, identity, gradle, changelog, () => assert.fail(),
+    expected.signerSha256, options);
   assert.equal((await inspect()).baseline, null);
   await reserveCandidate(api, identity, "12", await inspect());
   const candidate = recordCandidate(directory, identity, expected, verifyFixture);
-  await assert.rejects(publishCandidate(api, identity, directory, candidate, inspect), /Interrupted upload/);
+  return { api, publish: () => publishCandidate(api, identity, directory, candidate, inspect) };
+}
+
+test("publication uses the created ID and PATCH response while the release list lags", async t => {
+  const { api, publish } = await publicationFixture(t, false);
+  const { list, request } = api;
+  api.list = path => {
+    if (path !== "/releases") return list(path);
+    return api.releases.filter(release => !release.draft).map(release => ({ ...release, draft: true }));
+  };
+  api.request = (method, path, body) => {
+    if (method === "GET") assert.equal(api.releases[0].draft, true, "Confirm publication from PATCH");
+    return request(method, path, body);
+  };
+  await publish();
+  assert.equal(api.releases[0].draft, false);
+  assert.deepEqual(api.assets.map(asset => asset.name), candidateFiles(identity));
+});
+
+test("a conflicting listed ID blocks upload and an incomplete PATCH response fails verification", async t => {
+  const { api, publish } = await publicationFixture(t, false);
+  const { list, request } = api;
+  api.list = path => path === "/releases" ? api.releases.map(release => ({ ...release, id: 2 })) : list(path);
+  await assert.rejects(publish, /Conflicting Release ID/);
+  assert.equal(api.assets.length, 0);
+  api.list = list;
+  api.request = async (method, path, body) => {
+    const result = await request(method, path, body);
+    return method === "PATCH" ? { ...result, assets: result.assets.slice(1) } : result;
+  };
+  await assert.rejects(publish, /missing assets/);
+});
+
+test("partial publication resumes with exact bytes and never overwrites conflicting assets", async t => {
+  const { api, publish } = await publicationFixture(t, true);
+  await assert.rejects(publish, /Interrupted upload/);
   assert.equal(api.releases[0].draft, true);
   assert.equal(api.assets[0].name, identity.filename);
   const original = { ...api.assets[0] };
   api.assets[0].digest = "sha256:" + "0".repeat(64);
-  await assert.rejects(publishCandidate(api, identity, directory, candidate, inspect), /digest/);
+  await assert.rejects(publish, /digest/);
   Object.assign(api.assets[0], original);
-  await publishCandidate(api, identity, directory, candidate, inspect);
+  await publish();
   assert.equal(api.releases[0].draft, false);
   assert.equal(api.tags[0].commit.sha, identity.commit);
   assert.deepEqual(api.assets[0], original);
   assert.deepEqual(api.assets.map(asset => asset.name), candidateFiles(identity));
   const published = structuredClone(api.assets);
-  await publishCandidate(api, identity, directory, candidate, inspect);
+  await publish();
   assert.deepEqual(api.assets, published);
   assert.equal(api.releases.length, 1);
 });

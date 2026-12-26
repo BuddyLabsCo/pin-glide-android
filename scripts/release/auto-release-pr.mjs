@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { github } from "./github.mjs";
-import { readVersionAt, releaseIdentity, requireAuthorizedMerge } from "./production-policy.mjs";
+import { isReleasePull, readVersionAt, releaseIdentity, requireAuthorizedMerge } from "./production-policy.mjs";
 import { publicationSnapshot, publishedHistory, checkPublishedHistory, checkUnreservedPublication } from "./production-publication.mjs";
 import { checkVersion, compareVersions, proposeRelease } from "./version-policy.mjs";
 
@@ -16,8 +16,7 @@ const sha = /^[0-9a-f]{40}$/;
 async function releasePulls(api, repository) {
   const owner = encodeURIComponent(repository.split("/")[0]);
   const pulls = (await api.list(`/pulls?state=all&base=main&head=${owner}:auto-release`))
-    .filter(pr => pr.head?.ref === "auto-release" && pr.head.repo?.full_name === repository &&
-      pr.base?.ref === "main" && pr.base.repo?.full_name === repository);
+    .filter(pr => isReleasePull(pr, repository));
   const open = pulls.filter(pr => pr.state === "open");
   assert.ok(open.length <= 1, "Expected at most one open release PR");
   const merged = [];

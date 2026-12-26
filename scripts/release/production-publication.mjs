@@ -159,21 +159,28 @@ export function checkUnreservedPublication({ releases, tags }) {
     "Unpublished conflicting stable tag");
 }
 
-export async function inspectPublication(api, identity, gradle, changelog, readVersionAt, approvedSigner) {
+export async function inspectPublication(api, identity, gradle, changelog, readVersionAt, approvedSigner,
+  { releaseId, publicationResponse } = {}) {
   const { releases, tags } = await publicationSnapshot(api);
   const tag = tags.find(tag => tag.name === identity.tag);
   if (tag) assert.equal(tag.commit.sha, identity.commit, "Conflicting release tag");
   const matching = releases.filter(release => release.tag_name === identity.tag || release.name === identity.tag);
   assert.ok(matching.length <= 1, "Duplicate release version");
-  const release = matching[0];
-  const historicalReleases = releases.filter(item => item !== release);
+  const listed = matching[0];
+  const historicalReleases = releases.filter(item => item !== listed);
   const historicalTags = tags.filter(item => item !== tag);
   const { published, signers, baseline } = publishedHistory(historicalReleases, historicalTags, readVersionAt);
   checkUnreservedPublication({ releases: historicalReleases, tags: historicalTags });
   checkPublishedHistory(changelog, published);
   checkVersion(gradle, changelog, baseline);
+  let release;
   let recorded;
-  if (release) {
+  if (listed || releaseId !== undefined) {
+    // The releases list can lag a draft creation or publication.
+    const id = releaseId ?? listed.id;
+    assert.ok(Number.isSafeInteger(id) && id > 0 && (!listed || listed.id === id), "Conflicting Release ID");
+    release = publicationResponse ?? await api.request("GET", `/releases/${id}`);
+    assert.equal(release.id, id, "Conflicting Release ID");
     assert.ok(tag && release.name === identity.tag && release.tag_name === identity.tag &&
       release.prerelease === false && typeof release.draft === "boolean", "Conflicting Release identity");
     recorded = recordedCandidate(release, identity);
@@ -194,9 +201,10 @@ export async function publishCandidate(api, identity, directory, candidate, insp
     "Candidate checksum changed before publishing");
   assert.deepEqual(JSON.parse(files[2].bytes.toString("utf8")), candidate, "Candidate metadata changed before publishing");
 
-  async function inspectAssets(state) {
+  function inspectAssets(state) {
     assert.deepEqual(state.recorded, candidate, "Release conflicts with retained candidate");
-    const assets = await api.list(`/releases/${state.release.id}/assets`);
+    const { assets } = state.release;
+    assert.ok(Array.isArray(assets), "Missing Release assets");
     const seen = new Set();
     for (const asset of assets) {
       const file = files.find(item => item.filename === asset.name);
@@ -212,26 +220,28 @@ export async function publishCandidate(api, identity, directory, candidate, insp
   }
 
   let state = await inspect();
-  if (state.release) await inspectAssets(state);
   assert.ok(state.tag, "Missing durable production candidate reservation");
   if (!state.release) {
-    await api.request("POST", "/releases", {
+    const created = await api.request("POST", "/releases", {
       tag_name: identity.tag, target_commitish: identity.commit, name: identity.tag,
       body: releaseBody(identity, candidate), draft: true, prerelease: false,
     });
+    assert.ok(Number.isSafeInteger(created.id) && created.id > 0, "Missing draft Release ID");
+    state = await inspect({ releaseId: created.id });
   }
-  state = await inspect();
-  const { assets } = await inspectAssets(state);
+  const releaseId = state.release.id;
+  const { assets } = inspectAssets(state);
   if (!state.release.draft) return;
   for (const file of files) {
     const asset = assets.find(item => item.name === file.filename);
     if (asset?.state === "uploaded") continue;
     if (asset) await api.request("DELETE", `/releases/assets/${asset.id}`);
-    await api.upload(state.release.id, file.filename, file.bytes);
+    await api.upload(releaseId, file.filename, file.bytes);
   }
-  state = await inspect();
-  assert.ok((await inspectAssets(state)).complete, "Not all Release assets were verified");
-  if (state.release.draft) await api.request("PATCH", `/releases/${state.release.id}`, { draft: false });
-  state = await inspect();
-  assert.ok(!state.release.draft && (await inspectAssets(state)).complete, "Release publication incomplete");
+  state = await inspect({ releaseId });
+  assert.ok(inspectAssets(state).complete, "Not all Release assets were verified");
+  if (!state.release.draft) return;
+  const publicationResponse = await api.request("PATCH", `/releases/${releaseId}`, { draft: false });
+  assert.equal(publicationResponse?.draft, false, "Release publication incomplete");
+  inspectAssets(await inspect({ releaseId, publicationResponse }));
 }

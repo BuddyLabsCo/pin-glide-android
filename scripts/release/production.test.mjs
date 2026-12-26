@@ -13,10 +13,10 @@ const repository = "BuddyLabsCo/pin-glide-android";
 const commit = "a".repeat(40);
 const signer = "b".repeat(64);
 const repo = { full_name: repository };
-const event = { action: "closed", pull_request: {
-  merged: true, merged_by: { type: "User" }, merge_commit_sha: commit,
+const pull = {
+  number: 227, merged_at: "2026-12-26T16:27:04Z", merge_commit_sha: commit,
   head: { ref: "auto-release", repo }, base: { ref: "main", repo },
-} };
+};
 const gradle = 'android {\n  defaultConfig {\n    versionCode = 1\n    versionName = "0.1.0"\n  }\n}\n';
 const changelog = "# Changelog\n\n## 0.1.0 (versionCode 1)\n\n- Initial release.\n";
 const tagSha = "c".repeat(40);
@@ -39,7 +39,7 @@ function fixture(t) {
   const api = {
     async list(path) {
       if (path === "/releases") return releases;
-      if (path === "/releases/1/assets") return assets;
+      if (path === `/commits/${commit}/pulls`) return [pull];
       if (path === "/tags") return tags;
       const artifactRun = /^\/actions\/runs\/(\d+)\/artifacts$/.exec(path)?.[1];
       if (artifactRun) return artifacts.get(artifactRun) ?? [];
@@ -48,6 +48,8 @@ function fixture(t) {
       assert.fail(`Unexpected list: ${path}`);
     },
     async request(method, path, body) {
+      if (method === "GET" && path === "/pulls/227") return { ...pull, merged: true, merged_by: { type: "User" } };
+      if (method === "GET" && path === "/releases/1") return { ...releases[0], assets };
       if (method === "POST" && path === "/git/tags") {
         annotation = { ...body, sha: tagSha, object: { sha: body.object, type: body.type } };
         return annotation;
@@ -63,11 +65,11 @@ function fixture(t) {
       if (method === "POST" && path === "/releases") {
         assert.equal(releases.length, 0);
         releases.push({ id: 1, ...body });
-        return;
+        return releases[0];
       }
       if (method === "PATCH" && path === "/releases/1") {
         Object.assign(releases[0], body);
-        return;
+        return { ...releases[0], assets };
       }
       assert.fail(`Unexpected request: ${method} ${path}`);
     },
@@ -80,12 +82,12 @@ function fixture(t) {
   };
   const context = {
     env: {
-      GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: repository, GITHUB_SHA: commit,
+      GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: repository, GITHUB_SHA: commit,
       GITHUB_REF_TYPE: "branch", AUTHORIZED_COMMIT: commit, GITHUB_RUN_ID: "10", GITHUB_RUN_ATTEMPT: "1",
       PUBLIC_VARIABLES: "{}", SIGNING_FALLBACK: "false",
       PINGLIDE_SIGNING_CERT_SHA256: signer,
     },
-    event, git: (...args) => {
+    event: { after: commit }, git: (...args) => {
       assert.deepEqual(args, ["rev-parse", "HEAD"]);
       return commit;
     },
@@ -104,6 +106,20 @@ function fixture(t) {
   };
   return { root, context, tags, artifacts, jobs, outputs, releases, assets };
 }
+
+test("ordinary pushes skip production and mismatched events cannot authorize or package", async t => {
+  const { context, outputs } = fixture(t);
+  context.api.list = () => [];
+  await runProduction("authorize", context);
+  assert.deepEqual(outputs, []);
+  for (const env of [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/other" },
+    { GITHUB_SHA: "b".repeat(40) }]) {
+    await assert.rejects(runProduction("authorize", { ...context, env: { ...context.env, ...env } }), /Unauthorized|SHA/);
+  }
+  await assert.rejects(runProduction("authorize", { ...context, event: { after: "b".repeat(40) } }), /SHA/);
+  context.env.AUTHORIZED_COMMIT = "b".repeat(40);
+  await assert.rejects(runProduction("prepare", context), /Unauthorized checkout/);
+});
 
 test("production command routing reserves a version before candidate verification and recovers across runs", async t => {
   const { root, context, tags, artifacts, outputs, releases, assets } = fixture(t);
@@ -186,7 +202,7 @@ test("prepare rejects a changed production signer before selecting a build for t
       ...context.env, GITHUB_SHA: nextCommit, AUTHORIZED_COMMIT: nextCommit, GITHUB_RUN_ID: "20",
       PINGLIDE_SIGNING_CERT_SHA256: "e".repeat(64),
     },
-    event: { ...event, pull_request: { ...event.pull_request, merge_commit_sha: nextCommit } },
+    event: { after: nextCommit },
     git: (...args) => {
       if (args[0] === "rev-parse") return nextCommit;
       if (args[0] === "merge-base") {

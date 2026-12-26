@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import { checkVersion, readChangelog } from "./version-policy.mjs";
 
+export function isReleasePull(pr, repository) {
+  return pr.head?.ref === "auto-release" && pr.head.repo?.full_name === repository &&
+    pr.base?.ref === "main" && pr.base.repo?.full_name === repository;
+}
+
 export function requireAuthorizedMerge(pr, repository) {
   assert.ok(pr?.merged === true && pr.merged_by?.type === "User" && !pr.auto_merge && repository &&
-    pr.head?.ref === "auto-release" && pr.head.repo?.full_name === repository &&
-    pr.base?.ref === "main" && pr.base.repo?.full_name === repository,
+    isReleasePull(pr, repository),
   "Unauthorized production release merge");
   assert.match(pr.merge_commit_sha, /^[0-9a-f]{40}$/, "Invalid release merge SHA");
   return pr.merge_commit_sha;
 }
 
-export function authorizedCommit(event, eventName, repository, workflowSha, checkout) {
-  assert.ok(eventName === "pull_request" && event.action === "closed", "Unauthorized production release event");
-  const commit = requireAuthorizedMerge(event.pull_request, repository);
-  assert.ok(commit === workflowSha && commit === checkout,
-    "Merge SHA mismatch: authorization, workflow and checkout must agree");
-  return commit;
+export async function authorizeReleasePush(api, repository, commit) {
+  const pulls = await api.list(`/commits/${commit}/pulls`);
+  const matches = pulls.filter(pr => pr.merged_at && pr.merge_commit_sha === commit && isReleasePull(pr, repository));
+  if (!matches.length) return false;
+  assert.equal(matches.length, 1, "Ambiguous release merge");
+  const detail = await api.request("GET", `/pulls/${matches[0].number}`);
+  assert.equal(requireAuthorizedMerge(detail, repository), commit, "Release merge SHA mismatch");
+  return true;
 }
 
 export function readVersionAt(git, commit, ancestorOf) {
