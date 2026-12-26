@@ -128,7 +128,7 @@ fun AccountLoginScreen(
 @Composable
 private fun AccountSignInScreen(onLogin: () -> Unit) {
     CompactSetupStepScreen(
-        step = 3,
+        step = 4,
         title = R.string.setup_account_title,
         description = R.string.setup_account_description,
         emblem = {
@@ -149,7 +149,7 @@ private fun AccountSignInScreen(onLogin: () -> Unit) {
 @Composable
 private fun AccountSignInFailureScreen(onRetry: () -> Unit) {
     CompactSetupStepScreen(
-        step = 3,
+        step = 4,
         title = R.string.setup_account_error_title,
         description = R.string.setup_account_error_description,
         emblem = {
@@ -171,7 +171,7 @@ private fun AccountSignInFailureScreen(onRetry: () -> Unit) {
 @Composable
 private fun LoginStorageErrorScreen(onRetryStorage: () -> Unit, onBack: () -> Unit) {
     SetupStepScreen(
-        step = 3,
+        step = 4,
         icon = R.drawable.ic_info,
         title = R.string.setup_identity_unavailable_title,
         description = R.string.setup_identity_unavailable_description,

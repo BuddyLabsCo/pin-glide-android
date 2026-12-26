@@ -102,7 +102,7 @@ internal class AccountScreenFixture(
                     SettingsNavigation(
                         language = language,
                         onLanguage = {},
-                        onBatterySettings = { false },
+                        onApplicationSettings = { false },
                         installedVersion = "0.1.0",
                         account = account,
                         senders = app.accountSenders,

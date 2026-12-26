@@ -109,7 +109,7 @@ class SettingsPrivacyScreenTest {
                     SettingsNavigation(
                         language = language,
                         onLanguage = {},
-                        onBatterySettings = { false },
+                        onApplicationSettings = { false },
                         installedVersion = "1.0",
                         account = app.accountSession,
                         senders = app.accountSenders,

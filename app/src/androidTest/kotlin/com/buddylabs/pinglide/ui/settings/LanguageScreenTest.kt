@@ -79,7 +79,7 @@ class LanguageScreenTest {
                         SettingsNavigation(
                             language = language,
                             onLanguage = { language = it },
-                            onBatterySettings = { false },
+                            onApplicationSettings = { false },
                             installedVersion = "0.1.0",
                             account = app.accountSession,
                             senders = app.accountSenders,

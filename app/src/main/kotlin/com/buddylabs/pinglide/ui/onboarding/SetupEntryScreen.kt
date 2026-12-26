@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,13 +63,15 @@ import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
 import com.buddylabs.pinglide.ui.components.BrandIcon
 import com.buddylabs.pinglide.ui.components.RingedEmblem
+import com.buddylabs.pinglide.ui.components.ScreenHorizontalPadding
 import com.buddylabs.pinglide.ui.components.ScreenLayout
 
 @Composable
-fun SmsPermissionScreen(
-    smsGranted: Boolean,
+internal fun SmsPermissionScreen(
     onSettings: () -> Boolean,
-    onCheckAgain: () -> Boolean
+    smsGranted: Boolean = false,
+    onCheckAgain: (() -> Boolean)? = null,
+    onBack: (() -> Unit)? = null
 ) {
     var permissionStillDenied by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(smsGranted) {
@@ -80,16 +83,18 @@ fun SmsPermissionScreen(
         letterSpacing = 0.sp
     )
     CompactSetupStepScreen(
-        step = 1,
+        step = 2,
         title = R.string.setup_sms_title,
         description = R.string.setup_sms_description,
         compactDescription = true,
         descriptionStyle = descriptionStyle,
         descriptionWidth = 252.dp,
-        topInset = 24.dp,
+        topInset = if (onBack == null) 24.dp else 8.dp,
         headerHeight = 48.dp,
         bodyTopPadding = 6.dp,
         bodyBottomPadding = 10.dp,
+        onBack = onBack,
+        actionDivider = true,
         emblem = {
             RingedEmblem(RoundedCornerShape(32.dp), size = 148.dp) {
                 Icon(
@@ -120,8 +125,8 @@ fun SmsPermissionScreen(
                 permissionStillDenied = false
                 onSettings()
             },
-            onNext = {
-                permissionStillDenied = !onCheckAgain()
+            onNext = onCheckAgain?.let { check ->
+                { permissionStillDenied = !check() }
             },
             feedback = {
                 if (permissionStillDenied && !smsGranted) {
@@ -138,7 +143,7 @@ fun SmsPermissionScreen(
 
 @Composable
 internal fun CompactSetupStepScreen(
-    step: Int,
+    step: Int?,
     @StringRes title: Int,
     @StringRes description: Int,
     emblem: @Composable () -> Unit,
@@ -158,6 +163,8 @@ internal fun CompactSetupStepScreen(
     headerHeight: Dp = 64.dp,
     bodyTopPadding: Dp = 12.dp,
     bodyBottomPadding: Dp = 62.dp,
+    onBack: (() -> Unit)? = null,
+    actionDivider: Boolean = false,
     notice: @Composable () -> Unit = {},
     action: @Composable () -> Unit
 ) {
@@ -165,7 +172,8 @@ internal fun CompactSetupStepScreen(
     SetupStepFrame(
         pane = pane,
         modifier = Modifier.windowInsetsPadding(WindowInsets(top = topInset, bottom = 22.dp)),
-        header = { CompactSetupStepHeader(step, headerHeight) },
+        actionDivider = actionDivider,
+        header = { SetupGuideHeader(step, headerHeight, onBack) },
         body = {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(
@@ -281,26 +289,49 @@ internal fun SetupStepScreen(
 }
 
 @Composable
-private fun SetupStepFrame(
+internal fun SetupStepFrame(
     pane: String,
     modifier: Modifier = Modifier,
+    centerBody: Boolean = true,
+    actionDivider: Boolean = false,
     header: @Composable () -> Unit,
     body: @Composable () -> Unit,
     actions: @Composable () -> Unit
 ) {
-    ScreenLayout {
+    ScreenLayout(horizontalPadding = 0.dp) {
         BoxWithConstraints(Modifier.weight(1f).then(modifier)) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                     .heightIn(min = maxHeight).semantics { paneTitle = pane }
             ) {
-                header()
+                val inset = Modifier.padding(horizontal = ScreenHorizontalPadding)
+                Box(inset) { header() }
+                if (centerBody) Spacer(Modifier.weight(1f))
+                Box(inset) { body() }
                 Spacer(Modifier.weight(1f))
-                body()
-                Spacer(Modifier.weight(1f))
-                actions()
+                if (actionDivider) {
+                    HorizontalDivider(
+                        Modifier.padding(bottom = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
+                Box(inset) { actions() }
             }
         }
+    }
+}
+
+@Composable
+internal fun SetupGuideHeader(step: Int?, height: Dp, onBack: (() -> Unit)?) {
+    if (onBack != null) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            Icon(
+                painterResource(R.drawable.ic_back_chevron),
+                contentDescription = stringResource(R.string.setup_back)
+            )
+        }
+    } else if (step != null) {
+        CompactSetupStepHeader(step, height)
     }
 }
 

@@ -33,10 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,14 +51,12 @@ import com.buddylabs.pinglide.ui.components.AccountAvatar
 internal fun SettingsScreen(
     language: AppLanguage,
     installedVersion: String,
-    onBatterySettings: () -> Boolean,
     onNavigate: (SettingsDestination) -> Unit,
     onBack: () -> Unit,
     account: AccountState = AccountState(established = true),
     appearance: AppAppearance = AppAppearance.System
 ) {
     var focused by rememberSaveable { mutableStateOf(0) }
-    var batteryError by rememberSaveable { mutableStateOf(false) }
     val controlFocus = remember { FocusRequester() }
     val focus: (Int) -> Modifier = { label ->
         Modifier.then(if (focused == label) Modifier.focusRequester(controlFocus) else Modifier)
@@ -102,21 +98,24 @@ internal fun SettingsScreen(
         }
         SettingsGroup(stringResource(R.string.settings_background)) {
             SettingsRow(
-                stringResource(R.string.settings_battery),
+                stringResource(R.string.background_optimization),
                 R.drawable.ic_battery,
-                description = stringResource(R.string.settings_battery_subtitle),
-                modifier = focus(R.string.settings_battery)
+                description = stringResource(R.string.settings_background_optimization_subtitle),
+                modifier = focus(R.string.background_optimization)
             ) {
-                focused = R.string.settings_battery
-                batteryError = !onBatterySettings()
+                focused = R.string.background_optimization
+                onNavigate(SettingsDestination.BackgroundOptimization)
             }
-        }
-        if (batteryError) {
-            Text(
-                stringResource(R.string.setup_settings_unavailable),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsRow(
+                stringResource(R.string.settings_sms_permission),
+                R.drawable.ic_message_filled,
+                description = stringResource(R.string.settings_sms_permission_subtitle),
+                modifier = focus(R.string.settings_sms_permission)
+            ) {
+                focused = R.string.settings_sms_permission
+                onNavigate(SettingsDestination.SmsPermission)
+            }
         }
         SettingsGroup(stringResource(R.string.settings_security)) {
             SettingsRow(

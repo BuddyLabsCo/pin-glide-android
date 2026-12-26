@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -48,21 +49,28 @@ import com.buddylabs.pinglide.domain.settings.AppLanguage
 import com.buddylabs.pinglide.ui.components.FullScreenDialog
 import com.buddylabs.pinglide.ui.components.PrivacyContent
 import com.buddylabs.pinglide.ui.components.ScreenLayout
+import com.buddylabs.pinglide.ui.onboarding.BackgroundOptimizationScreen
+import com.buddylabs.pinglide.ui.onboarding.SmsPermissionScreen
 
 internal enum class SettingsDestination {
     Root,
     Language,
     Appearance,
+    BackgroundOptimization,
+    SmsPermission,
     Privacy,
     Account,
-    DeviceAccess
+    DeviceAccess;
+
+    val isPermissionGuide: Boolean
+        get() = this == BackgroundOptimization || this == SmsPermission
 }
 
 @Composable
-fun SettingsNavigation(
+internal fun SettingsNavigation(
     language: AppLanguage,
     onLanguage: (AppLanguage) -> Unit,
-    onBatterySettings: () -> Boolean,
+    onApplicationSettings: () -> Boolean,
     installedVersion: String,
     account: AccountSession,
     senders: AccountSenders,
@@ -70,9 +78,20 @@ fun SettingsNavigation(
     onLogout: () -> Unit,
     onDismiss: () -> Unit,
     appearance: AppAppearance = AppAppearance.System,
-    onAppearance: (AppAppearance) -> Unit = {}
+    onAppearance: (AppAppearance) -> Unit = {},
+    initialDestination: SettingsDestination = SettingsDestination.Root,
+    onDestinationChanged: (SettingsDestination) -> Unit = {}
 ) {
-    var destination by rememberSaveable { mutableStateOf(SettingsDestination.Root) }
+    var destination by rememberSaveable(
+        stateSaver = Saver(
+            save = { it.takeUnless(SettingsDestination::isPermissionGuide)?.name },
+            restore = SettingsDestination::valueOf
+        )
+    ) { mutableStateOf(initialDestination) }
+    val navigate: (SettingsDestination) -> Unit = {
+        destination = it
+        onDestinationChanged(it)
+    }
     val operation = revocation.state.collectAsState().value
     val activity = LocalActivity.current
     DisposableEffect(revocation, senders, activity) {
@@ -98,7 +117,7 @@ fun SettingsNavigation(
             onDismiss()
         } else {
             if (destination == SettingsDestination.Account) account.close()
-            destination = SettingsDestination.Root
+            navigate(SettingsDestination.Root)
         }
     }
     BackHandler(onBack = back)
@@ -108,16 +127,16 @@ fun SettingsNavigation(
                 destination,
                 language,
                 installedVersion,
-                onBatterySettings,
+                onApplicationSettings,
                 back,
-                onNavigate = { destination = it },
+                onNavigate = navigate,
                 onLanguage = {
-                    destination = SettingsDestination.Root
+                    navigate(SettingsDestination.Root)
                     onLanguage(it)
                 },
                 appearance = appearance,
                 onAppearance = {
-                    destination = SettingsDestination.Root
+                    navigate(SettingsDestination.Root)
                     onAppearance(it)
                 },
                 account = account,
@@ -134,7 +153,7 @@ private fun SettingsDestinationContent(
     destination: SettingsDestination,
     language: AppLanguage,
     installedVersion: String,
-    onBatterySettings: () -> Boolean,
+    onApplicationSettings: () -> Boolean,
     onBack: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
     onLanguage: (AppLanguage) -> Unit,
@@ -158,12 +177,21 @@ private fun SettingsDestinationContent(
             SettingsScreen(
                 language,
                 installedVersion,
-                onBatterySettings,
                 onNavigate,
                 onBack,
                 accountState,
                 appearance
             )
+
+        SettingsDestination.BackgroundOptimization -> BackgroundOptimizationScreen(
+            onSettings = onApplicationSettings,
+            onBack = onBack
+        )
+
+        SettingsDestination.SmsPermission -> SmsPermissionScreen(
+            onSettings = onApplicationSettings,
+            onBack = onBack
+        )
 
         SettingsDestination.Privacy -> SettingsPage(
             stringResource(R.string.settings_title),

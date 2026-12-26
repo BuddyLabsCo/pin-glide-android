@@ -15,7 +15,7 @@ import com.buddylabs.pinglide.domain.settings.SetupState
 import com.buddylabs.pinglide.ui.components.FullScreenDialog
 import com.buddylabs.pinglide.ui.components.PrivacyScreen
 import com.buddylabs.pinglide.ui.onboarding.AccountLoginScreen
-import com.buddylabs.pinglide.ui.onboarding.BatterySetupScreen
+import com.buddylabs.pinglide.ui.onboarding.BackgroundOptimizationScreen
 import com.buddylabs.pinglide.ui.onboarding.SmsPermissionScreen
 import com.buddylabs.pinglide.ui.onboarding.WelcomeScreen
 
@@ -40,7 +40,6 @@ fun SetupNavigation(
     smsGranted: Boolean,
     onCheckSms: () -> Boolean,
     onApplicationSettings: () -> Boolean,
-    onBatterySettings: () -> Boolean,
     loginState: LoginState,
     onLogin: () -> Unit,
     logoutState: LogoutState,
@@ -111,8 +110,8 @@ fun SetupNavigation(
             }
         )
 
-        SetupDestination.Battery -> BatterySetupScreen(
-            onSettings = onBatterySettings,
+        SetupDestination.Battery -> BackgroundOptimizationScreen(
+            onSettings = onApplicationSettings,
             onNext = {
                 onCheckSms()
                 progress.acknowledgeBattery()

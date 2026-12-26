@@ -116,7 +116,6 @@ class OnboardingPrivacyScreenTest {
                         smsGranted = false,
                         onCheckSms = { error("Unexpected SMS check") },
                         onApplicationSettings = { error("Unexpected application settings") },
-                        onBatterySettings = { error("Unexpected battery settings") },
                         loginState = LoginState.Entry,
                         onLogin = { error("Unexpected login") },
                         logoutState = LogoutState.Ready,

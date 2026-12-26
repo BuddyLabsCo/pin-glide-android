@@ -37,10 +37,6 @@ class SetupPermissions(private val context: Context) {
         launch
     )
 
-    fun openBatterySettings(): Boolean =
-        open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
-            open(Intent(Settings.ACTION_SETTINGS))
-
     private fun open(intent: Intent, launch: (Intent) -> Unit = context::startActivity): Boolean =
         try {
             launch(intent)

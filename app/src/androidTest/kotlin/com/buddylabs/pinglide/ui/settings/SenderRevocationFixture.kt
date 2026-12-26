@@ -107,7 +107,7 @@ internal fun AndroidComposeTestRule<*, ComponentActivity>.renderRevocationInvent
         SettingsNavigation(
             language = language,
             onLanguage = {},
-            onBatterySettings = { false },
+            onApplicationSettings = { false },
             installedVersion = "0.1.0",
             account = app.accountSession,
             senders = inventory,
@@ -229,7 +229,6 @@ private fun AndroidComposeTestRule<*, ComponentActivity>.renderProductionHost(
                 smsGranted = true,
                 onCheckSms = { true },
                 onApplicationSettings = { false },
-                onBatterySettings = { false },
                 loginState = loginState,
                 onLogin = login::signIn,
                 logoutState = logoutState,

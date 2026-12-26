@@ -24,7 +24,7 @@ import com.buddylabs.pinglide.ui.components.RingedEmblem
 @Composable
 fun FirstDeviceScreen(onLeave: () -> Unit, onScan: () -> Unit, onRecover: (() -> Unit)? = null) {
     CompactSetupStepScreen(
-        step = 4,
+        step = null,
         title = R.string.setup_first_device_title,
         description = R.string.setup_first_device_description,
         emblem = {

@@ -153,8 +153,12 @@ class PairingConsentNavigationTest {
         val loading = if (chinese) "正在完成登录" else "Completing sign-in"
         val failure = compose.onNodeWithText(if (chinese) "登录失败" else "Sign-in failed")
         val suffix = if (chinese) "zh" else "en-large"
+        val finalStep = compose.onNodeWithContentDescription(
+            if (chinese) "第 4 步，共 4 步" else "Step 4 of 4"
+        )
         render(FirstDeviceSetup, language, fontScale, login)
         entry.performScrollTo().assertIsDisplayed()
+        finalStep.assertExists()
         signIn.performScrollTo().assertIsDisplayed()
         assertTrue(signIn.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
         captureSettledUiEvidence("login-entry-$suffix.png", compose.onRoot())
@@ -185,8 +189,10 @@ class PairingConsentNavigationTest {
         retry.performClick()
         compose.onNodeWithText(loading).performScrollTo().assertIsDisplayed()
         completeLogin(login, LoginState.FirstDevice)
-        compose.onNodeWithContentDescription(if (chinese) "第 4 步，共 4 步" else "Step 4 of 4")
-            .assertExists()
+        compose.onAllNodes(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            useUnmergedTree = true
+        ).assertCountEquals(0)
         compose.onNodeWithText(if (chinese) "扫描二维码" else "Scan QR code")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
         entry.assertDoesNotExist()
@@ -389,7 +395,6 @@ class PairingConsentNavigationTest {
                                     smsGranted = true,
                                     onCheckSms = { true },
                                     onApplicationSettings = { false },
-                                    onBatterySettings = { false },
                                     loginState = login.value,
                                     onLogin = { login.value = LoginState.Loading },
                                     logoutState = LogoutState.Ready,
