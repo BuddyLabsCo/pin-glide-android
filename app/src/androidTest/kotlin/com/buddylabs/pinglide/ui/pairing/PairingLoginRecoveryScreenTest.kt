@@ -139,14 +139,14 @@ class PairingLoginRecoveryScreenTest {
         failure && large -> Triple(
             "Recovery incomplete",
             "Scan again",
-            "Couldn’t restore access for this computer. Check your connection and " +
-                "generate a new QR code on the computer to try again."
+            "Couldn’t restore access for the target device. Check your connection and " +
+                "generate a new QR code on the receiver to try again."
         )
 
         failure -> Triple(
             "恢复未完成",
             "重新扫描",
-            "暂时无法恢复这台电脑的接收权限。请检查网络，并在电脑上重新生成二维码后再试。"
+            "暂时无法恢复目标设备的接收权限。请检查网络，并在接收端重新生成二维码后再试。"
         )
 
         large -> Triple(
