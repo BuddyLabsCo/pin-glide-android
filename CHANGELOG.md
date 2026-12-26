@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (versionCode 2)
+
+- Publish Android releases from main and verify GitHub drafts by ID (#287)
+
 ## 0.1.0 (versionCode 1)
 
 - feat: [issue-285] alert on SMS sign-in loss and clarify Receiver recovery (#286)
