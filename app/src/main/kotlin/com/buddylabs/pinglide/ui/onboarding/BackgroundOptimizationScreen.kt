@@ -9,14 +9,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -28,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,6 +39,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buddylabs.pinglide.R
@@ -116,19 +120,22 @@ private fun BackgroundInstruction(
         color = colors.surfaceContainer,
         border = BorderStroke(1.dp, colors.outlineVariant)
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val instructions: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Box(
-                        Modifier.size(18.dp).background(colors.surfaceContainerHighest, CircleShape)
+                        Modifier.defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                            .background(colors.surfaceContainerHighest, CircleShape)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                             .clearAndSetSemantics {},
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(step.toString(), fontSize = 10.sp, color = colors.primary)
+                        Text(
+                            step.toString(),
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            color = colors.primary
+                        )
                     }
                     Text(
                         stringResource(title),
@@ -146,8 +153,10 @@ private fun BackgroundInstruction(
                     color = colors.onSurfaceVariant
                 )
             }
+        }
+        val diagram: @Composable (Modifier) -> Unit = { modifier ->
             Surface(
-                modifier = Modifier.weight(0.92f).clearAndSetSemantics {
+                modifier = modifier.clearAndSetSemantics {
                     contentDescription = description
                     role = Role.Image
                 },
@@ -159,6 +168,22 @@ private fun BackgroundInstruction(
                     Modifier.heightIn(min = 100.dp).padding(7.dp),
                     contentAlignment = Alignment.Center
                 ) { illustration() }
+            }
+        }
+        val card = Modifier.fillMaxWidth().padding(8.dp)
+        if (LocalDensity.current.fontScale >= 1.5f) {
+            Column(card, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                instructions(Modifier.fillMaxWidth())
+                diagram(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                card,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                instructions(Modifier.weight(1f))
+                diagram(Modifier.weight(0.92f))
             }
         }
     }
@@ -173,13 +198,21 @@ internal fun SetupSettingsActions(
 ) {
     var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SettingsError(settingsUnavailable)
         feedback()
-        CompactSetupButton(
-            settingsLabel,
-            R.drawable.ic_settings_filled,
-            onClick = { settingsUnavailable = !onSettings() }
-        )
+        Button(
+            onClick = { settingsUnavailable = !onSettings() },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+        ) {
+            Text(
+                stringResource(settingsLabel),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.14.sp,
+                textAlign = TextAlign.Center
+            )
+        }
         if (onNext != null) {
             OutlinedButton(
                 onClick = {
@@ -199,7 +232,8 @@ internal fun SetupSettingsActions(
                 Text(
                     stringResource(R.string.setup_next),
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.14.sp
+                    letterSpacing = 0.14.sp,
+                    textAlign = TextAlign.Center
                 )
             }
         }

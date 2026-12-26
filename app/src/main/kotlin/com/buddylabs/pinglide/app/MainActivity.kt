@@ -7,11 +7,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
@@ -19,10 +22,12 @@ import androidx.lifecycle.ViewModelProvider
 import com.buddylabs.pinglide.data.storage.InstallationPreferences
 import com.buddylabs.pinglide.data.storage.SetupPreferences
 import com.buddylabs.pinglide.domain.identity.AccountSwitchState
+import com.buddylabs.pinglide.domain.identity.AuthorizationState
 import com.buddylabs.pinglide.domain.identity.LoginState
 import com.buddylabs.pinglide.domain.identity.LogoutState
 import com.buddylabs.pinglide.domain.settings.AppAppearance
 import com.buddylabs.pinglide.domain.settings.AppLanguage
+import com.buddylabs.pinglide.domain.settings.SetupProgress
 import com.buddylabs.pinglide.platform.DeviceInfo
 import com.buddylabs.pinglide.platform.permissions.SetupPermissions
 import com.buddylabs.pinglide.ui.components.AccountPresentationHost
@@ -32,7 +37,9 @@ import com.buddylabs.pinglide.ui.navigation.AcceptedNavigation
 import com.buddylabs.pinglide.ui.navigation.SetupNavigation
 import com.buddylabs.pinglide.ui.onboarding.LoginViewModel
 import com.buddylabs.pinglide.ui.pairing.PairingEntryViewModel
+import com.buddylabs.pinglide.ui.settings.SettingsDestination
 import com.buddylabs.pinglide.ui.settings.SettingsNavigation
+import java.io.Serializable
 
 class MainActivity : ComponentActivity() {
     private val installation by lazy { InstallationPreferences(applicationContext) }
@@ -120,6 +127,7 @@ class MainActivity : ComponentActivity() {
                     val app = application as PinGlideApplication
                     val logoutState by app.credentialRenewal.logoutState.collectAsState()
                     val accountSwitch by app.accountSession.switchState.collectAsState()
+                    var guide by rememberSettingsGuide(loginState, logoutState, progress, home)
                     LaunchedEffect(loginState, accountSwitch, logoutState) {
                         if (accountSwitch == AccountSwitchState.Complete &&
                             loginState == LoginState.Welcome && logoutState == LogoutState.Ready
@@ -167,12 +175,24 @@ class MainActivity : ComponentActivity() {
                                     senders = app.accountSenders,
                                     revocation = app.senderRevocation,
                                     onLogout = {
+                                        guide = null
                                         app.accountSession.logout()
                                         login.leaveAccount()
                                         home.leaveLogin()
                                         pairing.close()
                                     },
-                                    onDismiss = onDismiss
+                                    onDismiss = {
+                                        guide = null
+                                        onDismiss()
+                                    },
+                                    initialDestination = guide?.takeIf {
+                                        it.owner == home.state.value.owner
+                                    }?.destination ?: SettingsDestination.Root,
+                                    onDestinationChanged = { destination ->
+                                        guide = home.state.value.owner
+                                            ?.takeIf { destination.isPermissionGuide }
+                                            ?.let { SavedSettingsGuide(destination, it) }
+                                    }
                                 )
                             }
                         ) {
@@ -237,4 +257,39 @@ class MainActivity : ComponentActivity() {
             home.smsSettingsUnavailable()
         }
     }
+}
+
+private data class SavedSettingsGuide(
+    val destination: SettingsDestination,
+    val owner: Pair<String, String>
+) : Serializable
+
+@Composable
+private fun rememberSettingsGuide(
+    login: LoginState,
+    logout: LogoutState,
+    progress: SetupProgress,
+    home: HomeViewModel
+): MutableState<SavedSettingsGuide?> {
+    val guide = rememberSaveable { mutableStateOf<SavedSettingsGuide?>(null) }
+    val state by home.state.collectAsState()
+    val owner = state.owner
+    val authorization = state.authorization
+    LaunchedEffect(login, logout, owner, authorization) {
+        val saved = guide.value ?: return@LaunchedEffect
+        when {
+            logout != LogoutState.Ready ||
+                login !in setOf(LoginState.Restoring, LoginState.FirstDevice) ||
+                authorization in setOf(
+                    AuthorizationState.LoggedOut,
+                    AuthorizationState.RegistrationClosed,
+                    AuthorizationState.RegistrationRevoked
+                ) ||
+                (owner != null && owner != saved.owner) -> guide.value = null
+
+            login == LoginState.FirstDevice && progress.state.completed && owner == saved.owner ->
+                home.showSettings(true)
+        }
+    }
+    return guide
 }

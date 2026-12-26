@@ -347,8 +347,9 @@ class SettingsScreenTest {
             "after-settings-background-$locale.png",
             compose.onNodeWithText(background)
         )
-        openAppDetails(if (chinese) "打开鹊信应用设置" else "Open Pin Glide app settings", launches)
-        compose.onNodeWithText(background).assertIsDisplayed()
+        val backgroundAction = if (chinese) "打开鹊信应用设置" else "Open Pin Glide app settings"
+        openAppDetails(backgroundAction, launches)
+        compose.onNodeWithText(backgroundAction).assertIsDisplayed()
         compose.onNodeWithContentDescription(back).performClick()
         groupTitle.assertIsDisplayed()
         backgroundRow.performClick()
@@ -412,7 +413,7 @@ class SettingsScreenTest {
                         senders = app.accountSenders,
                         revocation = app.senderRevocation,
                         onLogout = {},
-                        onDismiss = {}
+                        onDismiss = { error("Back from a guide must return to Settings") }
                     )
                 }
             }

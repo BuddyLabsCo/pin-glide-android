@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="guide_illustration_highlight">#D9F3ED</color>
+    <color name="guide_illustration_outline">#7CBBAC</color>
+    <color name="guide_recents_card_outline">#91BFB6</color>
     <color name="surface">#F8FBF9</color>
     <color name="surface_container">#EEF6F2</color>
     <color name="surface_container_high">#E3EFEA</color>

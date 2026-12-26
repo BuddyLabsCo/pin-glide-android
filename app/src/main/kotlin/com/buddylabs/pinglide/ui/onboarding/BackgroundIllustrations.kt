@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,7 +47,10 @@ internal fun AutostartIllustration() {
     val colors = MaterialTheme.colorScheme
     MiniMenu(R.string.background_menu_autostart) {
         Row(
-            Modifier.fillMaxWidth().background(colors.primaryContainer)
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 1.dp).padding(bottom = 1.dp)
+                .background(colorResource(R.color.guide_illustration_highlight))
+                .border(1.dp, colorResource(R.color.guide_illustration_outline))
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -65,6 +70,7 @@ internal fun AutostartIllustration() {
 @Composable
 internal fun RecentsIllustration() {
     val colors = MaterialTheme.colorScheme
+    val cardWidth = 70.dp * LocalDensity.current.fontScale
     Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
         MiniLabel(R.string.background_menu_recents, emphasized = true)
         Row(
@@ -73,10 +79,10 @@ internal fun RecentsIllustration() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                modifier = Modifier.weight(1f, fill = false).widthIn(max = 70.dp),
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = cardWidth),
                 shape = RoundedCornerShape(6.dp),
                 color = colors.surface,
-                border = BorderStroke(1.dp, colors.outlineVariant),
+                border = BorderStroke(1.dp, colorResource(R.color.guide_recents_card_outline)),
                 shadowElevation = 2.dp
             ) {
                 Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -98,7 +104,16 @@ internal fun RecentsIllustration() {
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Box(
-                    Modifier.size(25.dp).background(colors.primaryContainer, CircleShape),
+                    Modifier.size(25.dp)
+                        .background(
+                            colorResource(R.color.guide_illustration_highlight),
+                            CircleShape
+                        )
+                        .border(
+                            1.dp,
+                            colorResource(R.color.guide_illustration_outline),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -142,10 +157,16 @@ private fun MiniMenu(@StringRes title: Int, options: @Composable () -> Unit) {
 @Composable
 private fun MiniBatteryOption(@StringRes label: Int, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val background = if (selected) colors.primaryContainer else colors.surface
     val indicator = if (selected) colors.primary else colors.outline
+    val highlight = if (selected) {
+        Modifier.padding(horizontal = 1.dp).padding(bottom = 1.dp)
+            .background(colorResource(R.color.guide_illustration_highlight))
+            .border(1.dp, colorResource(R.color.guide_illustration_outline))
+    } else {
+        Modifier
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 22.dp).background(background)
+        Modifier.fillMaxWidth().heightIn(min = 22.dp).then(highlight)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically

@@ -140,7 +140,7 @@ internal fun SmsPermissionScreen(
 
 @Composable
 internal fun CompactSetupStepScreen(
-    step: Int,
+    step: Int?,
     @StringRes title: Int,
     @StringRes description: Int,
     emblem: @Composable () -> Unit,
@@ -309,16 +309,16 @@ internal fun SetupStepFrame(
 }
 
 @Composable
-internal fun SetupGuideHeader(step: Int, height: Dp, onBack: (() -> Unit)?) {
-    if (onBack == null) {
-        CompactSetupStepHeader(step, height)
-    } else {
+internal fun SetupGuideHeader(step: Int?, height: Dp, onBack: (() -> Unit)?) {
+    if (onBack != null) {
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
             Icon(
                 painterResource(R.drawable.ic_back_chevron),
                 contentDescription = stringResource(R.string.setup_back)
             )
         }
+    } else if (step != null) {
+        CompactSetupStepHeader(step, height)
     }
 }
 

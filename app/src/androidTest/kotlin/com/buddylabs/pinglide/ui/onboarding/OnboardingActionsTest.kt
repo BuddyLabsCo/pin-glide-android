@@ -241,6 +241,7 @@ class OnboardingActionsTest {
                 }
             }
         }
+        compose.onNodeWithContentDescription("Step 2 of 4").assertIsDisplayed()
         compose.onNodeWithText("Open Pin Glide permissions").performScrollTo().performClick()
         val next = compose.onNodeWithText("Next")
         next.performScrollTo().performClick()
@@ -295,7 +296,7 @@ class OnboardingActionsTest {
     }
 
     @Test
-    fun firstDeviceAnnouncesStepFourAndOffersScanOrSetupLater() {
+    fun optionalFirstDeviceOffersScanOrSetupLaterWithoutNumbering() {
         val actions = mutableListOf<String>()
         compose.setContent {
             PinGlideTheme {
@@ -306,9 +307,7 @@ class OnboardingActionsTest {
             }
         }
 
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        compose.onNodeWithContentDescription(context.getString(R.string.setup_step, 4))
-            .assert(!hasClickAction())
+        compose.onNodeWithContentDescription(textStep(4)).assertDoesNotExist()
         val backLabel = text(R.string.setup_back)
         compose.onAllNodes(
             hasClickAction() and (hasText(backLabel) or hasContentDescription(backLabel))

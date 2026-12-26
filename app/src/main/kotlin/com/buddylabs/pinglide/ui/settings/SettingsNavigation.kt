@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -59,11 +60,14 @@ internal enum class SettingsDestination {
     SmsPermission,
     Privacy,
     Account,
-    DeviceAccess
+    DeviceAccess;
+
+    val isPermissionGuide: Boolean
+        get() = this == BackgroundOptimization || this == SmsPermission
 }
 
 @Composable
-fun SettingsNavigation(
+internal fun SettingsNavigation(
     language: AppLanguage,
     onLanguage: (AppLanguage) -> Unit,
     onApplicationSettings: () -> Boolean,
@@ -74,9 +78,20 @@ fun SettingsNavigation(
     onLogout: () -> Unit,
     onDismiss: () -> Unit,
     appearance: AppAppearance = AppAppearance.System,
-    onAppearance: (AppAppearance) -> Unit = {}
+    onAppearance: (AppAppearance) -> Unit = {},
+    initialDestination: SettingsDestination = SettingsDestination.Root,
+    onDestinationChanged: (SettingsDestination) -> Unit = {}
 ) {
-    var destination by rememberSaveable { mutableStateOf(SettingsDestination.Root) }
+    var destination by rememberSaveable(
+        stateSaver = Saver(
+            save = { it.takeUnless(SettingsDestination::isPermissionGuide)?.name },
+            restore = SettingsDestination::valueOf
+        )
+    ) { mutableStateOf(initialDestination) }
+    val navigate: (SettingsDestination) -> Unit = {
+        destination = it
+        onDestinationChanged(it)
+    }
     val operation = revocation.state.collectAsState().value
     val activity = LocalActivity.current
     DisposableEffect(revocation, senders, activity) {
@@ -102,7 +117,7 @@ fun SettingsNavigation(
             onDismiss()
         } else {
             if (destination == SettingsDestination.Account) account.close()
-            destination = SettingsDestination.Root
+            navigate(SettingsDestination.Root)
         }
     }
     BackHandler(onBack = back)
@@ -114,14 +129,14 @@ fun SettingsNavigation(
                 installedVersion,
                 onApplicationSettings,
                 back,
-                onNavigate = { destination = it },
+                onNavigate = navigate,
                 onLanguage = {
-                    destination = SettingsDestination.Root
+                    navigate(SettingsDestination.Root)
                     onLanguage(it)
                 },
                 appearance = appearance,
                 onAppearance = {
-                    destination = SettingsDestination.Root
+                    navigate(SettingsDestination.Root)
                     onAppearance(it)
                 },
                 account = account,
