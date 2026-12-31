@@ -46,6 +46,16 @@ class OwnPairings(
                         mutableState.value = HomeState(authorization = authorization)
                         return@withLock
                     }
+                    if (authorization == AuthorizationState.TemporarilyUnavailable) {
+                        presence = emptyMap()
+                        mutableState.value = state.value.copy(
+                            authorization = authorization,
+                            targets = state.value.targets.map {
+                                it.copy(presence = Presence.Unknown, stateChangedAt = null)
+                            }
+                        )
+                        return@withLock
+                    }
                     mutableState.value = state.value.copy(authorization = authorization)
                 }
             }
