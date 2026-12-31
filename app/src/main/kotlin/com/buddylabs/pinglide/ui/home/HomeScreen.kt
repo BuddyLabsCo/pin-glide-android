@@ -240,7 +240,7 @@ private fun HomeContent(
 ) {
     LaunchedEffect(Unit) { headingFocus.requestFocus() }
     val showListProgress = readiness == HomeReadiness.Unknown && state.refreshing &&
-        !state.listed && !state.listRefreshFailed && state.targets.isEmpty()
+        !state.listed && !state.temporaryFailure && state.targets.isEmpty()
     val allowActions = state.canShowPairingActions(readiness)
     val showAdd = allowActions && state.targets.size in 1..4
     val recover = onRecover.takeIf { allowActions }
@@ -385,12 +385,12 @@ private fun HomeSummary(
 
             readiness == HomeReadiness.Empty -> HomeEmptyCard(onAdd)
 
+            state.hasInitialListFailure(readiness) -> HomeListUnavailable()
+
             state.listed || state.targets.isNotEmpty() -> {
                 DeviceCount(state.targets.size)
                 if (state.targets.isEmpty()) EmptyRegion(readiness, onAdd)
             }
-
-            state.hasInitialListFailure(readiness) -> HomeListUnavailable()
         }
     }
 }

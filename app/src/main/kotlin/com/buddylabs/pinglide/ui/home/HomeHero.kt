@@ -56,10 +56,10 @@ private val warningBadges = mapOf(
 )
 
 internal fun HomeState.hasInitialListFailure(readiness: HomeReadiness): Boolean =
-    readiness == HomeReadiness.Unknown && listRefreshFailed && !listed && targets.isEmpty()
+    readiness == HomeReadiness.Unknown && temporaryFailure && targets.isEmpty()
 
 internal val HomeState.hasCachedListFailure: Boolean
-    get() = listRefreshFailed && targets.isNotEmpty()
+    get() = temporaryFailure && targets.isNotEmpty()
 
 private fun HomeState.showsIllustratedWarning(readiness: HomeReadiness): Boolean =
     when (readiness) {
@@ -81,7 +81,7 @@ internal fun HomeHero(state: HomeState, readiness: HomeReadiness) {
         return
     }
     val preparing = readiness == HomeReadiness.Unknown && !state.listed
-    val prominent = !state.listRefreshFailed && (readiness == HomeReadiness.Ready || preparing)
+    val prominent = !state.temporaryFailure && (readiness == HomeReadiness.Ready || preparing)
     Surface(
         color = if (prominent) Color.Transparent else colorResource(R.color.home_warning_container),
         contentColor = if (prominent) Color.White else colorResource(R.color.home_on_warning),
@@ -257,7 +257,7 @@ private fun heroStrings(state: HomeState, readiness: HomeReadiness): Pair<Int, I
         HomeReadiness.Offline -> R.string.home_offline_title to R.string.home_offline_copy
 
         HomeReadiness.Unknown -> when {
-            !state.listRefreshFailed -> R.string.home_loading_title to R.string.home_loading_copy
+            !state.temporaryFailure -> R.string.home_loading_title to R.string.home_loading_copy
 
             state.targets.isEmpty() ->
                 R.string.home_load_error_title to R.string.home_load_error_copy
@@ -265,7 +265,7 @@ private fun heroStrings(state: HomeState, readiness: HomeReadiness): Pair<Int, I
             else -> R.string.home_refresh_error_title to R.string.home_refresh_error_copy
         }
 
-        HomeReadiness.Ready -> if (state.listRefreshFailed) {
+        HomeReadiness.Ready -> if (state.temporaryFailure) {
             R.string.home_refresh_error_title to R.string.home_refresh_error_copy
         } else {
             R.string.home_ready_title to R.string.home_ready_copy

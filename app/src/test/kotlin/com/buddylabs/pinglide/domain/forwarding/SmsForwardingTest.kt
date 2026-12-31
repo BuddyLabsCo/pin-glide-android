@@ -2,9 +2,14 @@ package com.buddylabs.pinglide.domain.forwarding
 
 import com.buddylabs.pinglide.domain.identity.AuthorizationException
 import com.buddylabs.pinglide.domain.identity.CredentialRenewal
+import com.buddylabs.pinglide.domain.identity.ManagementCredential
+import com.buddylabs.pinglide.domain.identity.RefreshCredential
 import com.buddylabs.pinglide.domain.identity.RefreshState
 import com.buddylabs.pinglide.domain.identity.RenewalFailure
+import com.buddylabs.pinglide.domain.identity.RenewalReply
 import com.buddylabs.pinglide.domain.identity.RenewalServiceException
+import com.buddylabs.pinglide.domain.identity.SenderIdentity
+import com.buddylabs.pinglide.domain.identity.UploadCredential
 import com.buddylabs.pinglide.platform.crypto.encryptMessage
 import java.time.Clock
 import java.time.Instant
@@ -239,6 +244,75 @@ class SmsForwardingTest {
 
         assertEquals(1, submissions)
         assertEquals(RefreshState.RegistrationRevoked, fixture.store.read().refreshState)
+    }
+
+    @Test
+    fun temporaryRenewalOutageStaysSilentAndNextSmsRecoversWhenServiceReturns() = runTest {
+        supervisorScope {
+            val now = Instant.parse("2026-12-01T00:00:00Z")
+            val initial = messageIdentity(now, expiry = now.plusSeconds(60))
+            val store = MessageStore(initial)
+            var failing = true
+            val renewed = SenderIdentity(
+                initial.accountId,
+                initial.senderId,
+                ManagementCredential("new-management", now.plusSeconds(3_600).toString()),
+                UploadCredential("new-upload", now.plusSeconds(3_600).toString()),
+                RefreshCredential("new-refresh", now.plusSeconds(86_400).toString())
+            )
+            val renewal = CredentialRenewal(
+                store,
+                { _, operation ->
+                    if (failing) throw RenewalServiceException(RenewalFailure.NotSent)
+                    RenewalReply(operation.operationId, operation.attempt.toLong(), renewed)
+                },
+                this,
+                Clock.fixed(now, ZoneOffset.UTC),
+                retransmitBackoff = {}
+            )
+            var usedToken: String? = null
+            var uploads = 0
+            val forwarding = SmsForwarding(
+                store,
+                renewal,
+                DeliveryService { token, messageId, items, _ ->
+                    usedToken = token
+                    uploads++
+                    DeliveryAttempt.Results(
+                        messageId,
+                        items.mapIndexed { index, item ->
+                            IndexedDeliveryResult(
+                                index.toLong(),
+                                item.receiverId,
+                                DeliveryResult.Received
+                            )
+                        }
+                    )
+                },
+                ::encryptMessage,
+                { true }
+            )
+            val session = checkNotNull(forwarding.intakeSession())
+            var alerts = 0
+            suspend fun receive(body: String) = forwarding.forward(body, null, session) { alerts++ }
+
+            receive("Synthetic outage one")
+            receive("Synthetic outage two")
+
+            assertEquals(0, alerts)
+            assertEquals(0, uploads)
+            val expired = store.read()
+            assertEquals(1L, expired.generation)
+            assertEquals(null, expired.renewal)
+
+            failing = false
+            receive("Synthetic recovered")
+
+            assertEquals(0, alerts)
+            assertEquals(1, uploads)
+            assertEquals("new-upload", usedToken)
+            assertEquals(2L, store.read().generation)
+        }
     }
 
     private class Fixture(scope: CoroutineScope) {

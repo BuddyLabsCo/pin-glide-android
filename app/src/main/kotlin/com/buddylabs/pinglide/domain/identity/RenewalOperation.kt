@@ -21,16 +21,19 @@ internal fun IdentitySnapshot.needsRenewal(
         !Instant.parse(expiresAt).isAfter(now.plusSeconds(300))
 }
 
-internal fun IdentitySnapshot.nextRenewalOperation(now: Instant): RenewalOperation = renewal?.let {
-    if (!it.canRetransmit(now)) throw AuthorizationException(AuthorizationState.RecoveryRequired)
-    it.copy(attempt = 1)
-} ?: RenewalOperation(
-    UUID.randomUUID().toString(),
-    0,
-    generation,
-    now.toString(),
-    checkNotNull(identity).refresh.expiresAt
-)
+internal fun IdentitySnapshot.nextRenewalOperation(now: Instant): RenewalOperation {
+    val existing = renewal
+    if (existing != null && existing.withinRecoveryWindow(now)) {
+        return existing.copy(attempt = 1)
+    }
+    return RenewalOperation(
+        UUID.randomUUID().toString(),
+        0,
+        generation,
+        now.toString(),
+        checkNotNull(identity).refresh.expiresAt
+    )
+}
 
 enum class AuthorizationState {
     Checking,
@@ -108,10 +111,11 @@ data class RenewalOperation(
 
     fun canRetransmit(now: Instant): Boolean = attempt == 0 && withinRecoveryWindow(now)
 
+    // Server overlap is 30s from commit time; the extra 10s covers the client call timeout.
     fun withinRecoveryWindow(now: Instant): Boolean {
         val started = Instant.parse(startedAt)
         return !now.isBefore(started) &&
-            now.isBefore(started.plusSeconds(30)) && now.isBefore(Instant.parse(originalExpiresAt))
+            now.isBefore(started.plusSeconds(40)) && now.isBefore(Instant.parse(originalExpiresAt))
     }
 }
 
@@ -141,8 +145,8 @@ fun interface RenewalService {
 }
 
 enum class RenewalFailure {
+    NotSent,
     Uncertain,
-    Unavailable,
     CredentialInvalid,
     CredentialExpired,
     CredentialRevoked,
@@ -152,12 +156,12 @@ enum class RenewalFailure {
 
     internal val terminalRefreshState: RefreshState?
         get() = when (this) {
-            Unavailable, RecoveryRequired -> RefreshState.RecoveryRequired
+            RecoveryRequired -> RefreshState.RecoveryRequired
 
             CredentialInvalid, CredentialExpired, CredentialRevoked, RefreshReuseDetected ->
                 RefreshState.LoginRequired
 
-            Uncertain, Revoked -> null
+            NotSent, Uncertain, Revoked -> null
         }
 }
 

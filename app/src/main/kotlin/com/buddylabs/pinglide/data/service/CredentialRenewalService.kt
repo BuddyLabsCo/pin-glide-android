@@ -15,26 +15,58 @@ import com.buddylabs.pinglide.generated.http.infrastructure.Success
 import com.buddylabs.pinglide.generated.http.model.Problem
 import com.buddylabs.pinglide.generated.http.model.RefreshRequest
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
 
 private val problemJson = Json { ignoreUnknownKeys = true }
 
-class CredentialRenewalService(baseUrl: String, client: Call.Factory) : RenewalService {
-    private val api = IdentityApi(baseUrl, identityCalls(client))
+class CredentialRenewalService(private val baseUrl: String, client: OkHttpClient) : RenewalService {
+    private val client = client.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .cache(null)
+        .build()
 
     override suspend fun renew(
         credential: RefreshCredential,
         operation: RenewalOperation
     ): RenewalReply {
+        val transmitted = AtomicBoolean(false)
+        val listener = object : EventListener() {
+            override fun requestHeadersStart(call: Call) {
+                transmitted.set(true)
+            }
+
+            override fun requestBodyStart(call: Call) {
+                transmitted.set(true)
+            }
+        }
+        val observed = client.newBuilder().eventListener(listener).build()
+        val api = IdentityApi(baseUrl, identityCalls(observed))
         val response = try {
             api.postAuthRefreshWithHttpInfo(
                 RefreshRequest(operation.attempt.toLong(), operation.operationId, credential.token)
             )
         } catch (failure: Exception) {
             when (failure) {
-                is IOException, is SerializationException ->
+                is IOException -> {
+                    currentCoroutineContext().ensureActive()
+                    val outcome = if (transmitted.get()) {
+                        RenewalFailure.Uncertain
+                    } else {
+                        RenewalFailure.NotSent
+                    }
+                    throw RenewalServiceException(outcome)
+                }
+
+                is SerializationException ->
                     throw RenewalServiceException(RenewalFailure.Uncertain)
 
                 else -> throw failure
@@ -88,7 +120,7 @@ private fun renewalFailure(status: Int, body: Any?): RenewalFailure {
         status == 409 && code in setOf("operation_superseded", "operation_mismatch") ->
             RenewalFailure.RecoveryRequired
 
-        else -> RenewalFailure.Unavailable
+        else -> RenewalFailure.Uncertain
     }
 }
 

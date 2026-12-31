@@ -36,6 +36,10 @@ data class HomeState(
     val failed: Boolean
         get() = listRefreshFailed || selectionWriteFailed
 
+    val temporaryFailure: Boolean
+        get() = listRefreshFailed ||
+            (authorization == AuthorizationState.TemporarilyUnavailable && !refreshing)
+
     private val hasCachedTargetsDuringRefresh: Boolean
         get() = refreshing && !listRefreshFailed && targets.isNotEmpty()
 
