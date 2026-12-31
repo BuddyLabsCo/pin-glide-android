@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (versionCode 3)
+
+- fix: [issue-289] recover from temporary renewal outages (#290)
+
 ## 0.1.1 (versionCode 2)
 
 - Publish Android releases from main and verify GitHub drafts by ID (#287)
